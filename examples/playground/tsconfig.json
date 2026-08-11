@@ -10,12 +10,7 @@
     "noEmit": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "strict": true,
-    "paths": {
-      "@shware/workflow/react": ["../../packages/workflow/src/react/index.ts"],
-      "@shware/workflow/examples": ["../../packages/workflow/src/examples.ts"],
-      "@shware/workflow": ["../../packages/workflow/src/index.ts"]
-    }
+    "strict": true
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src", "workflow.config.ts"]
 }
