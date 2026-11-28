@@ -2,6 +2,14 @@
   "name": "@sendwend/studio",
   "version": "2.2.21",
   "description": "Sendwend Studio: review the workflows, message templates and reports of a sendwend project from a local server",
+  "keywords": [
+    "customer-journey",
+    "email-preview",
+    "react-email",
+    "sendwend",
+    "studio",
+    "workflow"
+  ],
   "homepage": "https://sendwend.com",
   "bugs": {
     "url": "https://github.com/sendwend/sendwend/issues"

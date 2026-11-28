@@ -1,4 +1,4 @@
-# PR validation: the same check-types / test / build gate release.yml runs after merge,
+# PR validation: the check-types / test / build gate release.yml runs after merge,
 # moved up to the pull request so failures surface before they land on main.
 #
 # Security posture (same as release.yml):
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   ci:
-    name: Check types, test, build
+    name: Check types, lint, test, build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -41,6 +41,13 @@ jobs:
 
       - name: Check types
         run: pnpm run check-types
+
+      # The whole repo, without fixing anything: what the pre-commit hook runs on staged files.
+      - name: Lint
+        run: pnpm exec oxlint
+
+      - name: Format
+        run: pnpm exec oxfmt --check
 
       - name: Test
         run: pnpm run test

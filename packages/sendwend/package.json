@@ -2,6 +2,18 @@
   "name": "sendwend",
   "version": "12.7.3",
   "description": "Code-first customer journeys: typed workflows compiled to a versioned IR and run on Cloudflare Workflows, AWS Lambda or Node, with your data in your own Postgres",
+  "keywords": [
+    "aws-lambda",
+    "cloudflare-workflows",
+    "customer-journey",
+    "lifecycle-email",
+    "marketing-automation",
+    "postgres",
+    "push-notifications",
+    "react-email",
+    "typescript",
+    "workflow"
+  ],
   "homepage": "https://sendwend.com",
   "bugs": {
     "url": "https://github.com/sendwend/sendwend/issues"
