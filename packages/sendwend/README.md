@@ -1756,8 +1756,7 @@ process.on('SIGTERM', () => void journeys.stop());
 This host is new. Its claim, its wakes and a process killed mid-step are tested on a real
 Postgres with several connections and processes (`tests/integration/node-host.test.ts`). On a
 2 vCPU Postgres it ran about 450 runs (1,350 actions) a second whatever the size of the user
-base up to a million, the database being the limit; `bench/node-host.mjs` measures it, and
-`docs/decisions/self-hosted-host.md` has the tables, the design and what is not built.
+base up to a million, the database being the limit; `bench/node-host.mjs` measures it.
 
 ## Postgres
 
@@ -1912,8 +1911,7 @@ On Postgres the engine also keeps:
   Cisco…) is a machine's only if it also came within a second of delivery or
   with another link, since staff browse through those. The network is known on
   Cloudflare only, so on AWS and Node these two rules do not apply and the
-  human click rate reads higher
-  ([why](./docs/decisions/click-classification.md)). An email's unsubscribe
+  human click rate reads higher. An email's unsubscribe
   link gets a confirmation page; which link that is was fixed when the email was sent. Following it is
   recorded, and counts as an open, but is not a click of the copy: `clicked_at`
   and the click rates are about the links of the content.
