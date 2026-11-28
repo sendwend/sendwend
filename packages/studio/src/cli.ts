@@ -3,13 +3,13 @@ import { generateSchema } from './generate';
 import { startStudio } from './server';
 
 /**
- * `workflow-ui` — start the studio over the project in ./workflow.config.ts.
+ * `sendwend-studio` — start the studio over the project in ./workflow.config.ts.
  *
- *   npx workflow-ui              # reads ./workflow.config.ts (and ./workflow.stats.ts)
- *   npx workflow-ui --port 5000
- *   npx workflow-ui --config apps/marketing/workflow.config.ts
- *   npx workflow-ui generate --out ../../packages/db/src/schema/workflow.ts [--check]
- *   npx workflow-ui plan --database-url $DATABASE_URL
+ *   npx sendwend-studio              # reads ./workflow.config.ts (and ./workflow.stats.ts)
+ *   npx sendwend-studio --port 5000
+ *   npx sendwend-studio --config apps/marketing/workflow.config.ts
+ *   npx sendwend-studio generate --out ../../packages/db/src/schema/workflow.ts [--check]
+ *   npx sendwend-studio plan --database-url $DATABASE_URL
  */
 
 interface Args {
@@ -40,12 +40,12 @@ function parseArgs(argv: string[]): Args {
 }
 
 const HELP = `
-  workflow-ui — review your workflows, templates and reports
+  sendwend-studio — review your workflows, templates and reports
 
   Usage
-    $ workflow-ui [dev] [options]
-    $ workflow-ui generate --out <file> [--check] [--config <path>]
-    $ workflow-ui plan --database-url <url> [--config <path>]
+    $ sendwend-studio [dev] [options]
+    $ sendwend-studio generate --out <file> [--check] [--config <path>]
+    $ sendwend-studio plan --database-url <url> [--config <path>]
 
   Options
     -p, --port <port>    Port to listen on (default 4321)
@@ -76,7 +76,7 @@ async function main(): Promise<void> {
       });
       if (result === 'outdated') {
         console.error(
-          `\n  ${args.out} is out of date — run workflow-ui generate, then your migration tool\n`
+          `\n  ${args.out} is out of date — run sendwend-studio generate, then your migration tool\n`
         );
         process.exitCode = 1;
       } else {
@@ -134,7 +134,7 @@ async function main(): Promise<void> {
       open: args.open,
     });
     const address = server.resolvedUrls?.local[0] ?? `http://localhost:${args.port ?? 4321}`;
-    console.log(`\n  workflow-ui ready at ${address}\n`);
+    console.log(`\n  sendwend-studio ready at ${address}\n`);
   } catch (error) {
     console.error(`\n${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

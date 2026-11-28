@@ -75,7 +75,7 @@ describe('theme preference and system changes', () => {
     expect(screen.getByRole('status').textContent).toBe('system:dark');
     expect(media.listeners.size).toBe(1);
     fireEvent.click(screen.getByText('Light'));
-    expect(localStorage.getItem('workflow-ui-theme')).toBe('light');
+    expect(localStorage.getItem('sendwend-studio-theme')).toBe('light');
     expect(media.listeners.size).toBe(0);
     media.change(false);
     media.change(true);
@@ -94,7 +94,7 @@ describe('theme preference and system changes', () => {
 
   it('loads a stored explicit preference before mounting and tolerates missing matchMedia', () => {
     vi.stubGlobal('matchMedia', undefined);
-    localStorage.setItem('workflow-ui-theme', 'dark');
+    localStorage.setItem('sendwend-studio-theme', 'dark');
     applyStoredTheme();
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     render(

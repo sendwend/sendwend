@@ -18,7 +18,7 @@ export interface RenderedEmail extends ResolvedEmail {
 
 /**
  * Template renderer, injected by the app — this package's core stays free of
- * any react-email dependency (`@shware/workflow/react-email` ships one over a
+ * any react-email dependency (`sendwend/react-email` ships one over a
  * registry). The subject comes back final: it is sent exactly as written, from
  * the template's own sender, and the unsubscribe link is the one the HTML was
  * rendered with. `options` carries the copy's message id when reporting records one, for the

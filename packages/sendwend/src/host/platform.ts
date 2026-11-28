@@ -106,6 +106,6 @@ export interface JourneyEnv {
    * deploy` is the whole deploy.
    */
   CF_VERSION_METADATA?: { id: string; tag?: string; timestamp: string };
-  /** Development only: the HTTP/2 relay `wrangler dev` sends APNs requests through (see `@shware/workflow/apns-relay`). */
+  /** Development only: the HTTP/2 relay `wrangler dev` sends APNs requests through (see `sendwend/apns-relay`). */
   APNS_RELAY_ORIGIN?: string;
 }

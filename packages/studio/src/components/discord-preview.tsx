@@ -1,5 +1,5 @@
-import type { DiscordContent } from '@shware/workflow';
 import { useTranslation } from 'react-i18next';
+import type { DiscordContent } from 'sendwend';
 import { ChatMarkup } from './chat-markup';
 import { superellipse } from './corner-shape';
 

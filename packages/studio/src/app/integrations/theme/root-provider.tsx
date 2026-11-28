@@ -18,7 +18,7 @@ import {
 export const themes = ['light', 'dark', 'system'] as const;
 export type Theme = (typeof themes)[number];
 
-const STORAGE_KEY = 'workflow-ui-theme';
+const STORAGE_KEY = 'sendwend-studio-theme';
 
 function readStored(): Theme {
   if (typeof localStorage === 'undefined') return 'system';

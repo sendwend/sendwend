@@ -1,7 +1,7 @@
-import type { NodeIR, WorkflowIR } from '@shware/workflow';
 import { clsx } from 'clsx';
 import { AlarmClock, Mail, Workflow as WorkflowIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { NodeIR, WorkflowIR } from 'sendwend';
 import type { WorkflowReport } from '../config';
 import { displayName } from '../utils/label';
 import { superellipse } from './corner-shape';

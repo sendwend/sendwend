@@ -5,7 +5,7 @@ import { base64url, pemToDer } from './jwt';
 import type { PushRenderer } from './push';
 
 /**
- * `@shware/workflow/apns` — iOS push delivery straight to the Apple Push
+ * `sendwend/apns` — iOS push delivery straight to the Apple Push
  * Notification service, token-based (an APNs auth key, the `.p8` file from the
  * developer portal). No Firebase in between: the app registers the APNs device
  * token in its own device table, and the host's DeviceDirectory hands it to the
@@ -14,7 +14,7 @@ import type { PushRenderer } from './push';
  *
  * APNs speaks HTTP/2 only. A deployed Worker's `fetch` negotiates it, but
  * workerd under `wrangler dev` does not (the connection is dropped), so a local
- * host points `origin` at the Node relay in `@shware/workflow/apns-relay`.
+ * host points `origin` at the Node relay in `sendwend/apns-relay`.
  */
 
 /** The APNs auth key — the `.p8` file from the developer portal, and the ids that name it. */

@@ -1,4 +1,4 @@
-import { defineConfig } from '@shware/workflow';
+import { defineConfig } from 'sendwend';
 import { contract } from './src/contract';
 import { demoRecovery, demoWaiter, grantCoupon, purchased } from './src/journeys';
 import { templates } from './src/templates';

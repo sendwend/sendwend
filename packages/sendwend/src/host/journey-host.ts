@@ -360,7 +360,7 @@ export function createJourneyHost<Env extends JourneyEnv>(
       if (error instanceof InFlightError) {
         // Nothing a retry would change: the routes stay as they are until a version that keeps
         // those journeys serving (or `POST /bundle/deploy?force=1`) — and the code of this one is
-        // already serving, which is why the check belongs before publishing (`workflow-ui plan`)
+        // already serving, which is why the check belongs before publishing (`sendwend-studio plan`)
         retryAt = Number.POSITIVE_INFINITY;
         console.error(
           `[workflow] version ${version.id} is not applied: it would break in-flight journeys`,

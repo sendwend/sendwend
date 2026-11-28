@@ -1,21 +1,21 @@
-# @shware/workflow-ui
+# @sendwend/studio
 
-Review the workflows, message templates and reports of a `@shware/workflow`
+Review the workflows, message templates and reports of a `sendwend`
 project — from a local server, the way `react-email` previews emails.
 
 ```bash
-npm i -D @shware/workflow-ui
-npx workflow-ui
+npm i -D @sendwend/studio
+npx sendwend-studio
 ```
 
 ## workflow.config.ts
 
 The studio reads the project — the same `defineConfig({...})` object from
-`@shware/workflow` that the compiler and the Worker read, so a workflow or a
+`sendwend` that the compiler and the Worker read, so a workflow or a
 template is listed once:
 
 ```ts
-import { defineConfig } from '@shware/workflow';
+import { defineConfig } from 'sendwend';
 import { templates } from './src/templates';
 import { onboarding } from './src/workflows/onboarding';
 import { contract } from './src/workflows/schema';
@@ -76,7 +76,7 @@ sees. The page calls each method over HTTP (`POST /__studio/stats/<method>`),
 so every answer must be JSON.
 
 ```ts
-import { defineStats } from '@shware/workflow-ui/config';
+import { defineStats } from '@sendwend/studio/config';
 import postgres from 'postgres';
 
 const sql = postgres(process.env.DATABASE_URL!);
@@ -92,14 +92,14 @@ metrics view says none is configured; the studio never passes mock data off
 as real numbers.
 
 A journeyWorker on Postgres keeps the reporting itself, and
-`@shware/workflow-ui/postgres` reads it: every view, human and machine opens
+`@sendwend/studio/postgres` reads it: every view, human and machine opens
 and clicks included, on the journey's clock when the environment runs in
 fast-forward. `environment` names the `runtime` entry the database was written
 under — `production` by default, so a production database is read at its real
 pace; pass the fast-forwarded one (`development`) to read a local run.
 
 ```ts
-import { postgresStats } from '@shware/workflow-ui/postgres';
+import { postgresStats } from '@sendwend/studio/postgres';
 import config from './workflow.config';
 
 export default postgresStats({
@@ -122,14 +122,14 @@ variables rather than literals.
 
 ## generate
 
-`workflow-ui generate --out <file>` writes the engine's Postgres tables as one
+`sendwend-studio generate --out <file>` writes the engine's Postgres tables as one
 drizzle file on the config's `database.schema` (`workflow` by default), for
 your drizzle-kit to migrate. `--check` writes nothing and fails when the file
 is out of date; formatting differences do not count.
 
 ## plan
 
-`workflow-ui plan --database-url <url>` (or `DATABASE_URL`) is the deploy-time
+`sendwend-studio plan --database-url <url>` (or `DATABASE_URL`) is the deploy-time
 check run before the deploy. It compiles the project, reads from the database
 which workflow versions journeys are still running on, and holds the bundle —
 with the templates this code would serve — against them: a segment or action a
@@ -139,7 +139,7 @@ pinned versions, what the database still lacks (migrations), and what would
 break, and exits non-zero on a problem. Run it in CI ahead of `wrangler deploy`:
 on Cloudflare a new version's code serves the moment it is published, so the
 host's own refusal (`409` on deploy) comes too late to protect a running
-journey from a template change. See `@shware/workflow`'s README, "Versioning".
+journey from a template change. See `sendwend`'s README, "Versioning".
 
 ## Read-only
 
@@ -209,7 +209,7 @@ Routes fetch, components render — so the exported components carry no router
 and no query client, and a host app can mount them directly:
 
 ```tsx
-import { WorkflowCanvas, TemplatesPage, WorkflowList, MetricCard } from '@shware/workflow-ui';
+import { WorkflowCanvas, TemplatesPage, WorkflowList, MetricCard } from '@sendwend/studio';
 ```
 
 The host keeps ownership of its own URL and data fetching.

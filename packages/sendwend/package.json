@@ -1,9 +1,16 @@
 {
-  "name": "@shware/workflow",
+  "name": "sendwend",
   "version": "12.7.3",
+  "description": "Code-first customer journeys: typed workflows compiled to a versioned IR and run on Cloudflare Workflows, AWS Lambda or Node, with your data in your own Postgres",
+  "homepage": "https://sendwend.com",
+  "bugs": {
+    "url": "https://github.com/sendwend/sendwend/issues"
+  },
+  "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ShwareHQ/shware-sdk.git"
+    "url": "git+https://github.com/sendwend/sendwend.git",
+    "directory": "packages/sendwend"
   },
   "files": [
     "dist",

@@ -1,3 +1,6 @@
+import { Minus, Monitor, Moon, Plus, Smartphone, Sun } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   type DiscordTemplate,
   type EmailConfig,
@@ -6,10 +9,7 @@ import {
   type SlackTemplate,
   formatEmailAddress,
   resolveEmail,
-} from '@shware/workflow';
-import { Minus, Monitor, Moon, Plus, Smartphone, Sun } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
-import { useTranslation } from 'react-i18next';
+} from 'sendwend';
 import { cn } from '../utils/cn';
 import {
   type Props,

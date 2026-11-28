@@ -32,7 +32,7 @@ import {
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 function tempProject(): string {
-  return mkdtempSync(resolve(tmpdir(), 'workflow-ui-'));
+  return mkdtempSync(resolve(tmpdir(), 'sendwend-studio-'));
 }
 
 /* ------------------------------ Request origin ------------------------------ */
@@ -191,7 +191,7 @@ function dispatcher(
     });
 }
 
-const CONFIG = `import { defineConfig } from '@shware/workflow-ui/config';
+const CONFIG = `import { defineConfig } from '@sendwend/studio/config';
 
 export default defineConfig({ emails: { addresses: ['Acme <hello@acme.io>'] } });
 `;
@@ -201,7 +201,7 @@ const EMAILS = `export const email = {
 };
 `;
 
-const WORKFLOW = `import { workflow } from '@shware/workflow';
+const WORKFLOW = `import { workflow } from 'sendwend';
 
 export const onboarding = workflow({ id: 'onboarding' }).delay('1 day');
 `;

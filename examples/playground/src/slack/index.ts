@@ -1,4 +1,4 @@
-import { slackTemplate } from '@shware/workflow';
+import { slackTemplate } from 'sendwend';
 import * as z from 'zod/mini';
 
 /** Internal Slack ping for the customer success team — message channels are not only for end users. */

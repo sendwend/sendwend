@@ -11,7 +11,7 @@ import {
 import type { ProfileProps } from './store';
 
 /**
- * `@shware/workflow/client` — the producer side of the ingest API, for the
+ * `sendwend/client` — the producer side of the ingest API, for the
  * service that knows what users do (an api server, a webhook handler). Plain
  * fetch, no dependencies; errors carry the status and body so a caller can
  * log them without failing the request that triggered the report.

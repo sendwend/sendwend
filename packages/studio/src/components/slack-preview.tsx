@@ -1,5 +1,5 @@
-import type { SlackContent } from '@shware/workflow';
 import { useTranslation } from 'react-i18next';
+import type { SlackContent } from 'sendwend';
 import { ChatMarkup } from './chat-markup';
 import { superellipse } from './corner-shape';
 

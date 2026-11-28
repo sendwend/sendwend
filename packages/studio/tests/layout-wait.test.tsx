@@ -1,4 +1,4 @@
-import { event, gte, performed, trigger, workflow } from '@shware/workflow';
+import { event, gte, performed, trigger, workflow } from 'sendwend';
 import { describe, expect, test } from 'vitest';
 import { layout } from '../src/components/layout';
 

@@ -1,5 +1,5 @@
-import { defineConfig, emailTemplate } from '@shware/workflow';
 import { createElement } from 'react';
+import { defineConfig, emailTemplate } from 'sendwend';
 import * as z from 'zod/mini';
 
 /** The registry exists only inside the config: the studio cannot import it without the config. */

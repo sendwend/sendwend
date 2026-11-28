@@ -8,11 +8,11 @@ import {
 } from './templates';
 
 /**
- * `@shware/workflow/push` — push-notification content. A push is data, not a
+ * `sendwend/push` — push-notification content. A push is data, not a
  * component: a title and a body the OS renders in its own chrome, built by a
  * `pushTemplate`'s `content(parsedProps)` — final text, never placeholder-
  * expanded, so braces in user data survive. Transport is a separate concern
- * (`@shware/workflow/apns`, `@shware/workflow/fcm`).
+ * (`sendwend/apns`, `sendwend/fcm`).
  */
 
 export type RenderedPush = PushContent;

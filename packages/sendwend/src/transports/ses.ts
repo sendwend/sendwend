@@ -4,7 +4,7 @@ import { awaitAnswer, isRetryableStatus } from '../engine/retry';
 import { signRequest } from './sigv4';
 
 /**
- * `@shware/workflow/transports/ses` — email through Amazon SES (the v2 `SendEmail` API) over
+ * `sendwend/transports/ses` — email through Amazon SES (the v2 `SendEmail` API) over
  * plain `fetch` with a SigV4 signature, so the same transport runs in a Lambda and in a Worker.
  * Nothing here loads the AWS SDK or a Node-only credential chain.
  */

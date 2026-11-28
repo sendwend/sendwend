@@ -47,7 +47,7 @@ const NAV = [
   { to: '/settings', label: 'nav.settings', icon: Settings, exact: true },
 ] as const;
 
-const COLLAPSED_KEY = 'workflow-ui-sidebar-collapsed';
+const COLLAPSED_KEY = 'sendwend-studio-sidebar-collapsed';
 
 /**
  * Read synchronously in the initializer, not in an effect: the sidebar's width

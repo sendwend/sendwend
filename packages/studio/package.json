@@ -1,12 +1,19 @@
 {
-  "name": "@shware/workflow-ui",
+  "name": "@sendwend/studio",
   "version": "2.2.21",
+  "description": "Sendwend Studio: review the workflows, message templates and reports of a sendwend project from a local server",
+  "homepage": "https://sendwend.com",
+  "bugs": {
+    "url": "https://github.com/sendwend/sendwend/issues"
+  },
+  "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ShwareHQ/shware-sdk.git"
+    "url": "git+https://github.com/sendwend/sendwend.git",
+    "directory": "packages/studio"
   },
   "bin": {
-    "workflow-ui": "./dist/cli.mjs"
+    "sendwend-studio": "./dist/cli.mjs"
   },
   "files": [
     "dist",
@@ -47,7 +54,6 @@
     "@floating-ui/react": "^0.27.20",
     "@fontsource-variable/inter": "^5.3.0",
     "@react-email/render": "^2.3.1",
-    "@shware/workflow": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-query": "^5.108.3",
     "@tanstack/react-router": "^1.170.46",
@@ -58,6 +64,7 @@
     "i18next-browser-languagedetector": "^8.3.1",
     "lucide-react": "^1.78.0",
     "react-i18next": "^18.0.3",
+    "sendwend": "workspace:*",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.1",
     "tailwindcss": "^4.3.5",

@@ -1,4 +1,4 @@
-import { event, performed, trigger, workflow } from '@shware/workflow';
+import { event, performed, trigger, workflow } from 'sendwend';
 import { describe, expect, test } from 'vitest';
 import { CARD_SIZE, layout } from '../src/components/layout';
 import { lanePath } from '../src/components/workflow-canvas';

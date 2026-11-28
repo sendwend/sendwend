@@ -1,4 +1,4 @@
-import { defineConfig } from '@shware/workflow';
+import { defineConfig } from 'sendwend';
 import { onboarding } from './src/flows';
 import { templates } from './src/templates';
 

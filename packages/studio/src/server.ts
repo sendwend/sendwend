@@ -37,7 +37,7 @@ const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 function resolveAppRoot(): string {
   const candidates = [resolve(packageRoot, 'src/app'), resolve(packageRoot, '../src/app')];
   const found = candidates.find((path) => existsSync(resolve(path, 'index.html')));
-  if (!found) throw new Error('workflow-ui: could not locate the app root');
+  if (!found) throw new Error('sendwend-studio: could not locate the app root');
   return found;
 }
 
@@ -50,13 +50,13 @@ const CONFIG_CANDIDATES = [
 
 /**
  * The project file — `export default defineConfig({...})` from
- * `@shware/workflow`. Required: it is the only place the studio reads
+ * `sendwend`. Required: it is the only place the studio reads
  * definitions from.
  */
 export function findConfig(cwd: string, explicit?: string): string {
   if (explicit !== undefined) {
     const path = resolve(cwd, explicit);
-    if (!existsSync(path)) throw new Error(`workflow-ui: config not found at ${path}`);
+    if (!existsSync(path)) throw new Error(`sendwend-studio: config not found at ${path}`);
     return path;
   }
   const found = CONFIG_CANDIDATES.map((name) => resolve(cwd, name)).find((path) =>
@@ -64,8 +64,8 @@ export function findConfig(cwd: string, explicit?: string): string {
   );
   if (found === undefined) {
     throw new Error(
-      `workflow-ui: no workflow.config.ts in ${cwd}.\n` +
-        `Export defineConfig({ workflows, templates }) from '@shware/workflow' there, or pass --config <path>.`
+      `sendwend-studio: no workflow.config.ts in ${cwd}.\n` +
+        `Export defineConfig({ workflows, templates }) from 'sendwend' there, or pass --config <path>.`
     );
   }
   return found;
@@ -80,7 +80,7 @@ const STATS_CANDIDATES = ['workflow.stats.ts', 'workflow.stats.tsx', 'workflow.s
 export function findStats(cwd: string, explicit?: string): string | undefined {
   if (explicit !== undefined) {
     const path = resolve(cwd, explicit);
-    if (!existsSync(path)) throw new Error(`workflow-ui: stats source not found at ${path}`);
+    if (!existsSync(path)) throw new Error(`sendwend-studio: stats source not found at ${path}`);
     return path;
   }
   return STATS_CANDIDATES.map((name) => resolve(cwd, name)).find((path) => existsSync(path));
@@ -142,7 +142,7 @@ async function loadStats(
   const mod = await dev.ssrLoadModule(statsPath);
   const stats: unknown = mod.default;
   if (typeof stats !== 'object' || stats === null) {
-    throw new Error(`workflow-ui: ${statsPath} must default-export defineStats({...})`);
+    throw new Error(`sendwend-studio: ${statsPath} must default-export defineStats({...})`);
   }
   return stats;
 }
@@ -163,7 +163,7 @@ export function projectPlugin(configPath: string, statsPath: string | undefined)
   let server: ViteDevServer | undefined;
   let evaluated = new Set<string>([resolve(configPath)]);
   return {
-    name: 'workflow-ui:project',
+    name: 'sendwend-studio:project',
     resolveId: (id) => (id === VIRTUAL_ID ? RESOLVED_ID : null),
     async load(id) {
       if (id !== RESOLVED_ID || server === undefined) return null;
@@ -252,7 +252,7 @@ export function projectPlugin(configPath: string, statsPath: string | undefined)
             }
             sendJson(200, (await fn(...args)) ?? null);
           } catch (error) {
-            dev.config.logger.error(`[workflow-ui] stats ${method} failed: ${String(error)}`);
+            dev.config.logger.error(`[sendwend-studio] stats ${method} failed: ${String(error)}`);
             sendJson(500, { error: error instanceof Error ? error.message : String(error) });
           }
         })();
@@ -326,7 +326,7 @@ export function studioApiPlugin(cwd: string): Plugin {
   };
 
   return {
-    name: 'workflow-ui:studio-api',
+    name: 'sendwend-studio:studio-api',
     configureServer(server) {
       /*
        * The client sends the position the DSL captured (NodeMetaIR.loc). The
@@ -602,9 +602,9 @@ export async function startStudio(options: StartOptions = {}): Promise<ViteDevSe
       cors: false,
     },
     // The app and the user's project each have their own react; one copy only. One
-    // @shware/workflow too: the preview's <EmailProvider> and the project's layout calling
+    // sendwend too: the preview's <EmailProvider> and the project's layout calling
     // useEmailContext() must share the context object
-    resolve: { dedupe: ['react', 'react-dom', '@shware/workflow'] },
+    resolve: { dedupe: ['react', 'react-dom', 'sendwend'] },
     /*
      * @react-email/render imports react-dom/server lazily, so the dep scan never
      * sees it: the first email preview made Vite discover it, re-optimize and

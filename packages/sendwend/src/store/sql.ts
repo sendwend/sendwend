@@ -10,7 +10,7 @@ import { Buffer } from 'node:buffer';
  *     transaction: (fn) => withTransaction((tx) => fn(wrap(tx))),
  *   };
  *
- * For postgres.js use `postgresJsClient` (`@shware/workflow/postgres-js`): its
+ * For postgres.js use `postgresJsClient` (`sendwend/postgres-js`): its
  * `unsafe` sends a JS array parameter as `String(array)`, which the store's
  * `= ANY($1::text[])` queries reject, so that wrapper writes arrays as Postgres
  * array literals. jsonb columns may come back parsed (postgres.js, pg) or as

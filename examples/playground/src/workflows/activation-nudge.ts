@@ -1,4 +1,4 @@
-import { trigger, workflow } from '@shware/workflow';
+import { trigger, workflow } from 'sendwend';
 import { email } from '../email';
 import { e } from './schema';
 import { activated } from './segments';

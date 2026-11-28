@@ -1,6 +1,6 @@
-import { type JourneyConfig, resolveRuntime } from '@shware/workflow';
-import { DEFAULT_SCHEMA } from '@shware/workflow/store';
 import postgres from 'postgres';
+import { type JourneyConfig, resolveRuntime } from 'sendwend';
+import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
   type Granularity,
   type MetricChannel,
@@ -10,7 +10,7 @@ import {
 } from './config';
 
 /**
- * `@shware/workflow-ui/postgres` — the Studio's numbers read straight from the reporting a
+ * `@sendwend/studio/postgres` — the Studio's numbers read straight from the reporting a
  * journeyWorker on Postgres keeps (the engine's schema, `database.schema` in the config). The
  * Studio runs a stats source on its dev server, never in the browser, so it connects with a real
  * connection string:

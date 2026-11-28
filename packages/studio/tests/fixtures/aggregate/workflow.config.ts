@@ -1,4 +1,4 @@
-import { defineConfig, trigger, workflow } from '@shware/workflow';
+import { defineConfig, trigger, workflow } from 'sendwend';
 import { contract } from '../contract';
 import { registry } from './src/templates';
 

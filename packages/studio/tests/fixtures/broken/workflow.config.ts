@@ -1,5 +1,5 @@
-import { defineConfig, emailTemplate, trigger, workflow } from '@shware/workflow';
 import { createElement } from 'react';
+import { defineConfig, emailTemplate, trigger, workflow } from 'sendwend';
 import * as z from 'zod/mini';
 import { contract } from '../contract';
 

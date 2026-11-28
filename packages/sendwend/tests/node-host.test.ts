@@ -8,7 +8,7 @@ import { PostgresJourneyStore } from '../src/store/index';
 import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
 
 /**
- * The self-hosted runtime (`@shware/workflow/node`): journeys as rows in Postgres, a turn at a
+ * The self-hosted runtime (`sendwend/node`): journeys as rows in Postgres, a turn at a
  * time. Here it runs over PGlite with the clock faked — the host is asked for a request, then
  * for the turns that are due, and nothing runs in the background unless a test starts it.
  */

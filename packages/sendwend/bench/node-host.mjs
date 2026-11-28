@@ -1,4 +1,4 @@
-// A throughput measurement of the self-hosted runtime (`@shware/workflow/node`): the built
+// A throughput measurement of the self-hosted runtime (`sendwend/node`): the built
 // package in Node containers of a set size, against a Postgres container of a set size, at
 // several sizes of user base. Everything is on this machine's Docker — the journeys' actions
 // are no-ops, no provider is configured, nothing is sent anywhere.

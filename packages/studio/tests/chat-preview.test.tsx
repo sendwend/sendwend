@@ -1,5 +1,5 @@
-import { discordTemplate, slackTemplate } from '@shware/workflow';
 import { cleanup, render, screen } from '@testing-library/react';
+import { discordTemplate, slackTemplate } from 'sendwend';
 import { afterEach, describe, expect, test } from 'vitest';
 import * as z from 'zod/mini';
 import type { TemplateRefInfo } from '../src/components/template-refs';

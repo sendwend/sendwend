@@ -1,6 +1,6 @@
-import { type JourneyEnv, journeyWorker } from '@shware/workflow/cloudflare';
-import { postgresJsStore } from '@shware/workflow/postgres-js';
-import { cloudflareEmailTransport } from '@shware/workflow/transports/cloudflare-email';
+import { type JourneyEnv, journeyWorker } from 'sendwend/cloudflare';
+import { postgresJsStore } from 'sendwend/postgres-js';
+import { cloudflareEmailTransport } from 'sendwend/transports/cloudflare-email';
 import config from '../workflow.config';
 
 /**
@@ -10,7 +10,7 @@ import config from '../workflow.config';
  * itself. Email previews: `GET /preview/<key>?props=<JSON>`.
  *
  * The email transport is chosen here, not by the runtime: swap in
- * `sesEmailTransport(...)` from `@shware/workflow/transports/ses` to send through SES.
+ * `sesEmailTransport(...)` from `sendwend/transports/ses` to send through SES.
  */
 interface Env extends JourneyEnv {
   HYPERDRIVE: { connectionString: string };

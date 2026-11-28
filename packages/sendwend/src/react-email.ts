@@ -12,7 +12,7 @@ import {
 } from './templates';
 
 /**
- * `@shware/workflow/react-email` — an EmailRenderer over the project's email
+ * `sendwend/react-email` — an EmailRenderer over the project's email
  * registry (`react-dom` is an optional peer dependency; import this subpath
  * only when you use it).
  *

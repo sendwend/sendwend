@@ -1,4 +1,3 @@
-import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from '@shware/workflow';
 import type {
   Granularity,
   LinkStat,
@@ -12,7 +11,8 @@ import type {
   StatsRange,
   StatsSource,
   WorkflowReport,
-} from '@shware/workflow-ui/config';
+} from '@sendwend/studio/config';
+import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from 'sendwend';
 import {
   activationNudge,
   checkoutRecovery,

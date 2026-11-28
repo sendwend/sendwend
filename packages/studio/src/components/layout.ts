@@ -1,4 +1,4 @@
-import type { ConditionIR, NodeIR, WorkflowIR } from '@shware/workflow';
+import type { ConditionIR, NodeIR, WorkflowIR } from 'sendwend';
 import type { NodeStats } from '../config';
 
 /**

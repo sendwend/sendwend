@@ -5,7 +5,7 @@ import { base64url } from './jwt';
 import type { PushRenderer } from './push';
 
 /**
- * `@shware/workflow/webpush` — browser push through the standard Web Push protocol: VAPID
+ * `sendwend/webpush` — browser push through the standard Web Push protocol: VAPID
  * (RFC 8292) identifies the sender, the payload is encrypted for the subscription (RFC 8291,
  * `aes128gcm`, RFC 8188). One sender reaches Chrome, Edge, Firefox and Safari 16+ — each
  * browser's push service accepts the same request, over HTTP/1.1 — with nothing but WebCrypto.

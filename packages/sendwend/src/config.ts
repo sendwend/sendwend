@@ -76,7 +76,7 @@ export interface WebPushConfig {
   openedEvent?: string;
   /**
    * Push service hosts accepted besides the browsers' own (FCM, Mozilla, WNS, Apple — see
-   * `PUSH_SERVICE_HOSTS` in `@shware/workflow/webpush`): an exact host, or `*.example.com` for
+   * `PUSH_SERVICE_HOSTS` in `sendwend/webpush`): an exact host, or `*.example.com` for
    * its subdomains. A subscription whose endpoint is on no listed host is refused at
    * registration and never sent to, since the endpoint is the client's word and the host
    * would be the one making the request.
@@ -92,7 +92,7 @@ export interface FcmConfig {
 
 /**
  * The engine's tables live in a Postgres schema of their own, so their short names (`event`,
- * `profile`, `message`, …) never meet the app's. `workflow-ui generate` writes them as one drizzle
+ * `profile`, `message`, …) never meet the app's. `sendwend-studio generate` writes them as one drizzle
  * file on this schema; the host migrates it with its own tooling.
  */
 export interface DatabaseConfig {

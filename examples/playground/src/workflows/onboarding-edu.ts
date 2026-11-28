@@ -1,4 +1,4 @@
-import { type SubFlow, not, trigger, workflow } from '@shware/workflow';
+import { type SubFlow, not, trigger, workflow } from 'sendwend';
 import { discord } from '../discord';
 import { email } from '../email';
 import { e } from './schema';

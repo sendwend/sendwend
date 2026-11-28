@@ -1,6 +1,6 @@
 /**
  * Components for embedding the studio views in your own app. The CLI
- * (`workflow-ui`) composes exactly these — nothing is held back for it.
+ * (`sendwend-studio`) composes exactly these — nothing is held back for it.
  */
 export * from './config';
 export { Button } from './components/button';

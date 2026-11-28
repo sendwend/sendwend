@@ -1,10 +1,5 @@
-import {
-  type EmailTemplate,
-  type PushTemplate,
-  emailTemplate,
-  pushTemplate,
-} from '@shware/workflow';
 import { cleanup, render, screen } from '@testing-library/react';
+import { type EmailTemplate, type PushTemplate, emailTemplate, pushTemplate } from 'sendwend';
 import { afterEach, describe, expect, test } from 'vitest';
 import * as z from 'zod/mini';
 import { type TemplateRefInfo, collectTemplates } from '../src/components/template-refs';

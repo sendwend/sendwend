@@ -12,7 +12,7 @@ import type { SqlClientLike } from '../../src/store/sql';
 import { TABLES, renderPostgresDdl } from '../../src/store/tables';
 
 /**
- * The self-hosted runtime (`@shware/workflow/node`) against a real Postgres, where its two
+ * The self-hosted runtime (`sendwend/node`) against a real Postgres, where its two
  * claims are actually contended: that a run is handed to one worker, and that a wake racing a
  * park is not lost. `tests/node-host.test.ts` shows the statements are right in order, on
  * PGlite's one connection; here they race over separate connections, and at the end over

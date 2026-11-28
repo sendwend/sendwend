@@ -1,4 +1,4 @@
-import type { NodeIR, WorkflowIR } from '@shware/workflow';
+import type { NodeIR, WorkflowIR } from 'sendwend';
 
 /**
  * Derive template references from IR — "which flows use which template" is not

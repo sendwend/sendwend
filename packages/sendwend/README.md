@@ -1,4 +1,4 @@
-# @shware/workflow
+# sendwend
 
 Code-first customer journeys. Workflows are written as TypeScript, compiled to a
 versioned IR, and executed by a single generic runner: the IR is data, so one
@@ -24,15 +24,15 @@ const welcome = workflow({
 ## Install
 
 ```bash
-pnpm add @shware/workflow zod
+pnpm add sendwend zod
 ```
 
 The peer dependencies are optional; install the ones the subpaths you use need:
 
-| Peer                 | Needed by                                                                        |
-| -------------------- | -------------------------------------------------------------------------------- |
-| `react`, `react-dom` | `@shware/workflow/react-email`, and `@shware/workflow/cloudflare`, which uses it |
-| `postgres`           | `@shware/workflow/postgres-js`                                                   |
+| Peer                 | Needed by                                                        |
+| -------------------- | ---------------------------------------------------------------- |
+| `react`, `react-dom` | `sendwend/react-email`, and `sendwend/cloudflare`, which uses it |
+| `postgres`           | `sendwend/postgres-js`                                           |
 
 Email components are usually written with `@react-email/components`, and the
 Worker is deployed with `wrangler`.
@@ -41,7 +41,7 @@ Worker is deployed with `wrangler`.
 
 A project has one contract, a set of templates, the workflows, and one
 `workflow.config.ts` that registers all of it. The compiler, the Worker and the
-Workflow Studio (`@shware/workflow-ui`) all read that one object.
+Workflow Studio (`@sendwend/studio`) all read that one object.
 
 ### 1. The contract
 
@@ -49,7 +49,7 @@ The events journeys react to and the profile fields they read, as Zod schemas.
 Put it in a module both the producer (your api) and the Worker can import.
 
 ```ts
-import { defineContract } from '@shware/workflow';
+import { defineContract } from 'sendwend';
 import { email, looseObject, number, optional, strictObject, string } from 'zod/mini';
 
 export const contract = defineContract({
@@ -135,7 +135,7 @@ both, is a type error and a compile error, and the error says so in words.
 `templatesFor(contract)` gives the factories with the topic typed by the
 contract, so a topic it does not declare is an error at the template's own
 `topic` line, in the editor and when the module loads; the bare `emailTemplate`
-/ `pushTemplate` from `@shware/workflow` are for a project without a contract
+/ `pushTemplate` from `sendwend` are for a project without a contract
 (transactional templates only), and the compile checks every template again.
 
 Gather them per channel; the workflows send the definitions and the config
@@ -168,7 +168,7 @@ refuses it first).
 
 ```ts
 // src/workflows/welcome.ts
-import { not, performed, trigger, workflow } from '@shware/workflow';
+import { not, performed, trigger, workflow } from 'sendwend';
 import { e, u } from '../contract';
 import { email } from '../email';
 
@@ -191,7 +191,7 @@ so rename `name` instead.
 
 ```ts
 // workflow.config.ts
-import { defineConfig } from '@shware/workflow';
+import { defineConfig } from 'sendwend';
 import { contract } from './src/contract';
 import { templates } from './src/templates';
 import { welcomeSeries } from './src/workflows/welcome';
@@ -213,9 +213,9 @@ export default defineConfig({
 
 ```ts
 // src/index.ts
-import { type JourneyEnv, journeyWorker } from '@shware/workflow/cloudflare';
-import { postgresJsStore } from '@shware/workflow/postgres-js';
-import { cloudflareEmailTransport } from '@shware/workflow/transports/cloudflare-email';
+import { type JourneyEnv, journeyWorker } from 'sendwend/cloudflare';
+import { postgresJsStore } from 'sendwend/postgres-js';
+import { cloudflareEmailTransport } from 'sendwend/transports/cloudflare-email';
 import config from '../workflow.config';
 
 interface Env extends JourneyEnv {
@@ -265,7 +265,7 @@ curl -X POST https://workflow.acme.test/bundle/deploy -H "authorization: Bearer 
 
 `POST /bundle/deploy` compiles the config the Worker was built with and swaps
 the routing table. Run it after every deploy that changes a journey. Before
-`wrangler deploy`, `workflow-ui plan --database-url $DATABASE_URL` checks the
+`wrangler deploy`, `sendwend-studio plan --database-url $DATABASE_URL` checks the
 bundle against the journeys still running (see [Versioning](#versioning)).
 
 ### 7. Send events
@@ -274,7 +274,7 @@ From the service that knows what users do:
 
 ```ts
 import { contract } from '@acme/workflow-contract';
-import { JourneyClient } from '@shware/workflow/client';
+import { JourneyClient } from 'sendwend/client';
 
 export const journeys = new JourneyClient({
   contract,
@@ -293,11 +293,11 @@ Identify the properties a journey reads before the event that starts it.
 
 ## The three planes
 
-| Plane     | What it is                                 | Where it lives                |
-| --------- | ------------------------------------------ | ----------------------------- |
-| Authoring | The DSL, compiled to IR by `compileBundle` | `@shware/workflow`            |
-| Execution | The interpreter, over abstract ports       | `@shware/workflow/engine`     |
-| Adapter   | Cloudflare bindings, ingest, runner        | `@shware/workflow/cloudflare` |
+| Plane     | What it is                                 | Where it lives        |
+| --------- | ------------------------------------------ | --------------------- |
+| Authoring | The DSL, compiled to IR by `compileBundle` | `sendwend`            |
+| Execution | The interpreter, over abstract ports       | `sendwend/engine`     |
+| Adapter   | Cloudflare bindings, ingest, runner        | `sendwend/cloudflare` |
 
 The interpreter never touches a database or a network. Everything it needs
 arrives through the ports in `engine/ports.ts`, which is what makes a journey
@@ -316,7 +316,7 @@ is an event reference, `u.name` a profile reference (`u.userId` is always
 there). Without a contract, build them from TypeScript types:
 
 ```ts
-import { event, user } from '@shware/workflow';
+import { event, user } from 'sendwend';
 
 const e = event<{ demo_signup: Record<never, never>; demo_purchase: { value: number } }>();
 const u = user<{ userId: string; email: string; plan: string }>();
@@ -582,7 +582,7 @@ the config's `actions`. It is retried on throw, so pass `ctx.idempotencyKey` to
 any external side effect.
 
 ```ts
-import { action } from '@shware/workflow';
+import { action } from 'sendwend';
 
 export const issueCoupon = action<{ code: string }>('issue_coupon', async ({ code }, ctx) => {
   await billing.issueCoupon({ code, userId: ctx.userId, idempotencyKey: ctx.idempotencyKey });
@@ -641,7 +641,7 @@ the compile fails.
 ### Email
 
 `emailTemplate({ id, topic | transactional, from, replyTo?, unsubscribeUrl?, title, description?, props, subject, preview, component })`
-declares one. The Worker renders it with `@shware/workflow/react-email` (React's
+declares one. The Worker renders it with `sendwend/react-email` (React's
 streaming renderer, which waits for react-email's `<Tailwind>`) and sends it
 through the host's email transport, from the template's own `from`:
 
@@ -680,7 +680,7 @@ reaches its HTML and each copy's link names that copy; the resolved `topic` is
 there too, for a line like "you get these because you subscribed to tips":
 
 ```tsx
-import { useEmailContext } from '@shware/workflow/email-context';
+import { useEmailContext } from 'sendwend/email-context';
 
 const { unsubscribeUrl, preferencesUrl } = useEmailContext();
 {
@@ -704,11 +704,11 @@ The transport is the host's `email` option, chosen independently of where the
 workflow runs. Rendering, tracking and the tracked-link commit happen before it,
 the same for every provider (`EmailSender`):
 
-| Transport                                                                  | Import                                         |
-| -------------------------------------------------------------------------- | ---------------------------------------------- |
-| `cloudflareEmailTransport({ binding })` — a Worker's `send_email`          | `@shware/workflow/transports/cloudflare-email` |
-| `cloudflareEmailTransport({ accountId, apiToken })` — REST, anywhere       | `@shware/workflow/transports/cloudflare-email` |
-| `sesEmailTransport({ region, credentials? })` — SES v2, SigV4 over `fetch` | `@shware/workflow/transports/ses`              |
+| Transport                                                                  | Import                                 |
+| -------------------------------------------------------------------------- | -------------------------------------- |
+| `cloudflareEmailTransport({ binding })` — a Worker's `send_email`          | `sendwend/transports/cloudflare-email` |
+| `cloudflareEmailTransport({ accountId, apiToken })` — REST, anywhere       | `sendwend/transports/cloudflare-email` |
+| `sesEmailTransport({ region, credentials? })` — SES v2, SigV4 over `fetch` | `sendwend/transports/ses`              |
 
 `sesEmailTransport` runs in a Worker and in Node alike. Without `credentials` it
 reads `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` at send
@@ -798,11 +798,11 @@ Pushes go to the devices the engine keeps. The app registers each token with
 to the latest user that registers it. Each platform is turned on by the config,
 with its secret in the environment:
 
-| Platform  | Config                                              | Secret                                  | Transport                  |
-| --------- | --------------------------------------------------- | --------------------------------------- | -------------------------- |
-| `ios`     | `apns: { topic, keyId, teamId, environment? }`      | `APNS_PRIVATE_KEY_BASE64` (the `.p8`)   | `@shware/workflow/apns`    |
-| `android` | `fcm: { androidChannelId? }`                        | `GOOGLE_APPLICATION_CREDENTIALS_BASE64` | `@shware/workflow/fcm`     |
-| `web`     | `webPush: { subject, openedEvent?, pushServices? }` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | `@shware/workflow/webpush` |
+| Platform  | Config                                              | Secret                                  | Transport          |
+| --------- | --------------------------------------------------- | --------------------------------------- | ------------------ |
+| `ios`     | `apns: { topic, keyId, teamId, environment? }`      | `APNS_PRIVATE_KEY_BASE64` (the `.p8`)   | `sendwend/apns`    |
+| `android` | `fcm: { androidChannelId? }`                        | `GOOGLE_APPLICATION_CREDENTIALS_BASE64` | `sendwend/fcm`     |
+| `web`     | `webPush: { subject, openedEvent?, pushServices? }` | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | `sendwend/webpush` |
 
 A secret is only read when something is sent on that platform. Only a token
 the provider reports as gone is removed (and waits on `reachable('push')` wake
@@ -841,7 +841,7 @@ while the senders themselves are built per run.
 
 `apns.environment` maps a mode to `sandbox` or `production`; unlisted modes use
 `production` in production and `sandbox` otherwise. Generate a VAPID pair once
-per environment with `generateVapidKeys()` from `@shware/workflow/webpush`.
+per environment with `generateVapidKeys()` from `sendwend/webpush`.
 `webPush.openedEvent` names the contract event a browser's notification tap is
 also recorded as (`{ message_id }`), so conditions see web opens too.
 
@@ -858,7 +858,7 @@ APNs speaks HTTP/2 only, which `wrangler dev` cannot. Locally, run the relay
 next to it and point the Worker at it with `APNS_RELAY_ORIGIN`:
 
 ```js
-import { startApnsRelay } from '@shware/workflow/apns-relay';
+import { startApnsRelay } from 'sendwend/apns-relay';
 
 const relay = await startApnsRelay({ port: 8280 });
 // wrangler dev --var APNS_RELAY_ORIGIN:http://localhost:8280
@@ -877,7 +877,7 @@ first request, every problem listed, and the parsed values are what templates
 see.
 
 ```ts
-import { slackTemplate } from '@shware/workflow';
+import { slackTemplate } from 'sendwend';
 import { optional, strictObject, string } from 'zod/mini';
 import type { Env } from '../env';
 
@@ -952,7 +952,7 @@ the recipient.
 copies at-most-once cost are in the delivery report and can be counted. A
 transport of your own marks the same case by throwing an error with
 `unanswered: true` (or `UnansweredSendError`, `awaitAnswer` from
-`@shware/workflow/engine`). The Cloudflare `send_email` binding is not covered:
+`sendwend/engine`). The Cloudflare `send_email` binding is not covered:
 what it throws is taken as a refusal and retried, as before.
 
 Exactly-once is not available: Cloudflare Email Service accepts no idempotency
@@ -1046,7 +1046,7 @@ of your own — is used alone.
 
 ## `JourneyClient`
 
-`@shware/workflow/client` is the producer side: plain fetch, no dependencies.
+`sendwend/client` is the producer side: plain fetch, no dependencies.
 With a `contract`, event names and payloads are typed and checked before
 anything is sent (a refusal throws `JourneyValidationError`); a failed request
 throws `JourneyClientError` with its status and body.
@@ -1212,7 +1212,7 @@ missing from the bundle, payload predicates outside a `where`, and actions that
 are not passed in.
 
 ```ts
-import { compileConfig, plan } from '@shware/workflow';
+import { compileConfig, plan } from 'sendwend';
 import config from './workflow.config';
 
 const bundle = compileConfig(config);
@@ -1286,7 +1286,7 @@ has to be replayed.
 On Cloudflare a published version's code serves at once, whether or not its
 bundle is applied, and Workflows does not document whether a running instance
 resumes on the version it started on — so run the same check _before_
-publishing: `workflow-ui plan --database-url …` compiles the project, reads the
+publishing: `sendwend-studio plan --database-url …` compiles the project, reads the
 pinned IRs from the database and exits non-zero on a problem — put it in CI
 ahead of `wrangler deploy`. `journeyWorker` runs the check again when a version
 applies its own bundle and leaves the routes alone when it fails (an error is
@@ -1515,22 +1515,22 @@ database.
 - **Deploying.** With the `CF_VERSION_METADATA` binding, each `wrangler deploy` makes its own
   bundle live (see [Postgres](#postgres)); `POST /bundle/deploy` forces it.
 - **APNs in development.** `wrangler dev` (workerd) cannot make HTTP/2 subrequests: run
-  `@shware/workflow/apns-relay` and point `APNS_RELAY_ORIGIN` at it. A deployed Worker needs no
+  `sendwend/apns-relay` and point `APNS_RELAY_ORIGIN` at it. A deployed Worker needs no
   relay, and production ignores the variable.
 
 ## AWS Lambda
 
 The same config runs as one Lambda durable function behind a Function URL, on
 Postgres. `@aws/durable-execution-sdk-js` and `@aws-sdk/client-lambda` are optional
-peer dependencies, needed only by `@shware/workflow/aws`. The durable SDK's own type
+peer dependencies, needed only by `sendwend/aws`. The durable SDK's own type
 declarations reference `aws-lambda`, so a TypeScript project that type-checks
 dependencies (no `skipLibCheck`) also needs `@types/aws-lambda`.
 
 ```ts
 // src/aws.ts
-import { journeyLambda } from '@shware/workflow/aws';
-import { postgresJsStore } from '@shware/workflow/postgres-js';
-import { sesEmailTransport } from '@shware/workflow/transports/ses';
+import { journeyLambda } from 'sendwend/aws';
+import { postgresJsStore } from 'sendwend/postgres-js';
+import { sesEmailTransport } from 'sendwend/transports/ses';
 import config from '../workflow.config';
 import { env } from './env.aws'; // process.env, parsed with zod
 
@@ -1633,7 +1633,7 @@ request in. The tracking routes and `/health` never ask it. `bearerMatches` and
 `timingSafeEqual` are exported for building one:
 
 ```ts
-import { journeyLambda, timingSafeEqual } from '@shware/workflow/aws';
+import { journeyLambda, timingSafeEqual } from 'sendwend/aws';
 
 journeyLambda({
   // ...
@@ -1717,9 +1717,9 @@ durable-function service. The process is the runtime — instances are rows, and
 process started this way take them a turn at a time.
 
 ```ts
-import { journeyNode } from '@shware/workflow/node';
-import { postgresJsClient } from '@shware/workflow/postgres-js';
 import postgres from 'postgres';
+import { journeyNode } from 'sendwend/node';
+import { postgresJsClient } from 'sendwend/postgres-js';
 import config from './workflow.config';
 
 const journeys = journeyNode({
@@ -1777,8 +1777,8 @@ export default { fetch: journeys.fetch, scheduled: journeys.scheduled };
 
 The engine's tables live in one Postgres schema, `workflow` unless the config
 says `database: { schema }`, so their short names never meet the app's. The
-host owns the migrations. `npx workflow-ui generate --out <file>` (from
-`@shware/workflow-ui`) writes the tables as one drizzle file on that schema;
+host owns the migrations. `npx sendwend-studio generate --out <file>` (from
+`@sendwend/studio`) writes the tables as one drizzle file on that schema;
 re-export it from your drizzle schema and let drizzle-kit write the migration.
 Run `--check` in CI to catch an SDK upgrade that changed them. The file is laid
 out the way a prettier-compatible formatter at 100 columns lays it out, so
@@ -1805,12 +1805,12 @@ tables change:
 Old ledger rows, stored IRs and journeys in flight are not migrated: the engine
 has no meaning for an entry without an occurrence or an IR without a policy.
 Drain or reset the engine's data (or migrate it as you see fit), regenerate the
-drizzle file (`workflow-ui generate`), let drizzle-kit write the migration, and
+drizzle file (`sendwend-studio generate`), let drizzle-kit write the migration, and
 redeploy, which rewrites the routes. `POST /bundle/deploy` refuses to run until
 the new columns and indexes exist.
 
 **Upgrading to 12.7 (self-hosted runtime).** Two tables are added, `run` and
-`run_step`, the state of `@shware/workflow/node`. Regenerate the drizzle file and
+`run_step`, the state of `sendwend/node`. Regenerate the drizzle file and
 let drizzle-kit write the migration; `POST /bundle/deploy` refuses to run until
 they exist, on every runtime (the schema check knows one set of tables). On
 Cloudflare and AWS they stay empty.
@@ -1934,7 +1934,7 @@ On Postgres the engine also keeps:
   seeding ends and the sizes are recorded when it has, so `sizes` is empty for
   a sweep that left the pass unfinished.
 
-`@shware/workflow-ui/postgres` reads all of it for the studio.
+`@sendwend/studio/postgres` reads all of it for the studio.
 
 ## HTTP surface
 
@@ -2057,21 +2057,21 @@ the next trigger the policy allows enters again.
 
 ## Exports
 
-| Subpath                        | Contents                                                                                           |
-| ------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `@shware/workflow`             | The DSL, `defineContract`, `defineConfig`, `compileConfig`, `compileBundle`, `plan`, templates, IR |
-| `@shware/workflow/engine`      | The interpreter (`runJourney`) and its ports, condition evaluation, bucketing                      |
-| `@shware/workflow/cloudflare`  | `journeyWorker`, `JourneyRunner`, `handleRequest`, the ingest functions, senders, the store        |
-| `@shware/workflow/store`       | The `JourneyStore` port, the Postgres store, `renderPostgresDdl`, `renderDrizzleSchema`            |
-| `@shware/workflow/client`      | `JourneyClient`, the producer side of the HTTP API                                                 |
-| `@shware/workflow/postgres-js` | `postgresJsStore`, the Postgres store over postgres.js (peer `postgres`)                           |
-| `@shware/workflow/react-email` | `registryRenderer`, the email renderer over the registry (peers `react`, `react-dom`)              |
-| `@shware/workflow/push`        | `registryPushRenderer`, push content from the registry                                             |
-| `@shware/workflow/apns`        | `ApnsPushSender` over an `ApnsProviderToken`, token-based APNs over HTTP/2                         |
-| `@shware/workflow/apns-relay`  | `startApnsRelay`, the Node HTTP/1.1 to HTTP/2 relay for `wrangler dev`                             |
-| `@shware/workflow/fcm`         | `FcmPushSender` over an `FcmAccessToken`, FCM HTTP v1 for Android                                  |
-| `@shware/workflow/webpush`     | `WebPushSender` over a `VapidSigner`, `generateVapidKeys`; standard Web Push with VAPID            |
-| `@shware/workflow/webhooks`    | `SlackWebhookSender` and `DiscordWebhookSender`                                                    |
+| Subpath                | Contents                                                                                           |
+| ---------------------- | -------------------------------------------------------------------------------------------------- |
+| `sendwend`             | The DSL, `defineContract`, `defineConfig`, `compileConfig`, `compileBundle`, `plan`, templates, IR |
+| `sendwend/engine`      | The interpreter (`runJourney`) and its ports, condition evaluation, bucketing                      |
+| `sendwend/cloudflare`  | `journeyWorker`, `JourneyRunner`, `handleRequest`, the ingest functions, senders, the store        |
+| `sendwend/store`       | The `JourneyStore` port, the Postgres store, `renderPostgresDdl`, `renderDrizzleSchema`            |
+| `sendwend/client`      | `JourneyClient`, the producer side of the HTTP API                                                 |
+| `sendwend/postgres-js` | `postgresJsStore`, the Postgres store over postgres.js (peer `postgres`)                           |
+| `sendwend/react-email` | `registryRenderer`, the email renderer over the registry (peers `react`, `react-dom`)              |
+| `sendwend/push`        | `registryPushRenderer`, push content from the registry                                             |
+| `sendwend/apns`        | `ApnsPushSender` over an `ApnsProviderToken`, token-based APNs over HTTP/2                         |
+| `sendwend/apns-relay`  | `startApnsRelay`, the Node HTTP/1.1 to HTTP/2 relay for `wrangler dev`                             |
+| `sendwend/fcm`         | `FcmPushSender` over an `FcmAccessToken`, FCM HTTP v1 for Android                                  |
+| `sendwend/webpush`     | `WebPushSender` over a `VapidSigner`, `generateVapidKeys`; standard Web Push with VAPID            |
+| `sendwend/webhooks`    | `SlackWebhookSender` and `DiscordWebhookSender`                                                    |
 
 ## Testing
 
@@ -2080,6 +2080,6 @@ the Cloudflare adapter against fakes that dispatch on the exact SQL strings the
 real code sends, so changing a query means updating the fake, deliberately.
 
 In an app, `compileConfig(config)` makes the compiled IR snapshot-testable, and
-`runJourney` from `@shware/workflow/engine` runs a journey against an in-memory
+`runJourney` from `sendwend/engine` runs a journey against an in-memory
 host, with `registryRenderer` and `registryPushRenderer` rendering what it
 sends.

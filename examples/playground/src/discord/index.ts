@@ -1,4 +1,4 @@
-import { discordTemplate } from '@shware/workflow';
+import { discordTemplate } from 'sendwend';
 import * as z from 'zod/mini';
 
 /** The community server's webhook: a secret, so the Worker's environment holds it. */

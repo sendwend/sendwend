@@ -1,7 +1,7 @@
-import type { ConditionIR, NodeIR } from '@shware/workflow';
 import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ConditionIR, NodeIR } from 'sendwend';
 import { superellipse } from './corner-shape';
 
 /**

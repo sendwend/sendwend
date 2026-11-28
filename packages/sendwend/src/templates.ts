@@ -17,7 +17,7 @@ import { type EmailAddress, assertEmailMetadata, assertTemplateTopic } from './t
  *
  * Kept free of React and of any renderer: the definitions are plain data plus
  * a function, so the DSL, the Worker and the studio can all import them; the
- * React rendering lives in `@shware/workflow/react-email`.
+ * React rendering lives in `sendwend/react-email`.
  *
  * Supported schemas (v1): a strict object (`z.strictObject`) whose fields are
  * string / number / boolean — optionally as enums or literals, optionally
@@ -92,7 +92,7 @@ interface TemplateBase<S extends PropsSchema> {
 /**
  * Who an email comes from and where it leads: declared on each template, never inherited from a
  * global sender. Metadata, not props — the component never receives it; its layout reads the
- * resolved unsubscribe link with `useEmailContext()` (`@shware/workflow/email-context`).
+ * resolved unsubscribe link with `useEmailContext()` (`sendwend/email-context`).
  */
 export interface EmailMetadata {
   readonly from: EmailAddress;
@@ -163,7 +163,7 @@ export interface EmailTemplate<S extends PropsSchema = PropsSchema, T extends st
   readonly subject: string;
   /** The subscription topic the email belongs to; null for a transactional email. */
   readonly topic: T | null;
-  /** The email body: a component over the parsed props (rendered by `@shware/workflow/react-email`). */
+  /** The email body: a component over the parsed props (rendered by `sendwend/react-email`). */
   readonly component: (props: Readonly<core.output<S>>) => unknown;
 }
 

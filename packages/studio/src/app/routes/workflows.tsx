@@ -189,7 +189,7 @@ export const workflowDetailRoute = createRoute({
 
 /* --------------------------------- Canvas --------------------------------- */
 
-const SELECTION_KEY = 'workflow-ui:canvas-selection';
+const SELECTION_KEY = 'sendwend-studio:canvas-selection';
 
 /** The node last selected on `workflowId`'s canvas in this tab, if any. */
 export function rememberedSelection(workflowId: string): string | undefined {

@@ -1,13 +1,8 @@
 import { render } from '@react-email/render';
-import {
-  type EmailConfig,
-  type EmailTemplate,
-  PREVIEW_MESSAGE_ID,
-  resolveEmail,
-} from '@shware/workflow';
-import { EmailProvider } from '@shware/workflow/email-context';
 import { useQuery } from '@tanstack/react-query';
 import { createElement } from 'react';
+import { type EmailConfig, type EmailTemplate, PREVIEW_MESSAGE_ID, resolveEmail } from 'sendwend';
+import { EmailProvider } from 'sendwend/email-context';
 import {
   type Props,
   type TemplateFailure,

@@ -1,4 +1,4 @@
-import { action, performed, segment, trigger, workflow } from '@shware/workflow';
+import { action, performed, segment, trigger, workflow } from 'sendwend';
 import { contract } from './contract';
 import { email } from './email';
 

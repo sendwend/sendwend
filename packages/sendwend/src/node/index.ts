@@ -11,7 +11,7 @@ import { RunStore } from './runs';
 import { NodeRuntime, type StepRetryPolicy, type TurnResult } from './runtime';
 
 /**
- * `@shware/workflow/node` — the journey host as a Node process on Postgres, with nothing else:
+ * `sendwend/node` — the journey host as a Node process on Postgres, with nothing else:
  * no Workflow binding, no durable-function service. The process is the runtime (`NodeRuntime`):
  * instances are rows, and workers in this process — and in every other process started the same
  * way — take them a turn at a time.

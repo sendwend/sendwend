@@ -1,5 +1,5 @@
-import { emailTemplate, pushTemplate } from '@shware/workflow';
 import { createElement } from 'react';
+import { emailTemplate, pushTemplate } from 'sendwend';
 import * as z from 'zod/mini';
 
 /** A small project's one template module: both channels in one exported registry, no index files. */

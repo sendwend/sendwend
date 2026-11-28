@@ -1,4 +1,4 @@
-import { defineContract } from '@shware/workflow';
+import { defineContract } from 'sendwend';
 import * as z from 'zod/mini';
 
 /** The fixtures' shared contract: one event, one profile field. */

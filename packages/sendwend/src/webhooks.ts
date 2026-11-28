@@ -3,7 +3,7 @@ import { awaitAnswer } from './engine/retry';
 import type { DiscordContent, SlackContent } from './templates';
 
 /**
- * `@shware/workflow/webhooks` — messages posted to a team channel through an incoming webhook:
+ * `sendwend/webhooks` — messages posted to a team channel through an incoming webhook:
  * Discord (`discord-api-types` bodies) and Slack (Block Kit). Plain fetch, no SDKs. A template
  * names its webhook through the Worker's environment (`webhook: (env) => env.WEBHOOK_DISCORD_…`), so the
  * renderer hands the sender both the URL and the message.

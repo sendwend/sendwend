@@ -1,4 +1,4 @@
-import { defineConfig } from '@shware/workflow';
+import { defineConfig } from 'sendwend';
 import { templates } from './src/templates';
 import {
   activationNudge,

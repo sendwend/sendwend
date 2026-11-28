@@ -1,8 +1,8 @@
-import type { ConditionIR, WorkflowIR } from '@shware/workflow';
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { ConditionIR, WorkflowIR } from 'sendwend';
 import { Breadcrumb } from '../../components/breadcrumb';
 import { SearchInput } from '../../components/input/search-input';
 import { SegmentList } from '../../components/segment-list';

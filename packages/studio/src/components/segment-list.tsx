@@ -1,7 +1,7 @@
-import type { ConditionIR } from '@shware/workflow';
 import { clsx } from 'clsx';
 import { Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { ConditionIR } from 'sendwend';
 import type { SegmentReport } from '../config';
 import { displayName } from '../utils/label';
 import { superellipse } from './corner-shape';

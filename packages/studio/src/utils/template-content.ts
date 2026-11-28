@@ -1,3 +1,4 @@
+import type { ComponentType } from 'react';
 import {
   type DiscordContent,
   type DiscordTemplate,
@@ -12,8 +13,7 @@ import {
   renderDiscordContent,
   renderPushContent,
   renderSlackContent,
-} from '@shware/workflow';
-import type { ComponentType } from 'react';
+} from 'sendwend';
 import type { ResolvedStudioConfig } from '../config';
 import { lookup } from './lookup';
 

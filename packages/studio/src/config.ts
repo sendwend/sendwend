@@ -6,12 +6,12 @@ import type {
   SegmentIR,
   SlackTemplate,
   WorkflowIR,
-} from '@shware/workflow';
+} from 'sendwend';
 
 /**
  * The studio's own types: the stats source it reads numbers from
  * (`workflow.stats.ts`, `defineStats`) and the shape the app receives from the
- * dev server. The project itself is `@shware/workflow`'s `defineConfig({...})`
+ * dev server. The project itself is `sendwend`'s `defineConfig({...})`
  * in workflow.config.ts — the studio reads it, it defines nothing of its own.
  */
 

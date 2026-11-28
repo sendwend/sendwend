@@ -7,7 +7,7 @@ import {
 } from './store/postgres';
 
 /**
- * `@shware/workflow/postgres-js` — the Postgres store over postgres.js
+ * `sendwend/postgres-js` — the Postgres store over postgres.js
  * (`postgres` is an optional peer dependency; import this subpath only when
  * you use it). On Cloudflare the connection string is Hyperdrive's.
  */

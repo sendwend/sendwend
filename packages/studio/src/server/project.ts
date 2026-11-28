@@ -7,7 +7,7 @@ import {
   isEmailTemplate,
   isPushTemplate,
   isSlackTemplate,
-} from '@shware/workflow';
+} from 'sendwend';
 import type { ViteDevServer } from 'vite';
 import type { ResolvedStudioConfig, StudioError } from '../config';
 
@@ -15,7 +15,7 @@ import type { ResolvedStudioConfig, StudioError } from '../config';
  * Reading the project — on the dev server, never in the browser.
  *
  * workflow.config.ts default-exports `defineConfig({...})` from
- * `@shware/workflow`, and the studio reads exactly that: its workflows,
+ * `sendwend`, and the studio reads exactly that: its workflows,
  * segments, actions, template registries, title and what the email templates share. It is
  * compiled with `compileConfig`, the same compile the Worker deploys, so the
  * studio lists exactly what would ship.
@@ -168,7 +168,7 @@ export async function loadSnapshot(options: {
     const exported = (await load(configPath)).default;
     if (!isConfig(exported)) {
       throw new StudioLoadError(
-        `${configPath} must \`export default defineConfig({...})\` from '@shware/workflow'.`
+        `${configPath} must \`export default defineConfig({...})\` from 'sendwend'.`
       );
     }
     config = exported;

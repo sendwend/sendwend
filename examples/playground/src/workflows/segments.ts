@@ -1,4 +1,4 @@
-import { and, eq, performed, segment } from '@shware/workflow';
+import { and, eq, performed, segment } from 'sendwend';
 import { e, u } from './schema';
 
 /**

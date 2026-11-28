@@ -1,4 +1,4 @@
-import { eq, trigger, workflow } from '@shware/workflow';
+import { eq, trigger, workflow } from 'sendwend';
 import { email } from '../email';
 import { push } from '../push';
 import { slack } from '../slack';

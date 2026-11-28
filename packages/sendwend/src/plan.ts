@@ -152,7 +152,7 @@ function statusOf(local: { contentHash: string }, deployed: { contentHash: strin
   /*
    * Provenance is deliberately not part of the comparison: a recorded loc is a
    * source map, and its path depends on the machine and the directory the
-   * compile ran from ('packages/workflow/src/wf.ts' from the workspace root,
+   * compile ran from ('packages/sendwend/src/wf.ts' from the workspace root,
    * 'src/wf.ts' from the package). Comparing it turned every CI run into a
    * wall of metadata_only against a locally compiled deploy. Descriptions,
    * labels and reasons still count — those are edits somebody made.

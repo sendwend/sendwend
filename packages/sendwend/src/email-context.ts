@@ -2,9 +2,9 @@ import { type ReactNode, createContext, createElement, useContext } from 'react'
 import type { ResolvedEmail } from './email';
 
 /**
- * `@shware/workflow/email-context` — the email being rendered, for its components: the resolved
+ * `sendwend/email-context` — the email being rendered, for its components: the resolved
  * metadata (`resolveEmail`) of the template, so a shared layout renders the unsubscribe link the
- * template resolves to instead of a URL of its own. The renderer (`@shware/workflow/react-email`)
+ * template resolves to instead of a URL of its own. The renderer (`sendwend/react-email`)
  * and the studio's preview both provide it; the props stay the template's own.
  *
  *   const { unsubscribeUrl } = useEmailContext();
@@ -31,7 +31,7 @@ export function useEmailContext(): ResolvedEmail {
   if (email === undefined) {
     throw new Error(
       'useEmailContext() is called outside an email render: render the template with ' +
-        "@shware/workflow/react-email's registryRenderer, or wrap it in <EmailProvider email={resolveEmail(template, config.email)}>"
+        "sendwend/react-email's registryRenderer, or wrap it in <EmailProvider email={resolveEmail(template, config.email)}>"
     );
   }
   return email;

@@ -8,15 +8,15 @@ import {
   describeInFlight,
   isConfig,
   pinnedWorkflows,
-} from '@shware/workflow';
-import { postgresJsStore } from '@shware/workflow/postgres-js';
+} from 'sendwend';
+import { postgresJsStore } from 'sendwend/postgres-js';
 import { runnerImport } from 'vite';
 import { findConfig } from './server';
 
 /**
- * `workflow-ui plan` — the deploy-time check, before the deploy: compiles the project and holds
+ * `sendwend-studio plan` — the deploy-time check, before the deploy: compiles the project and holds
  * the bundle, with the templates this code would serve, against the workflow versions journeys
- * are still running on in the database (`checkInFlight` in `@shware/workflow`). On Cloudflare a
+ * are still running on in the database (`checkInFlight` in `sendwend`). On Cloudflare a
  * new version's code serves the moment it is published, so the host's own refusal comes too late
  * to protect a running journey from a template change; CI runs this ahead of `wrangler deploy`
  * and stops on a non-zero exit.
@@ -47,7 +47,7 @@ export async function planDeploy(options: PlanOptions): Promise<PlanReport> {
   const { module } = await runnerImport<{ default?: unknown }>(configPath);
   if (!isConfig(module.default)) {
     throw new Error(
-      `workflow-ui: ${relative(cwd, configPath)} must \`export default defineConfig({...})\``
+      `sendwend-studio: ${relative(cwd, configPath)} must \`export default defineConfig({...})\``
     );
   }
   const config: JourneyConfig = module.default;

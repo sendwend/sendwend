@@ -1,4 +1,4 @@
-import { defineContract, templatesFor } from '@shware/workflow';
+import { defineContract, templatesFor } from 'sendwend';
 import * as z from 'zod/mini';
 
 /**

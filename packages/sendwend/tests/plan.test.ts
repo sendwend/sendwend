@@ -208,7 +208,7 @@ describe('plan', () => {
 describe('provenance never reaches plan', () => {
   /*
    * A recorded loc is a source map, not content: it moves with the machine and
-   * with the directory the compile ran from ('packages/workflow/src/wf.ts' from
+   * with the directory the compile ran from ('packages/sendwend/src/wf.ts' from
    * the workspace root, 'src/wf.ts' from the package). Comparing it made CI
    * report every workflow as metadata_only against a locally compiled deploy —
    * noise on a diff whose whole job is to be trusted.

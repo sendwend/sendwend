@@ -1,0 +1,39 @@
+{
+  "name": "sendwend-monorepo",
+  "private": true,
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "format": "oxfmt",
+    "lint": "oxlint --fix",
+    "check-types": "turbo run check-types",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@changesets/cli": "^3.0.3",
+    "@commitlint/cli": "^21.2.4",
+    "@commitlint/config-conventional": "^21.2.4",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.2",
+    "oxfmt": "^0.79.0",
+    "oxlint": "^1.94.0",
+    "oxlint-tsgolint": "^7.0.2008",
+    "tsdown": "0.23.7",
+    "turbo": "^2.11.13",
+    "typescript": "^7.0.2"
+  },
+  "lint-staged": {
+    "*.{js,jsx,ts,tsx,mjs,cjs}": [
+      "oxlint --fix",
+      "oxfmt"
+    ],
+    "*.{json,jsonc,css,scss,less,md,mdx,yaml,yml}": [
+      "oxfmt"
+    ]
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "packageManager": "pnpm@12.23.0"
+}

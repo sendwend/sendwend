@@ -4,7 +4,7 @@ import { awaitAnswer, isRetryableStatus } from '../engine/retry';
 import type { EmailAddress } from '../template-rules';
 
 /**
- * `@shware/workflow/transports/cloudflare-email` — Cloudflare Email Service, through the
+ * `sendwend/transports/cloudflare-email` — Cloudflare Email Service, through the
  * Worker's `send_email` binding or, from anywhere else (a Lambda), its REST API. Both take the
  * same finished email; only the call and the way each reports a failure differ.
  */

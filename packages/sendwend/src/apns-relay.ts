@@ -2,7 +2,7 @@ import { type IncomingMessage, type ServerResponse, createServer } from 'node:ht
 import { http2Sessions } from './http2-client';
 
 /**
- * `@shware/workflow/apns-relay` — a development-only HTTP/1.1 → HTTP/2 relay
+ * `sendwend/apns-relay` — a development-only HTTP/1.1 → HTTP/2 relay
  * for APNs, run under Node next to `wrangler dev`.
  *
  * APNs accepts HTTP/2 only, and workerd (the local Workers runtime) cannot

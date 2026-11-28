@@ -34,7 +34,7 @@ import { AwsInstances, type RunInput, isRunInput } from './instances';
 import { type LambdaApi, sdkLambdaApi } from './lambda-api';
 
 /**
- * `@shware/workflow/aws` — the journey host as one Lambda durable function behind a Function
+ * `sendwend/aws` — the journey host as one Lambda durable function behind a Function
  * URL, on Postgres.
  *
  * The one handler tells three inputs apart by the event's top-level shape: a Function URL

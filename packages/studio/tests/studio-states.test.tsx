@@ -1,5 +1,5 @@
-import { type NodeIR, defineConfig } from '@shware/workflow';
 import { cleanup, render, screen } from '@testing-library/react';
+import { type NodeIR, defineConfig } from 'sendwend';
 import { afterEach, describe, expect, test } from 'vitest';
 import { StatsNotice, errorMessage, statsStatus } from '../src/app/routes/metrics';
 import { rememberSelection, rememberedSelection } from '../src/app/routes/workflows';

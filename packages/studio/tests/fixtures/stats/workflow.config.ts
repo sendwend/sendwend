@@ -1,3 +1,3 @@
-import { defineConfig } from '@shware/workflow';
+import { defineConfig } from 'sendwend';
 
 export default defineConfig({ workflows: [] });

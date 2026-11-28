@@ -5,7 +5,7 @@ import { base64url, pemToDer } from './jwt';
 import type { PushRenderer } from './push';
 
 /**
- * `@shware/workflow/fcm` — push delivery through Firebase Cloud Messaging's
+ * `sendwend/fcm` — push delivery through Firebase Cloud Messaging's
  * HTTP v1 API, from a service account. No dependencies: the OAuth2 access
  * token is minted by signing a JWT with WebCrypto (Workers, Node 20+, Deno,
  * Bun), so this runs wherever the engine runs.

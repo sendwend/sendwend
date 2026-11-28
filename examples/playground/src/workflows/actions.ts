@@ -1,4 +1,4 @@
-import { action } from '@shware/workflow';
+import { action } from 'sendwend';
 
 /**
  * A custom action: plain code for what the built-in nodes do not cover. The
