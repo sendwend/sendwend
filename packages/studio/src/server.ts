@@ -37,7 +37,7 @@ const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 function resolveAppRoot(): string {
   const candidates = [resolve(packageRoot, 'src/app'), resolve(packageRoot, '../src/app')];
   const found = candidates.find((path) => existsSync(resolve(path, 'index.html')));
-  if (!found) throw new Error('sendwend-studio: could not locate the app root');
+  if (!found) throw new Error('sendwend: could not locate the app root');
   return found;
 }
 
@@ -56,7 +56,7 @@ const CONFIG_CANDIDATES = [
 export function findConfig(cwd: string, explicit?: string): string {
   if (explicit !== undefined) {
     const path = resolve(cwd, explicit);
-    if (!existsSync(path)) throw new Error(`sendwend-studio: config not found at ${path}`);
+    if (!existsSync(path)) throw new Error(`sendwend: config not found at ${path}`);
     return path;
   }
   const found = CONFIG_CANDIDATES.map((name) => resolve(cwd, name)).find((path) =>
@@ -64,7 +64,7 @@ export function findConfig(cwd: string, explicit?: string): string {
   );
   if (found === undefined) {
     throw new Error(
-      `sendwend-studio: no workflow.config.ts in ${cwd}.\n` +
+      `sendwend: no workflow.config.ts in ${cwd}.\n` +
         `Export defineConfig({ workflows, templates }) from 'sendwend' there, or pass --config <path>.`
     );
   }
@@ -80,7 +80,7 @@ const STATS_CANDIDATES = ['workflow.stats.ts', 'workflow.stats.tsx', 'workflow.s
 export function findStats(cwd: string, explicit?: string): string | undefined {
   if (explicit !== undefined) {
     const path = resolve(cwd, explicit);
-    if (!existsSync(path)) throw new Error(`sendwend-studio: stats source not found at ${path}`);
+    if (!existsSync(path)) throw new Error(`sendwend: stats source not found at ${path}`);
     return path;
   }
   return STATS_CANDIDATES.map((name) => resolve(cwd, name)).find((path) => existsSync(path));
@@ -142,7 +142,7 @@ async function loadStats(
   const mod = await dev.ssrLoadModule(statsPath);
   const stats: unknown = mod.default;
   if (typeof stats !== 'object' || stats === null) {
-    throw new Error(`sendwend-studio: ${statsPath} must default-export defineStats({...})`);
+    throw new Error(`sendwend: ${statsPath} must default-export defineStats({...})`);
   }
   return stats;
 }
@@ -252,7 +252,7 @@ export function projectPlugin(configPath: string, statsPath: string | undefined)
             }
             sendJson(200, (await fn(...args)) ?? null);
           } catch (error) {
-            dev.config.logger.error(`[sendwend-studio] stats ${method} failed: ${String(error)}`);
+            dev.config.logger.error(`[sendwend] stats ${method} failed: ${String(error)}`);
             sendJson(500, { error: error instanceof Error ? error.message : String(error) });
           }
         })();

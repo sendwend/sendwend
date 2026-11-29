@@ -3,13 +3,13 @@ import { generateSchema } from './generate';
 import { startStudio } from './server';
 
 /**
- * `sendwend-studio` — start the studio over the project in ./workflow.config.ts.
+ * `sendwend`: the command `@sendwend/studio` installs, run in a project that has the package.
  *
- *   npx sendwend-studio              # reads ./workflow.config.ts (and ./workflow.stats.ts)
- *   npx sendwend-studio --port 5000
- *   npx sendwend-studio --config apps/marketing/workflow.config.ts
- *   npx sendwend-studio generate --out ../../packages/db/src/schema/workflow.ts [--check]
- *   npx sendwend-studio plan --database-url $DATABASE_URL
+ *   sendwend dev                     # the studio over ./workflow.config.ts (and ./workflow.stats.ts)
+ *   sendwend dev --port 5000
+ *   sendwend dev --config apps/marketing/workflow.config.ts
+ *   sendwend generate --out ../../packages/db/src/schema/workflow.ts [--check]
+ *   sendwend plan --database-url $DATABASE_URL
  */
 
 interface Args {
@@ -40,18 +40,23 @@ function parseArgs(argv: string[]): Args {
 }
 
 const HELP = `
-  sendwend-studio — review your workflows, templates and reports
+  sendwend — the studio, the database schema and the deploy check of a sendwend project
 
   Usage
-    $ sendwend-studio [dev] [options]
-    $ sendwend-studio generate --out <file> [--check] [--config <path>]
-    $ sendwend-studio plan --database-url <url> [--config <path>]
+    $ sendwend dev [options]
+    $ sendwend generate --out <file> [--check] [--config <path>]
+    $ sendwend plan --database-url <url> [--config <path>]
+
+  Commands
+    dev                  Start the studio: workflows, templates and reports in the browser
+    generate             Write the engine's Postgres tables as a drizzle schema file
+    plan                 Check the bundle against the journeys still running in the database
 
   Options
-    -p, --port <port>    Port to listen on (default 4321)
+    -p, --port <port>    dev: port to listen on (default 4321)
+    -s, --stats <path>   dev: stats source (default ./workflow.stats.ts, if present)
+        --open           dev: open the browser on start
     -c, --config <path>  Project file (default ./workflow.config.ts)
-    -s, --stats <path>   Stats source (default ./workflow.stats.ts, if present)
-        --open           Open the browser on start
     -o, --out <file>     generate: where the drizzle schema file goes
         --check          generate: fail when the file is out of date, write nothing
     -d, --database-url   plan: the engine's database (default $DATABASE_URL); exits 1 when the
@@ -76,7 +81,7 @@ async function main(): Promise<void> {
       });
       if (result === 'outdated') {
         console.error(
-          `\n  ${args.out} is out of date — run sendwend-studio generate, then your migration tool\n`
+          `\n  ${args.out} is out of date — run sendwend generate, then your migration tool\n`
         );
         process.exitCode = 1;
       } else {
@@ -117,10 +122,18 @@ async function main(): Promise<void> {
     return;
   }
 
-  // `dev` is accepted so the command reads well; the studio is the default mode
-  const argv = process.argv.slice(2).filter((arg) => arg !== 'dev');
-  const args = parseArgs(argv);
+  if (command !== 'dev') {
+    // No command, or `--help` alone, asks what there is; anything else is a mistake.
+    const asksForHelp = command === undefined || command === '--help' || command === '-h';
+    console.log(HELP);
+    if (!asksForHelp) {
+      console.error(`\n  unknown command "${command}"\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
 
+  const args = parseArgs(rest);
   if (args.help) {
     console.log(HELP);
     return;
@@ -134,7 +147,7 @@ async function main(): Promise<void> {
       open: args.open,
     });
     const address = server.resolvedUrls?.local[0] ?? `http://localhost:${args.port ?? 4321}`;
-    console.log(`\n  sendwend-studio ready at ${address}\n`);
+    console.log(`\n  Sendwend Studio ready at ${address}\n`);
   } catch (error) {
     console.error(`\n${error instanceof Error ? error.message : String(error)}\n`);
     process.exitCode = 1;

@@ -265,7 +265,7 @@ curl -X POST https://workflow.acme.test/bundle/deploy -H "authorization: Bearer 
 
 `POST /bundle/deploy` compiles the config the Worker was built with and swaps
 the routing table. Run it after every deploy that changes a journey. Before
-`wrangler deploy`, `sendwend-studio plan --database-url $DATABASE_URL` checks the
+`wrangler deploy`, `sendwend plan --database-url $DATABASE_URL` checks the
 bundle against the journeys still running (see [Versioning](#versioning)).
 
 ### 7. Send events
@@ -1286,7 +1286,7 @@ has to be replayed.
 On Cloudflare a published version's code serves at once, whether or not its
 bundle is applied, and Workflows does not document whether a running instance
 resumes on the version it started on — so run the same check _before_
-publishing: `sendwend-studio plan --database-url …` compiles the project, reads the
+publishing: `sendwend plan --database-url …` compiles the project, reads the
 pinned IRs from the database and exits non-zero on a problem — put it in CI
 ahead of `wrangler deploy`. `journeyWorker` runs the check again when a version
 applies its own bundle and leaves the routes alone when it fails (an error is
@@ -1776,7 +1776,7 @@ export default { fetch: journeys.fetch, scheduled: journeys.scheduled };
 
 The engine's tables live in one Postgres schema, `workflow` unless the config
 says `database: { schema }`, so their short names never meet the app's. The
-host owns the migrations. `npx sendwend-studio generate --out <file>` (from
+host owns the migrations. `sendwend generate --out <file>` (from
 `@sendwend/studio`) writes the tables as one drizzle file on that schema;
 re-export it from your drizzle schema and let drizzle-kit write the migration.
 Run `--check` in CI to catch an SDK upgrade that changed them. The file is laid
@@ -1804,7 +1804,7 @@ tables change:
 Old ledger rows, stored IRs and journeys in flight are not migrated: the engine
 has no meaning for an entry without an occurrence or an IR without a policy.
 Drain or reset the engine's data (or migrate it as you see fit), regenerate the
-drizzle file (`sendwend-studio generate`), let drizzle-kit write the migration, and
+drizzle file (`sendwend generate`), let drizzle-kit write the migration, and
 redeploy, which rewrites the routes. `POST /bundle/deploy` refuses to run until
 the new columns and indexes exist.
 

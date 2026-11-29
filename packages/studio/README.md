@@ -4,9 +4,12 @@ Review the workflows, message templates and reports of a `sendwend`
 project — from a local server, the way `react-email` previews emails.
 
 ```bash
-npm i -D @sendwend/studio
-npx sendwend-studio
+pnpm add -D @sendwend/studio
+pnpm exec sendwend dev
 ```
+
+The package installs one command, `sendwend`: `sendwend dev` starts the studio, and
+[`generate`](#generate) and [`plan`](#plan) are for migrations and deploys.
 
 ## workflow.config.ts
 
@@ -122,14 +125,14 @@ variables rather than literals.
 
 ## generate
 
-`sendwend-studio generate --out <file>` writes the engine's Postgres tables as one
+`sendwend generate --out <file>` writes the engine's Postgres tables as one
 drizzle file on the config's `database.schema` (`workflow` by default), for
 your drizzle-kit to migrate. `--check` writes nothing and fails when the file
 is out of date; formatting differences do not count.
 
 ## plan
 
-`sendwend-studio plan --database-url <url>` (or `DATABASE_URL`) is the deploy-time
+`sendwend plan --database-url <url>` (or `DATABASE_URL`) is the deploy-time
 check run before the deploy. It compiles the project, reads from the database
 which workflow versions journeys are still running on, and holds the bundle —
 with the templates this code would serve — against them: a segment or action a
@@ -175,6 +178,7 @@ belongs in a command of its own.
 ## Options
 
 ```
+dev
 -p, --port <port>    Port to listen on (default 4321)
 -c, --config <path>  Project file (default ./workflow.config.ts)
 -s, --stats <path>   Stats source (default ./workflow.stats.ts, if present)

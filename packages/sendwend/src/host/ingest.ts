@@ -1438,7 +1438,7 @@ function verifyBundleHashes(parsed: BundleIR): void {
  * to deploy anyway (the refusal is a deploy-time guard; see README "Versioning" for why nothing is
  * pinned beyond the IR). On Cloudflare a published version's code serves at once, and whether a
  * running instance resumes on the version it started on is not documented, so the place to run
- * the same check is before publishing: `sendwend-studio plan`.
+ * the same check is before publishing: `sendwend plan`.
  */
 export async function deployBundle(
   env: JourneyEnv,
