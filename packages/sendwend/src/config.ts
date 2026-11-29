@@ -92,8 +92,9 @@ export interface FcmConfig {
 
 /**
  * The engine's tables live in a Postgres schema of their own, so their short names (`event`,
- * `profile`, `message`, …) never meet the app's. `sendwend-studio generate` writes them as one drizzle
- * file on this schema; the host migrates it with its own tooling.
+ * `profile`, `message`, …) never meet the app's. `sendwend generate` (the command
+ * `@sendwend/studio` installs) writes them as one drizzle file on this schema; the host migrates
+ * it with its own tooling.
  */
 export interface DatabaseConfig {
   /** The Postgres schema; `workflow` by default. */

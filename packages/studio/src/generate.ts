@@ -6,7 +6,7 @@ import { runnerImport } from 'vite';
 import { findConfig } from './server';
 
 /**
- * `sendwend-studio generate` — the engine's Postgres tables as one drizzle file, on the schema the
+ * `sendwend generate` — the engine's Postgres tables as one drizzle file, on the schema the
  * project's `database.schema` names (`workflow` by default). The host re-exports the file from
  * its drizzle schema and lets drizzle-kit write the migration, so the migration history stays the
  * host's. `--check` exits non-zero when the file on disk differs (CI, after an SDK upgrade).
@@ -40,7 +40,7 @@ export async function generateSchema(options: GenerateOptions): Promise<Generate
   const { module } = await runnerImport<{ default?: unknown }>(configPath);
   if (!isConfig(module.default)) {
     throw new Error(
-      `sendwend-studio: ${relative(cwd, configPath)} must \`export default defineConfig({...})\``
+      `sendwend: ${relative(cwd, configPath)} must \`export default defineConfig({...})\``
     );
   }
   const config: JourneyConfig = module.default;

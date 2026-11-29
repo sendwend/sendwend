@@ -21,7 +21,7 @@
     "directory": "packages/studio"
   },
   "bin": {
-    "sendwend-studio": "./dist/cli.mjs"
+    "sendwend": "./dist/cli.mjs"
   },
   "files": [
     "dist",

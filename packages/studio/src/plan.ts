@@ -14,7 +14,7 @@ import { runnerImport } from 'vite';
 import { findConfig } from './server';
 
 /**
- * `sendwend-studio plan` — the deploy-time check, before the deploy: compiles the project and holds
+ * `sendwend plan` — the deploy-time check, before the deploy: compiles the project and holds
  * the bundle, with the templates this code would serve, against the workflow versions journeys
  * are still running on in the database (`checkInFlight` in `sendwend`). On Cloudflare a
  * new version's code serves the moment it is published, so the host's own refusal comes too late
@@ -47,7 +47,7 @@ export async function planDeploy(options: PlanOptions): Promise<PlanReport> {
   const { module } = await runnerImport<{ default?: unknown }>(configPath);
   if (!isConfig(module.default)) {
     throw new Error(
-      `sendwend-studio: ${relative(cwd, configPath)} must \`export default defineConfig({...})\``
+      `sendwend: ${relative(cwd, configPath)} must \`export default defineConfig({...})\``
     );
   }
   const config: JourneyConfig = module.default;

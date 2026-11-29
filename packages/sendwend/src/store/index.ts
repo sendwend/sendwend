@@ -267,7 +267,7 @@ export class SchemaMismatchError extends Error {
 
   constructor(readonly problems: readonly string[]) {
     super(
-      `the database does not match sendwend's tables — regenerate the drizzle schema (sendwend-studio generate) and run your migrations:\n  ${problems.join('\n  ')}`
+      `the database does not match sendwend's tables — regenerate the drizzle schema (sendwend generate) and run your migrations:\n  ${problems.join('\n  ')}`
     );
   }
 }
