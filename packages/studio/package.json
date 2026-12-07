@@ -1,6 +1,6 @@
 {
   "name": "@sendwend/studio",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Sendwend Studio: review the workflows, message templates and reports of a sendwend project from a local server",
   "keywords": [
     "customer-journey",

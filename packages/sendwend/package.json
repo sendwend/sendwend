@@ -1,6 +1,6 @@
 {
   "name": "sendwend",
-  "version": "12.7.5",
+  "version": "13.0.0",
   "description": "Code-first customer journeys: typed workflows compiled to a versioned IR and run on Cloudflare Workflows, AWS Lambda or Node, with your data in your own Postgres",
   "keywords": [
     "aws-lambda",
