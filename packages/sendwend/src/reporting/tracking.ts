@@ -84,6 +84,8 @@ function requester(request: Request): Requester {
   };
 }
 
+const POSITION = /^(?:0|[1-9]\d*)$/;
+
 /** A `/t/...` request's response, or undefined when the path is not a tracking route. */
 export async function handleTracking(
   request: Request,
@@ -91,34 +93,37 @@ export async function handleTracking(
   options: TrackingOptions = {}
 ): Promise<Response | undefined> {
   const url = new URL(request.url);
-  const path = url.pathname.split('/');
+  const path = url.pathname.replace(/\/+$/, '').split('/');
   const root = path.at(1);
   const kind = path.at(2);
   const id = path.at(3);
   const position = path.at(4);
   if (root !== 't' || id === undefined || !UUID.test(id)) return undefined;
+  if (path.length !== 4 && path.length !== 5) return undefined;
   const who = requester(request);
   const read = who.method === 'GET' || who.method === 'HEAD';
-  if (kind === 'o' && read) {
+  if (kind === 'o' && path.length === 4 && read) {
     await recordOpen(reporting, id, who, options);
     return new Response(who.method === 'HEAD' ? null : GIF, {
       headers: { 'content-type': 'image/gif', 'cache-control': 'no-store, max-age=0' },
     });
   }
-  if ((kind === 'l' || kind === 'u') && position !== undefined && read) {
-    const target = await recordClick(reporting, id, Number(position), who, options);
+  if ((kind === 'l' || kind === 'u') && path.length === 5 && position !== undefined && read) {
+    if (!POSITION.test(position)) return undefined;
+    const index = Number(position);
+    if (!Number.isSafeInteger(index)) return undefined;
+    const target = await recordClick(reporting, id, index, who, options);
     if (target === undefined) return page(options, 'This link has expired.', 404);
     if (kind === 'u') return confirmUnsubscribe(reporting, options, id);
     return Response.redirect(target, 302);
   }
   // The List-Unsubscribe URL opened in a browser (a client without one-click): the same question
-  if (kind === 'u' && position === undefined && read)
-    return confirmUnsubscribe(reporting, options, id);
-  if (kind === 'd' && who.method === 'POST') {
+  if (kind === 'u' && path.length === 4 && read) return confirmUnsubscribe(reporting, options, id);
+  if (kind === 'd' && path.length === 4 && who.method === 'POST') {
     const known = await reporting.recordDeviceDelivered(id, Date.now());
     return new Response(null, { status: known ? 204 : 404 });
   }
-  if (kind === 'p' && who.method === 'POST') {
+  if (kind === 'p' && path.length === 4 && who.method === 'POST') {
     // A notification tap: a person, as the message id is what proves it is theirs. Only a push
     // copy's id proves that: an email's id is in every link of the email (forwarded, scanned,
     // logged by proxies), and taking it here would let anyone holding one forge a human open and

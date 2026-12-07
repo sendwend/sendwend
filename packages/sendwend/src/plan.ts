@@ -39,8 +39,8 @@ export interface WorkflowChange {
   before?: string;
   /** Local contentHash (absent when removed). */
   after?: string;
-  /** Workflow-level semantic fields that moved (trigger / goal / exitWhen). */
-  fields: ('trigger' | 'goal' | 'exitWhen')[];
+  /** Workflow-level semantic fields that moved (trigger / reentry / goal / exitWhen). */
+  fields: ('trigger' | 'reentry' | 'goal' | 'exitWhen')[];
   /**
    * Node-level detail, matched by structural-path id — so **inserting a node
    * shifts the ids of its later siblings**, and one insert can report as a run
@@ -63,6 +63,7 @@ export interface BundlePlan {
   segments: ResourceChange[];
   templates: ResourceChange[];
   actions: ResourceChange[];
+  topics: ResourceChange[];
   /** Whether any semantic change exists (metadata-only edits do not count). */
   hasChanges: boolean;
 }
@@ -139,7 +140,7 @@ function diffNodes(local: WorkflowIR, deployed: WorkflowIR): NodeChange[] {
 
 function diffFields(local: WorkflowIR, deployed: WorkflowIR): WorkflowChange['fields'] {
   const fields: WorkflowChange['fields'] = [];
-  for (const field of ['trigger', 'goal', 'exitWhen'] as const) {
+  for (const field of ['trigger', 'reentry', 'goal', 'exitWhen'] as const) {
     if (fullHash(stripMeta(local[field])) !== fullHash(stripMeta(deployed[field]))) {
       fields.push(field);
     }
@@ -274,13 +275,30 @@ function diffActions(local: BundleIR['actions'], deployed: BundleIR['actions']) 
   return changes.sort((a, b) => a.id.localeCompare(b.id));
 }
 
+function diffTopics(
+  local: readonly string[] = [],
+  deployed: readonly string[] = []
+): ResourceChange[] {
+  const deployedSet = new Set(deployed);
+  const changes: ResourceChange[] = local.map((topic) => ({
+    id: topic,
+    status: deployedSet.has(topic) ? ('unchanged' as const) : ('added' as const),
+  }));
+  const localSet = new Set(local);
+  for (const topic of deployed) {
+    if (!localSet.has(topic)) changes.push({ id: topic, status: 'removed' });
+  }
+  return changes.sort((a, b) => a.id.localeCompare(b.id));
+}
+
 /** Empty bundle: the default `deployed` on a first deploy, so everything reports as added. */
-const EMPTY: Pick<BundleIR, 'workflows' | 'segments' | 'templates' | 'actions'> = {
-  workflows: [],
-  segments: [],
-  templates: [],
-  actions: [],
-};
+const EMPTY: Pick<BundleIR, 'workflows' | 'segments' | 'templates' | 'actions' | 'subscriptions'> =
+  {
+    workflows: [],
+    segments: [],
+    templates: [],
+    actions: [],
+  };
 
 /**
  * Compute a deployment plan. Omitting `deployed` means a first deploy.
@@ -294,10 +312,11 @@ export function plan(local: BundleIR, deployed?: BundleIR): BundlePlan {
   const segments = diffSegments(local.segments, base.segments);
   const templates = diffTemplates(local.templates, base.templates);
   const actions = diffActions(local.actions, base.actions);
+  const topics = diffTopics(local.subscriptions?.topics, base.subscriptions?.topics);
 
-  const hasChanges = [...workflows, ...segments, ...templates, ...actions].some((change) =>
-    isSemanticChange(change.status)
+  const hasChanges = [...workflows, ...segments, ...templates, ...actions, ...topics].some(
+    (change) => isSemanticChange(change.status)
   );
 
-  return { workflows, segments, templates, actions, hasChanges };
+  return { workflows, segments, templates, actions, topics, hasChanges };
 }

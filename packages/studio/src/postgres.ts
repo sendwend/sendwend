@@ -86,15 +86,10 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
    * The moment the journey clock reads "now": the latest activity in the data, so a
    * fast-forwarded run keeps reading as the history up to today however long ago it ran —
    * anchored on the real now instead, a run from last night had drifted hundreds of journey days
-   * out of every range by morning. Refreshed at the start of every call; with scale 1 it is now.
+   * out of every range by morning. Computed per call (never shared across concurrent requests).
    */
-  let anchor = Date.now();
-
-  async function refreshAnchor(): Promise<void> {
-    if (scale === 1) {
-      anchor = Date.now();
-      return;
-    }
+  async function readAnchor(now: number): Promise<number> {
+    if (scale === 1) return now;
     const rows = await sql<{ latest: Date | null }[]>`
       select greatest(
         (select max(sent_at) from ${t('message')}),
@@ -104,19 +99,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       ) as latest`;
     const row = rows.at(0);
     const latest =
-      row?.latest === null || row?.latest === undefined
-        ? Date.now()
-        : new Date(row.latest).getTime();
-    anchor = Math.min(latest, Date.now());
+      row?.latest === null || row?.latest === undefined ? now : new Date(row.latest).getTime();
+    return Math.min(latest, now);
   }
-
-  /** An instant on the journey's clock: `now - (anchor - t) × timeScale`. */
-  const onJourneyClock = (instant: postgres.PendingQuery<postgres.Row[]>) =>
-    sql`(${new Date().toISOString()}::timestamptz - (${new Date(anchor).toISOString()}::timestamptz - ${instant}) * ${scale}::float)`;
-  const virtual = (column: string) => onJourneyClock(sql`${sql(column)}`);
-
-  /** A column on the journey's clock, as a wall-clock time in the viewer's zone. */
-  const local = (column: string) => sql`(${virtual(column)} at time zone ${timeZone})`;
 
   /** `YYYY-MM-DD` of an instant in the viewer's zone. */
   const localDate = (ms: number) =>
@@ -127,35 +112,67 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       day: '2-digit',
     }).format(ms);
 
-  /** The instant a local calendar day starts. */
+  /** The instant a local calendar day starts (two-pass offset refinement handles DST transitions). */
   function startOfLocalDay(day: string): number {
     const utcMidnight = Date.parse(`${day}T00:00:00Z`);
-    // The zone's offset at that moment: how far its wall clock reads from UTC
-    const parts = Object.fromEntries(
-      new Intl.DateTimeFormat('en-US', {
-        timeZone,
-        hourCycle: 'h23',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
-        .formatToParts(utcMidnight)
-        .map((part) => [part.type, part.value])
-    );
-    const n = (type: string) => Number(parts[type] ?? 0);
-    const wall = Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second'));
-    return utcMidnight - (wall - utcMidnight);
+    const offsetAt = (ms: number): number => {
+      const parts = Object.fromEntries(
+        new Intl.DateTimeFormat('en-US', {
+          timeZone,
+          hourCycle: 'h23',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
+          .formatToParts(ms)
+          .map((part) => [part.type, part.value])
+      );
+      const n = (type: string) => Number(parts[type] ?? 0);
+      const wall = Date.UTC(
+        n('year'),
+        n('month') - 1,
+        n('day'),
+        n('hour'),
+        n('minute'),
+        n('second')
+      );
+      return wall - ms;
+    };
+    const guess = utcMidnight - offsetAt(utcMidnight);
+    return utcMidnight - offsetAt(guess);
   }
 
-  /** The real instants a virtual `YYYY-MM-DD` range (both ends inclusive, local days) covers. */
-  function realRange({ from, to }: StatsRange): { from: string; to: string } {
+  /** Per-request clock snapshot so concurrent queries never overwrite each other's anchor. */
+  async function openClock() {
     const now = Date.now();
-    const back = (ms: number) => new Date(anchor - (now - ms) / scale).toISOString();
-    // The end is the start of the next local day, not 24 hours on: a DST day is 23 or 25
-    return { from: back(startOfLocalDay(from)), to: back(startOfLocalDay(addDays(to, 1))) };
+    const anchor = await readAnchor(now);
+    const nowIso = new Date(now).toISOString();
+    const anchorIso = new Date(anchor).toISOString();
+
+    /** An instant on the journey's clock: `now - (anchor - t) × timeScale`. */
+    const onJourneyClock = (instant: postgres.PendingQuery<postgres.Row[]>) =>
+      sql`(${nowIso}::timestamptz - (${anchorIso}::timestamptz - ${instant}) * ${scale}::float)`;
+    const virtual = (column: string) => onJourneyClock(sql`${sql(column)}`);
+    /** A column on the journey's clock, as a wall-clock time in the viewer's zone. */
+    const local = (column: string) => sql`(${virtual(column)} at time zone ${timeZone})`;
+
+    /** Half-open `[from, to)` real instants covering the virtual local `YYYY-MM-DD` range. */
+    const realRange = ({ from, to }: StatsRange): { from: string; to: string } => {
+      const back = (ms: number) => new Date(anchor - (now - ms) / scale).toISOString();
+      // The end is the start of the next local day, not 24 hours on: a DST day is 23 or 25
+      return { from: back(startOfLocalDay(from)), to: back(startOfLocalDay(addDays(to, 1))) };
+    };
+
+    /** The last N journey days, oldest first, as local `YYYY-MM-DD`. */
+    const lastDays = (count = 14): string[] => {
+      const today = localDate(now);
+      return Array.from({ length: count }, (_, i) => addDays(today, i - (count - 1)));
+    };
+
+    return { onJourneyClock, local, realRange, lastDays };
   }
 
   /**
@@ -175,15 +192,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
   const channelFilter = (channel: MetricChannel | undefined) =>
     channel === undefined ? sql`true` : sql`m.channel = ${channel}`;
 
-  /** The last 14 journey days, oldest first, as local `YYYY-MM-DD`. */
-  function lastDays(count = 14): string[] {
-    const today = localDate(Date.now());
-    return Array.from({ length: count }, (_, i) => addDays(today, i - (count - 1)));
-  }
-
   return defineStats({
     async reports() {
-      await refreshAnchor();
+      const { onJourneyClock, local, realRange, lastDays } = await openClock();
       const totals = await sql<
         { id: string; entered: number; active: number; completed: number; converted: number }[]
       >`
@@ -202,6 +213,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           count(clicked_at) filter (where ${reached} is not null)::int as clicked
         from ${t('message')} m group by workflow`;
       const days = lastDays();
+      const window = realRange({ from: days[0] ?? '', to: days.at(-1) ?? '' });
       const series = await sql<
         { id: string; day: string; delivered: number; opened: number; clicked: number }[]
       >`
@@ -209,13 +221,18 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           count(${reached})::int as delivered,
           count(opened_at) filter (where ${reached} is not null)::int as opened,
           count(clicked_at) filter (where ${reached} is not null)::int as clicked
-        from ${t('message')} m where delivered_at is not null
+        from ${t('message')} m
+        where delivered_at >= ${window.from} and delivered_at < ${window.to}
         group by 1, 2`;
       const conversions = await sql<{ id: string; day: string; converted: number }[]>`
         select workflow as id,
           to_char(${onJourneyClock(sql`coalesce(converted_at, finished_at)`)} at time zone ${timeZone}, 'YYYY-MM-DD') as day,
           count(*)::int as converted
-        from ${t('instance')} where ${converted} group by 1, 2`;
+        from ${t('instance')}
+        where ${converted}
+          and coalesce(converted_at, finished_at) >= ${window.from}
+          and coalesce(converted_at, finished_at) < ${window.to}
+        group by 1, 2`;
       const daily = (id: string, rows: { id: string; day: string }[], key: string) =>
         days.map(
           (day) =>
@@ -245,7 +262,6 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     },
 
     async nodeStats(workflow) {
-      await refreshAnchor();
       const rows = await sql<{ node_id: string; users: number }[]>`
         select node_id, count(*)::int as users from ${t('instance')}
         where workflow = ${workflow} and status = 'running' and node_id is not null
@@ -254,7 +270,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     },
 
     async metrics(workflow, query) {
-      await refreshAnchor();
+      const { local, realRange } = await openClock();
       const { from, to } = realRange(query);
       const unit: Granularity = query.granularity;
       const bucket = (column: string) =>
@@ -276,16 +292,16 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         ),
         events as (
           select ${bucket('sent_at')} as day, 'sent' as kind, false as human from m
-            where sent_at between ${from} and ${to}
+            where sent_at >= ${from} and sent_at < ${to}
           union all select ${bucket('delivered_at')}, 'delivered', false from m
-            where ${reached} is not null and delivered_at between ${from} and ${to}
+            where ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
           -- Opens and clicks count against the bucket the message was delivered in (its cohort),
           -- not the day they happened: the rates drawn are opened / delivered, and an open
           -- counted on another day than its delivery reads as 160% on a quiet day
           union all select ${bucket('delivered_at')}, 'opened', human_opened_at is not null from m
-            where opened_at is not null and ${reached} is not null and delivered_at between ${from} and ${to}
+            where opened_at is not null and ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
           union all select ${bucket('delivered_at')}, 'clicked', human_clicked_at is not null from m
-            where clicked_at is not null and ${reached} is not null and delivered_at between ${from} and ${to}
+            where clicked_at is not null and ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
         )
         select day,
           count(*) filter (where kind = 'sent')::int as sent,
@@ -301,7 +317,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         select ${bucket('entered_at')} as day, count(*)::int as entered,
           count(*) filter (where ${converted})::int as converted
         from ${t('instance')}
-        where workflow = ${workflow} and entered_at between ${from} and ${to}
+        where workflow = ${workflow} and entered_at >= ${from} and entered_at < ${to}
         group by 1`;
       const buckets = await sql<{ day: string }[]>`
         select to_char(d, 'YYYY-MM-DD') as day
@@ -328,7 +344,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     },
 
     async links(workflow, query) {
-      await refreshAnchor();
+      const { realRange } = await openClock();
       const { from, to } = realRange(query);
       return sql<{ url: string; clicks: number }[]>`
         select c.url, count(*)::int as clicks
@@ -336,7 +352,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         join ${t('message')} m on m.id = c.message_id
         join ${t('message_link')} l on l.message_id = c.message_id and l.position = c.position
         where m.workflow = ${workflow} and ${channelFilter(query.channel)}
-          and c.clicked_at between ${from} and ${to}
+          and c.clicked_at >= ${from} and c.clicked_at < ${to}
           -- People's clicks only: a scanner follows every link, the footer's included
           and not c.machine
           -- Links of the content only: following the unsubscribe link is not engagement
@@ -345,7 +361,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     },
 
     async messages(workflow, query) {
-      await refreshAnchor();
+      const { realRange } = await openClock();
       const { from, to } = realRange(query);
       return sql<
         {
@@ -367,26 +383,35 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           count(unsubscribed_at)::int as unsubscribed
         from ${t('message')} m
         where m.workflow = ${workflow} and ${channelFilter(query.channel)}
-          and m.sent_at between ${from} and ${to}
+          and m.sent_at >= ${from} and m.sent_at < ${to}
         group by node_id, template, channel order by node_id, channel`;
     },
 
     async segments() {
-      await refreshAnchor();
+      const { local, realRange, lastDays } = await openClock();
       const sizes = await sql<{ id: string; size: number }[]>`
         select s.id, count(m.user_id)::int as size
         from ${t('segment')} s
         left join ${t('segment_member')} m on m.segment = s.id
         group by s.id`;
       const days = lastDays();
-      // The last snapshot of each journey day
+      const window = realRange({ from: days[0] ?? '', to: days.at(-1) ?? '' });
+      // Carry-forward baseline: the latest snapshot before the 14-day window starts
+      const baselines = await sql<{ id: string; size: number }[]>`
+        select distinct on (segment) segment as id, size
+        from ${t('segment_snapshot')}
+        where taken_at < ${window.from}
+        order by segment, taken_at desc`;
+      const baselineById = new Map(baselines.map((row) => [row.id, row.size]));
+      // The last snapshot of each journey day inside the 14-day window
       const snapshots = await sql<{ id: string; day: string; size: number }[]>`
         select distinct on (segment, day) segment as id, day, size from (
           select segment, size, taken_at, to_char(${local('taken_at')}, 'YYYY-MM-DD') as day
           from ${t('segment_snapshot')}
+          where taken_at >= ${window.from} and taken_at < ${window.to}
         ) s order by segment, day, taken_at desc`;
       return sizes.map(({ id, size }) => {
-        let last = 0;
+        let last = baselineById.get(id) ?? 0;
         const series = days.map((day) => {
           last = snapshots.find((s) => s.id === id && s.day === day)?.size ?? last;
           return last;
@@ -396,7 +421,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     },
 
     async profiles(segment, { limit, offset }) {
-      await refreshAnchor();
+      const { onJourneyClock } = await openClock();
       const counts = await sql<{ total: number }[]>`
         select count(*)::int as total from ${t('segment_member')} where segment = ${segment}`;
       const count = counts.at(0);

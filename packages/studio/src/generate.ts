@@ -21,11 +21,12 @@ export interface GenerateOptions {
 
 export type GenerateResult = 'written' | 'unchanged' | 'outdated';
 
-/** The host's formatter may rewrap the file, change quotes or trailing commas: not a difference. */
+/** The host's formatter may rewrap the file, change quotes, semicolons or trailing commas: not a difference. */
 function normalize(source: string): string {
   return (
     source
       .replace(/"/g, "'")
+      .replace(/;[ \t]*$/gm, '')
       .replace(/\s+/g, ' ')
       // Spaces around punctuation, and trailing commas, are the formatter's choice
       .replace(/ ?([{}()[\],;:=<>.]) ?/g, '$1')

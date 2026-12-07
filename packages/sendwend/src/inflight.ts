@@ -74,7 +74,8 @@ export function checkInFlight(
   bundle: BundleIR,
   config?: JourneyConfig
 ): InFlightProblem[] {
-  const segments = new Set(bundle.segments.map((s) => s.id));
+  const segmentsById = new Map(bundle.segments.map((s) => [s.id, s]));
+  const segments = new Set(segmentsById.keys());
   const actions = new Set(bundle.actions.map((a) => a.name));
   const templates = new Set(bundle.templates.map((t) => `${t.channel}:${t.key}`));
   const index = config === undefined ? undefined : registryIndex(config);
@@ -95,7 +96,7 @@ export function checkInFlight(
     if (contract !== undefined) {
       // An event the contract no longer declares is refused at ingest, so it never arrives
       // again: the journey would sit out its wait to the timeout, or never exit or convert
-      for (const [event, where] of awaitedEvents(pin.ir)) {
+      for (const [event, where] of awaitedEvents(pin.ir, segmentsById)) {
         if (!contract.isEvent(event)) {
           report(`${where} waits for '${String(event)}', which is not in the contract`);
         }
@@ -149,28 +150,39 @@ export function checkInFlight(
  * exit condition, the goal. Conditions that only look back (a branch, a filter, the trigger) are
  * left out — the occurrences they count are in the log whatever the contract says now.
  */
-function awaitedEvents(workflow: WorkflowIR): [event: string, where: string][] {
+function awaitedEvents(
+  workflow: WorkflowIR,
+  segmentsById: ReadonlyMap<string, BundleIR['segments'][number]>
+): [event: string, where: string][] {
   const awaited: [string, string][] = [];
-  const collect = (condition: ConditionIR, where: string): void => {
+  const collect = (condition: ConditionIR, where: string, seen: Set<string>): void => {
     switch (condition.type) {
       case 'and':
       case 'or':
-        for (const child of condition.conditions) collect(child, where);
+        for (const child of condition.conditions) collect(child, where, seen);
         break;
       case 'not':
-        collect(condition.condition, where);
+        collect(condition.condition, where, seen);
         break;
       case 'performed':
         awaited.push([condition.event, where]);
         break;
+      case 'segment': {
+        if (seen.has(condition.segment)) break;
+        const target = segmentsById.get(condition.segment);
+        if (target === undefined) break;
+        seen.add(condition.segment);
+        collect(target.condition, `${where} (via segment '${condition.segment}')`, seen);
+        break;
+      }
       default:
         break;
     }
   };
-  if (workflow.exitWhen !== undefined) collect(workflow.exitWhen, 'exitWhen');
-  if (workflow.goal !== undefined) collect(workflow.goal.condition, 'the goal');
+  if (workflow.exitWhen !== undefined) collect(workflow.exitWhen, 'exitWhen', new Set());
+  if (workflow.goal !== undefined) collect(workflow.goal.condition, 'the goal', new Set());
   for (const node of nodesOf(workflow.flow)) {
-    if (node.type === 'wait_until') collect(node.condition, `node ${node.id}`);
+    if (node.type === 'wait_until') collect(node.condition, `node ${node.id}`, new Set());
   }
   return awaited;
 }

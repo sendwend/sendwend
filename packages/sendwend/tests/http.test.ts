@@ -1235,7 +1235,7 @@ describe("the host's own observer joins the store's", () => {
       finished: async () => {},
     }));
     const tracking = await observer?.messagePrepared?.(copy);
-    expect(tracking).toBeUndefined();
+    expect(tracking).toEqual({ messageId: expect.any(String) });
     expect(await observer?.messageClaimed?.(copy)).toBe(true);
     expect(await rows('message')).toBe(1);
   });

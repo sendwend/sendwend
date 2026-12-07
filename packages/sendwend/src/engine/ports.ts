@@ -191,14 +191,14 @@ export interface MessageTracking {
 }
 
 /**
- * How a copy ended at the transport. A sender returns nothing when the transport accepted it;
- * `{ delivered: false }` when it settled the copy without delivering — a dead push token, which
- * is not retried. A transient failure throws instead, and the step retries.
+ * How a copy ended at the transport. A sender returns nothing (or `{ delivered: true, providerMessageId }`)
+ * when the transport accepted it; `{ delivered: false, reason }` when it settled the copy without
+ * delivering — a dead push token, which is not retried. A transient failure throws instead, and
+ * the step retries.
  */
-export interface SendResult {
-  delivered: false;
-  reason: string;
-}
+export type SendResult =
+  | { delivered: true; providerMessageId?: string | undefined }
+  | { delivered: false; reason: string };
 
 export interface MessageSender {
   send(message: OutboundMessage): Promise<void | SendResult>;
@@ -256,7 +256,7 @@ export interface JourneyObserver {
    */
   messageReleased?(message: OutboundMessage): Promise<void>;
   /** The transport took the copy (`delivered: true`), or settled it undelivered; a thrown send is not reported. */
-  messageSent?(message: OutboundMessage, result: { delivered: true } | SendResult): Promise<void>;
+  messageSent?(message: OutboundMessage, result: SendResult): Promise<void>;
   /** The instance ended: its outcome (`goal` is a conversion), or `failed` when an error ended it. */
   finished?(event: {
     workflow: string;

@@ -180,7 +180,10 @@ export class FcmPushSender implements MessageSender {
         }),
       })
     );
-    if (response.ok) return;
+    if (response.ok) {
+      const providerMessageId = await fcmMessageName(response);
+      return providerMessageId === undefined ? undefined : { delivered: true, providerMessageId };
+    }
 
     const text = await response.text();
     const { status } = response;
@@ -216,6 +219,18 @@ export class FcmPushSender implements MessageSender {
     throw new PermanentError(`FCM refused the request: ${status} ${code || text}`, {
       reason: code || `Refused${status}`,
     });
+  }
+}
+
+/** FCM v1 success bodies carry `{ name: "projects/.../messages/..." }`. */
+async function fcmMessageName(response: Response): Promise<string | undefined> {
+  try {
+    const text = await response.text();
+    if (text === '') return undefined;
+    const parsed = JSON.parse(text) as { name?: unknown };
+    return typeof parsed.name === 'string' && parsed.name.length > 0 ? parsed.name : undefined;
+  } catch {
+    return undefined;
   }
 }
 

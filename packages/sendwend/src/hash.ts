@@ -92,11 +92,11 @@ export function canonicalJSON(value: unknown): string {
   if (value === undefined) return 'null';
   if (Array.isArray(value)) return `[${value.map(canonicalJSON).join(',')}]`;
   if (value !== null && typeof value === 'object') {
-    const entries = Object.keys(value as Record<string, unknown>)
+    const record = value as Record<string, unknown>;
+    const entries = Object.keys(record)
+      .filter((key) => record[key] !== undefined)
       .sort()
-      .map(
-        (key) => `${JSON.stringify(key)}:${canonicalJSON((value as Record<string, unknown>)[key])}`
-      );
+      .map((key) => `${JSON.stringify(key)}:${canonicalJSON(record[key])}`);
     return `{${entries.join(',')}}`;
   }
   return JSON.stringify(value);

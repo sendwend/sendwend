@@ -198,7 +198,10 @@ export class ApnsPushSender implements MessageSender {
         ...message.tracking?.data,
       }),
     });
-    if (response.ok) return;
+    if (response.ok) {
+      const providerMessageId = response.headers.get('apns-id') ?? copyId;
+      return { delivered: true, providerMessageId };
+    }
 
     const text = await response.text();
     const { status } = response;

@@ -183,11 +183,13 @@ export async function loadSnapshot(options: {
   }
 
   const unsubscribeUrl = config.email?.unsubscribeUrl;
+  const preferencesUrl = config.email?.preferencesUrl;
   const quickClickMs = config.email?.tracking?.quickClickMs;
   const shared = {
     ...(config.title !== undefined ? { title: config.title } : {}),
     email: {
       ...(unsubscribeUrl !== undefined ? { unsubscribeUrl } : {}),
+      ...(preferencesUrl !== undefined ? { preferencesUrl } : {}),
       ...(quickClickMs !== undefined ? { tracking: { quickClickMs } } : {}),
     },
   };
