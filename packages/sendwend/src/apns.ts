@@ -169,7 +169,7 @@ export class ApnsPushSender implements MessageSender {
     const doFetch = this.options.fetch ?? fetch;
 
     const copyId = await apnsIdFromKey(message.idempotencyKey);
-    const response = await doFetch(`${origin}/3/device/${message.recipient}`, {
+    const response = await doFetch(`${origin}/3/device/${encodeURIComponent(message.recipient)}`, {
       method: 'POST',
       headers: {
         authorization: `bearer ${await this.options.credentials.token()}`,

@@ -135,6 +135,7 @@ export const TABLES = {
       erasedAt: nullable(ts, 'When the data was erased; null while the erasure is under way.'),
     },
     primaryKey: ['userId'],
+    indexes: [['erasedAt']],
   }),
   suppression: table({
     name: 'suppression',
@@ -305,9 +306,9 @@ export const TABLES = {
     },
     primaryKey: ['instanceId'],
     uniqueIndexes: [['workflow', 'userId', 'occurrence']],
-    // admittedAt: maintenance looks up the few entries still unadmitted (`IS NULL` uses it). The
-    // re-entry decision reads a user's rows of a workflow through the unique index
-    indexes: [['admittedAt'], ['userId']],
+    // admittedAt / (status, admittedAt): maintenance looks up unadmitted or running entries.
+    // The re-entry decision reads a user's rows of a workflow through the unique index.
+    indexes: [['admittedAt'], ['status', 'admittedAt'], ['userId']],
   }),
   subscription: table({
     name: 'subscription',
@@ -349,7 +350,7 @@ export const TABLES = {
       ),
     },
     primaryKey: ['instanceId'],
-    indexes: [['workflow', 'userId'], ['submittedAt'], ['userId']],
+    indexes: [['workflow', 'userId'], ['submittedAt'], ['checkedAt'], ['userId']],
   }),
   run: table({
     name: 'run',

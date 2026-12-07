@@ -183,7 +183,9 @@ export function payloadScalar(payload: unknown, path: string): ScalarIR | undefi
 function valueAtPath(payload: unknown, path: string): unknown {
   let current: unknown = payload;
   for (const key of path.split('.')) {
-    if (current === null || typeof current !== 'object') return undefined;
+    if (current === null || typeof current !== 'object' || !Object.hasOwn(current, key)) {
+      return undefined;
+    }
     current = (current as Record<string, unknown>)[key];
   }
   return current;

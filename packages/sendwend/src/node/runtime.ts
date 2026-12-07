@@ -237,7 +237,11 @@ class TurnStep implements EngineStep {
         reject(new Error(`step timed out after ${this.retry.timeoutMs} ms`));
       }, this.retry.timeoutMs);
     });
-    return Promise.race([fn(), timeout]).finally(() => {
+    const run = fn();
+    // If `timeout` wins the race and `fn()` rejects later, swallow the orphaned rejection so it
+    // never surfaces as an UnhandledPromiseRejection.
+    void run.catch(() => {});
+    return Promise.race([run, timeout]).finally(() => {
       clearTimeout(timer);
     });
   }

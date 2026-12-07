@@ -5,11 +5,11 @@ import { startStudio } from './server';
 /**
  * `sendwend`: the command `@sendwend/studio` installs, run in a project that has the package.
  *
- *   sendwend dev                     # the studio over ./workflow.config.ts (and ./workflow.stats.ts)
- *   sendwend dev --port 5000
- *   sendwend dev --config apps/marketing/workflow.config.ts
+ *   sendwend dev [--wrangler ./wrangler.jsonc] [--database-url $DATABASE_URL]
  *   sendwend generate --out ../../packages/db/src/schema/workflow.ts [--check]
  *   sendwend plan --database-url $DATABASE_URL
+ *   sendwend check-env [--env ./src/env.ts] [--wrangler ./wrangler.jsonc] [--local]
+ *   sendwend vapid-keys
  */
 
 interface Args {
@@ -18,20 +18,30 @@ interface Args {
   stats?: string;
   out?: string;
   databaseUrl?: string;
+  wrangler?: string;
+  env?: string;
+  mode?: string;
+  tz?: string;
+  local: boolean;
   check: boolean;
   open: boolean;
   help: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { open: false, check: false, help: false };
+  const args: Args = { local: false, open: false, check: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') args.help = true;
     else if (arg === '--open') args.open = true;
     else if (arg === '--check') args.check = true;
+    else if (arg === '--local') args.local = true;
     else if (arg === '--out' || arg === '-o') args.out = argv[++i];
     else if (arg === '--database-url' || arg === '-d') args.databaseUrl = argv[++i];
+    else if (arg === '--wrangler' || arg === '-w') args.wrangler = argv[++i];
+    else if (arg === '--env' || arg === '-e') args.env = argv[++i];
+    else if (arg === '--mode') args.mode = argv[++i];
+    else if (arg === '--tz') args.tz = argv[++i];
     else if (arg === '--port' || arg === '-p') args.port = Number(argv[++i]);
     else if (arg === '--config' || arg === '-c') args.config = argv[++i];
     else if (arg === '--stats' || arg === '-s') args.stats = argv[++i];
@@ -40,28 +50,36 @@ function parseArgs(argv: string[]): Args {
 }
 
 const HELP = `
-  sendwend — the studio, the database schema and the deploy check of a sendwend project
+  sendwend — the studio, schema generator, deploy checks and helpers of a sendwend project
 
   Usage
     $ sendwend dev [options]
     $ sendwend generate --out <file> [--check] [--config <path>]
     $ sendwend plan --database-url <url> [--config <path>]
+    $ sendwend check-env [--config <path>] [--env <schema>] [--wrangler <path>] [--local]
+    $ sendwend vapid-keys
 
   Commands
     dev                  Start the studio: workflows, templates and reports in the browser
     generate             Write the engine's Postgres tables as a drizzle schema file
     plan                 Check the bundle against the journeys still running in the database
+    check-env            Verify required vars and secrets from workflow.config.ts (and --env)
+    vapid-keys           Generate a P-256 VAPID key pair for Web Push
 
   Options
-    -p, --port <port>    dev: port to listen on (default 4321)
-    -s, --stats <path>   dev: stats source (default ./workflow.stats.ts, if present)
-        --open           dev: open the browser on start
-    -c, --config <path>  Project file (default ./workflow.config.ts)
-    -o, --out <file>     generate: where the drizzle schema file goes
-        --check          generate: fail when the file is out of date, write nothing
-    -d, --database-url   plan: the engine's database (default $DATABASE_URL); exits 1 when the
-                         bundle would break journeys still running there
-    -h, --help           Show this message
+    -p, --port <port>      dev: port to listen on (default 4321)
+    -s, --stats <path>     dev: custom stats source (default workflow.stats.ts beside config)
+    -d, --database-url     dev / plan: Postgres connection string (dev also reads $STATS_DATABASE_URL)
+    -w, --wrangler <path>  dev / check-env: Wrangler config (dev reads hyperdrive.localConnectionString)
+    -e, --env <val>        dev: runtime mode for stats timeScale; check-env: path to Zod envSchema
+        --tz <iana>        dev: IANA time zone for built-in stats day buckets
+        --open             dev: open the browser on start
+    -c, --config <path>    Project file (default ./workflow.config.ts)
+    -o, --out <file>       generate: where the drizzle schema file goes
+        --check            generate: fail when the file is out of date, write nothing
+        --mode <mode>      check-env: target mode (default production, or development with --local)
+        --local            check-env: validate against .dev.vars + process.env
+    -h, --help             Show this message
 `;
 
 async function main(): Promise<void> {
@@ -122,6 +140,48 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === 'check-env') {
+    const args = parseArgs(rest);
+    if (args.help) {
+      console.log(HELP);
+      return;
+    }
+    try {
+      const { checkEnv, formatEnvCheck } = await import('./check-env');
+      const report = await checkEnv({
+        ...(args.config !== undefined ? { config: args.config } : {}),
+        ...(args.env !== undefined ? { envSchema: args.env } : {}),
+        ...(args.wrangler !== undefined ? { wrangler: args.wrangler } : {}),
+        ...(args.mode !== undefined ? { mode: args.mode } : {}),
+        local: args.local,
+      });
+      console.log(`\n  ${formatEnvCheck(report).join('\n  ')}\n`);
+      if (report.missing.length > 0 || report.issues.length > 0) process.exitCode = 1;
+    } catch (error) {
+      console.error(`\n${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
+  if (command === 'vapid-keys') {
+    const args = parseArgs(rest);
+    if (args.help) {
+      console.log(HELP);
+      return;
+    }
+    try {
+      const { generateVapidKeys } = await import('sendwend/webpush');
+      const keys = await generateVapidKeys();
+      console.log(`VAPID_PUBLIC_KEY=${keys.publicKey}`);
+      console.log(`VAPID_PRIVATE_KEY=${keys.privateKey}`);
+    } catch (error) {
+      console.error(`\n${error instanceof Error ? error.message : String(error)}\n`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   if (command !== 'dev') {
     // No command, or `--help` alone, asks what there is; anything else is a mistake.
     const asksForHelp = command === undefined || command === '--help' || command === '-h';
@@ -144,6 +204,10 @@ async function main(): Promise<void> {
       ...(args.port !== undefined ? { port: args.port } : {}),
       ...(args.config !== undefined ? { config: args.config } : {}),
       ...(args.stats !== undefined ? { stats: args.stats } : {}),
+      ...(args.databaseUrl !== undefined ? { databaseUrl: args.databaseUrl } : {}),
+      ...(args.wrangler !== undefined ? { wrangler: args.wrangler } : {}),
+      ...(args.env !== undefined ? { environment: args.env } : {}),
+      ...(args.tz !== undefined ? { timeZone: args.tz } : {}),
       open: args.open,
     });
     const address = server.resolvedUrls?.local[0] ?? `http://localhost:${args.port ?? 4321}`;

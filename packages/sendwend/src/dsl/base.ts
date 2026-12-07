@@ -1,32 +1,7 @@
 import ms from 'ms';
 import type { DurationIR } from '../ir';
 
-/**
- * Base vocabulary shared by the whole DSL: the schema constraints an app's
- * types must satisfy, and the literal types (durations, weekdays, clock times)
- * the builder methods accept.
- *
- * Type technique: `Duration` is a template-literal union — '1 huor' is a
- * compile error, no runtime validation needed for the common case.
- */
-
-/**
- * Event name → payload shape, supplied by the app (its analytics schema).
- * Constrained to `object` rather than `Record`: interfaces have no implicit
- * index signature, so a Record constraint would reject an interface-defined
- * schema. Event names come from `keyof E`, payloads from `E[N]`.
- */
-export type EventMap = object;
-
-/**
- * Base shape of user properties; the app extends it with concrete fields.
- * `email` is optional: a profile can exist before (or without) an address,
- * and an email step refuses to send when the recipient is missing.
- */
-export interface UserPropertyBase {
-  userId: string;
-  email?: string;
-}
+export type { EventMap, UserPropertyBase } from '@sendwend/core';
 
 /** Duration literal: '1 hour' / '23 hours' / '30 days' — typos fail to compile. */
 export type Duration = `${number} ${

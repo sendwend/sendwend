@@ -277,7 +277,7 @@ describe.skipIf(url === undefined || url === '')('the self-hosted runtime on Pos
       journeyNode({
         config,
         sql: counting(pool(6)),
-        vars: { ENVIRONMENT: 'development' },
+        env: { ENVIRONMENT: 'development' },
         concurrency: 5,
         pollMs: 50,
       })

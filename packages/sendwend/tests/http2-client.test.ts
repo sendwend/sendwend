@@ -27,6 +27,11 @@ beforeAll(async () => {
         request.stream.session?.goaway();
         return;
       }
+      // Abruptly reset the stream (RST_STREAM) without sending headers or end
+      if (request.url === '/reset') {
+        request.stream.close(8); // NGHTTP2_CANCEL
+        return;
+      }
       if (request.url === '/empty') {
         response.writeHead(200, { 'apns-id': 'abc' });
         response.end();
@@ -138,6 +143,51 @@ describe('http2Fetch', () => {
     await expect(
       http2Fetch(pool)('http://127.0.0.1:1/x', { method: 'POST', body: '' })
     ).rejects.toThrow(/ECONNREFUSED/);
+    pool.close();
+  });
+
+  test('B4c: strips forbidden HTTP/2 hop-by-hop headers', async () => {
+    const pool = http2Sessions();
+    const fetch = http2Fetch(pool);
+    const response = await fetch(`${origin}/ok`, {
+      method: 'POST',
+      headers: {
+        host: 'spoofed.example',
+        connection: 'keep-alive',
+        'keep-alive': 'timeout=5',
+        'transfer-encoding': 'chunked',
+        'apns-topic': 'io.acme.app',
+      },
+      body: '{}',
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ topic: 'io.acme.app' });
+    pool.close();
+  });
+
+  test('B4c: rejects immediately when server resets stream or caller aborts signal', async () => {
+    const pool = http2Sessions();
+    const fetch = http2Fetch(pool, { timeoutMs: 5_000 });
+
+    await expect(fetch(`${origin}/reset`, { method: 'POST', body: '' })).rejects.toThrow(
+      /aborted|closed|cancelled|reset/i
+    );
+
+    const controller = new AbortController();
+    const hanging = fetch(`${origin}/hang`, {
+      method: 'POST',
+      body: '',
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(new Error('caller cancelled')), 50);
+    await expect(hanging).rejects.toThrow(/caller cancelled/);
+
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort(new Error('pre-aborted'));
+    await expect(
+      fetch(`${origin}/ok`, { method: 'POST', body: '', signal: alreadyAborted.signal })
+    ).rejects.toThrow(/pre-aborted/);
+
     pool.close();
   });
 });

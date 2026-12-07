@@ -34,9 +34,10 @@ describe('defineContract', () => {
   });
 
   test('event payloads: loose objects keep extra fields, declared fields are checked', () => {
-    expect(contract.parseEvent('login', { method: 'email', session: 's1' })).toEqual({
+    expect(contract.parseEvent('login', { method: 'email', session: 's1' })).toMatchObject({
       ok: true,
       data: { method: 'email', session: 's1' },
+      event: { event: 'login', payload: { method: 'email', session: 's1' } },
     });
     expect(contract.parseEvent('purchase', { transaction_id: 't', value: '9' })).toMatchObject({
       ok: false,

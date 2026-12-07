@@ -1113,7 +1113,9 @@ describe('checkSchema', () => {
 
     beforeAll(async () => {
       db = await PGlite.create();
-      const without = schemaSql.replace(/\n\s*"erased_at" timestamptz,?/, '');
+      const without = schemaSql
+        .replace(/\n\s*"erased_at" timestamptz,?/, '')
+        .replace(/\nCREATE INDEX IF NOT EXISTS "erasure_erased_at_index"[^\n]*/, '');
       if (without === schemaSql) throw new Error('the DDL no longer declares erased_at');
       await db.exec(without);
     }, 30_000);
@@ -1137,8 +1139,9 @@ describe('checkSchema', () => {
       db = await PGlite.create();
       const without = schemaSql
         .replace(/\n\s*"admitted_at" timestamptz,?/, '')
-        // and the index over it, which could not be created without the column
-        .replace(/\nCREATE INDEX IF NOT EXISTS "entry_admitted_at_index"[^\n]*/, '');
+        // and the indexes over it, which could not be created without the column
+        .replace(/\nCREATE INDEX IF NOT EXISTS "entry_admitted_at_index"[^\n]*/, '')
+        .replace(/\nCREATE INDEX IF NOT EXISTS "entry_status_admitted_at_index"[^\n]*/, '');
       if (without === schemaSql) throw new Error('the DDL no longer declares admitted_at');
       await db.exec(without);
     }, 30_000);

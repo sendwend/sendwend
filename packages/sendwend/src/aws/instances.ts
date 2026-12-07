@@ -259,8 +259,11 @@ export class AwsInstances implements WorkflowBindingLike {
         await this.options.executions.markChecked(record.instanceId, now);
         return;
       }
-      // Ended without its finalize step: the ledger must not show it running forever
-      const { store } = this.options;
+      // Ended without its finalize step: clean up stale subscriptions/callback and mark failed so
+      // the ledger does not show it running forever.
+      const { store, executions } = this.options;
+      await store.unsubscribe(record.instanceId);
+      await executions.clearCallback(record.instanceId, fresh.generation);
       await store.setEntryStatus(record.instanceId, 'failed');
       await store.reporting.instanceFinished({
         workflow: record.workflow,

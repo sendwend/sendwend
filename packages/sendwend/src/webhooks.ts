@@ -66,7 +66,12 @@ export class DiscordWebhookSender implements MessageSender {
   async send(message: OutboundMessage): Promise<void | SendResult> {
     requireChannel(message, 'discord');
     const { url, content } = await this.options.render(message.template, message.props);
-    const { status, text } = await post(this.options.fetch ?? fetch, url, content);
+    // Disable mentions by default so user-supplied fields cannot ping @everyone / @here / roles
+    const body: DiscordContent =
+      content.allowed_mentions === undefined
+        ? { ...content, allowed_mentions: { parse: [] } }
+        : content;
+    const { status, text } = await post(this.options.fetch ?? fetch, url, body);
     if (status >= 200 && status < 300) return;
     // 10015 Unknown Webhook: deleted, or its channel is gone — it will never deliver again
     if (status === 404 || status === 401) {

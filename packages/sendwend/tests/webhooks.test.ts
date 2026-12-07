@@ -209,7 +209,7 @@ describe('environment schema', () => {
   test('an invalid environment fails the Worker at its first request, listing every problem', async () => {
     const worker = journeyWorker({
       config: defineConfig({ workflows: [], templates: registry }),
-      env,
+      envSchema: env,
       // The request fails on the env, before the store is opened
       store: () => {
         throw new Error('never opened');

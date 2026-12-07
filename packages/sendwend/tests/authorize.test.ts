@@ -171,7 +171,7 @@ describe('authorize', () => {
     ).toBe(200);
   });
 
-  test('development, test and a mode the config gives a runtime entry run open', async () => {
+  test('only development and test run open; a custom runtime mode still requires API_TOKEN', async () => {
     for (const mode of ['development', 'test']) {
       expect((await setup(undefined, { ENVIRONMENT: mode }).call('/bundle')).status).toBe(200);
     }
@@ -182,7 +182,7 @@ describe('authorize', () => {
       email: () => ({ send: async () => ({}) }),
     });
     const response = await worker.fetch(new Request('https://w.test/bundle'), env);
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(503);
   });
 
   test("without one, the env's API_TOKEN bearer applies", async () => {

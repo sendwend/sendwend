@@ -64,7 +64,8 @@ class CfEngineStep implements EngineStep {
   subscribe(name: string, events: readonly string[]): Promise<void> {
     // Idempotent in the store: the interpreter re-subscribes on every wait
     // attempt (one-shot-callback contract) and registrations persist here.
-    return this.step.do(name, () =>
+    // Run through `this.do` so non-retryable errors (e.g. UserErasedError) become NonRetryableError.
+    return this.do(name, () =>
       instanceOwner(this.store, this.instanceId, this.userId).then((owner) =>
         this.store.subscribe(this.instanceId, owner, events, Date.now())
       )
@@ -72,7 +73,7 @@ class CfEngineStep implements EngineStep {
   }
 
   unsubscribe(name: string): Promise<void> {
-    return this.step.do(name, () => this.store.unsubscribe(this.instanceId));
+    return this.do(name, () => this.store.unsubscribe(this.instanceId));
   }
 
   async waitForWake(

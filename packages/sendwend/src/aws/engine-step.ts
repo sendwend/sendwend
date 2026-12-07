@@ -75,6 +75,9 @@ export class AwsEngineStep implements EngineStep {
       `${name}:callback`,
       seconds === undefined ? {} : { timeout: { seconds } }
     );
+    // Attach a rejection handler immediately so a callback that times out before `waitForWake`
+    // awaits it cannot surface as an UnhandledPromiseRejection and crash the Lambda process.
+    void promise.catch(() => {});
     const previous = this.armed;
     this.armed = { promise, callbackId, generation, settled: false };
     await this.context.step(

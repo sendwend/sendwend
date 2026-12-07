@@ -58,6 +58,24 @@ export function http2Sessions(): Http2Sessions {
   };
 }
 
+/** Connection-specific headers forbidden in HTTP/2 requests (RFC 9113 §8.2.2). */
+const FORBIDDEN_H2_HEADERS = new Set([
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'transfer-encoding',
+  'upgrade',
+  'host',
+]);
+
+function abortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
+  const err = new Error(typeof reason === 'string' ? reason : 'The operation was aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 /**
  * `fetch` over HTTP/2, for the senders that take one (`ApnsPushSender({ fetch })`). Only what a
  * JSON API call needs: a method, string headers, a string or byte body, the status, headers and
@@ -77,6 +95,8 @@ export function http2Fetch(
   const timeoutMs = options.timeoutMs ?? 10_000;
   return async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init);
+    const signal = request.signal;
+    if (signal.aborted) throw abortError(signal);
     const url = new URL(request.url);
     const body = request.body === null ? undefined : Buffer.from(await request.arrayBuffer());
     const headers: Record<string, string> = {
@@ -84,11 +104,17 @@ export function http2Fetch(
       ':path': `${url.pathname}${url.search}`,
     };
     request.headers.forEach((value, name) => {
-      headers[name] = value;
+      const lower = name.toLowerCase();
+      if (lower.startsWith(':') || FORBIDDEN_H2_HEADERS.has(lower)) return;
+      headers[lower] = value;
     });
     return new Promise<Response>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(abortError(signal));
+        return;
+      }
       let session: ClientHttp2Session;
-      let stream;
+      let stream: ReturnType<ClientHttp2Session['request']>;
       try {
         session = pool.session(url.origin);
         stream = session.request(headers);
@@ -96,7 +122,29 @@ export function http2Fetch(
         reject(error instanceof Error ? error : new Error(String(error)));
         return;
       }
-      let status = 502;
+      let settled = false;
+      const cleanup = () => {
+        signal.removeEventListener('abort', onAbort);
+      };
+      const finishResolve = (response: Response) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(response);
+      };
+      const finishReject = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error instanceof Error ? error : new Error(String(error)));
+      };
+      const onAbort = () => {
+        stream.close();
+        finishReject(abortError(signal));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+
+      let status: number | undefined;
       const responseHeaders = new Headers();
       const chunks: Buffer[] = [];
       stream.on('response', (received) => {
@@ -108,19 +156,39 @@ export function http2Fetch(
       });
       stream.on('data', (chunk: Buffer) => chunks.push(chunk));
       stream.on('end', () => {
+        if (status === undefined || stream.aborted || stream.rstCode !== 0) {
+          finishReject(
+            new Error(
+              `HTTP/2 stream to ${url.origin} reset before response completed (rstCode=${stream.rstCode})`
+            )
+          );
+          return;
+        }
         const bytes = Buffer.concat(chunks);
-        resolve(
+        finishResolve(
           new Response(status === 204 || status === 304 || bytes.length === 0 ? null : bytes, {
             status,
             headers: responseHeaders,
           })
         );
       });
-      stream.on('error', reject);
+      stream.on('aborted', () => {
+        finishReject(new Error(`HTTP/2 stream to ${url.origin} was aborted`));
+      });
+      stream.on('close', () => {
+        if (!settled) {
+          finishReject(
+            new Error(
+              `HTTP/2 stream to ${url.origin} closed before response ended (rstCode=${stream.rstCode})`
+            )
+          );
+        }
+      });
+      stream.on('error', finishReject);
       stream.setTimeout(timeoutMs, () => {
         stream.close();
         pool.discard(url.origin, session);
-        reject(new Error(`HTTP/2 request to ${url.origin} timed out after ${timeoutMs} ms`));
+        finishReject(new Error(`HTTP/2 request to ${url.origin} timed out after ${timeoutMs} ms`));
       });
       stream.end(body);
     });

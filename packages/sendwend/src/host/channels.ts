@@ -184,10 +184,7 @@ function lazy(build: () => Promise<MessageSender>): MessageSender {
 }
 
 /** The channels slice of the config — what `channelsFromConfig` reads. */
-export type ChannelsConfig = Pick<
-  JourneyConfig,
-  'templates' | 'email' | 'apns' | 'fcm' | 'webPush' | 'runtime'
->;
+export type ChannelsConfig = Pick<JourneyConfig, 'templates' | 'email' | 'push' | 'runtime'>;
 
 export function channelsFromConfig(
   config: ChannelsConfig,
@@ -259,7 +256,7 @@ export function channelsFromConfig(
       },
     });
     const platforms: Record<string, MessageSender> = {};
-    const apns = config.apns;
+    const apns = config.push?.apns;
     if (apns !== undefined) {
       const apnsFetch = options.apnsFetch ?? options.fetch;
       const environment = apnsEnvironment(apns, mode);
@@ -288,7 +285,7 @@ export function channelsFromConfig(
         APNS_DEAD_TOKEN_REASONS
       );
     }
-    const fcm = config.fcm;
+    const fcm = config.push?.fcm;
     if (fcm !== undefined) {
       platforms.android = dropDeadTokens(
         lazy(async () => {
@@ -321,7 +318,7 @@ export function channelsFromConfig(
         FCM_DEAD_TOKEN_REASONS
       );
     }
-    const webPush = config.webPush;
+    const webPush = config.push?.web;
     if (webPush !== undefined) {
       platforms.web = dropDeadTokens(
         lazy(async () => {
@@ -342,7 +339,7 @@ export function channelsFromConfig(
       );
     }
     if (Object.keys(platforms).length === 0)
-      return unavailable('none of apns, fcm or webPush is configured');
+      return unavailable('none of push.apns, push.fcm or push.web is configured');
     return routeByPlatform(platforms);
   };
 

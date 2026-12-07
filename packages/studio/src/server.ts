@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import { isConfig } from 'sendwend';
 import {
   type Plugin,
   type ViteDevServer,
@@ -19,6 +20,7 @@ import {
   ssrModulesOf,
   virtualModule,
 } from './server/project';
+import { readWranglerHyperdriveUrl } from './wrangler';
 
 /**
  * The studio dev server.
@@ -159,9 +161,77 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
-export function projectPlugin(configPath: string, statsPath: string | undefined): Plugin {
+export interface BuiltinStatsOptions {
+  connectionString: string;
+  environment?: string;
+  timeZone?: string;
+}
+
+/** Resolve built-in Postgres stats from `--database-url`, `STATS_DATABASE_URL`, or `--wrangler`. */
+export function resolveBuiltinStats(
+  cwd: string,
+  options: Pick<StartOptions, 'databaseUrl' | 'wrangler' | 'environment' | 'timeZone'>,
+  env: Record<string, string | undefined> = process.env
+): BuiltinStatsOptions | undefined {
+  const tz = options.timeZone === undefined ? {} : { timeZone: options.timeZone };
+  if (options.databaseUrl !== undefined) {
+    return {
+      connectionString: options.databaseUrl,
+      environment: options.environment ?? 'production',
+      ...tz,
+    };
+  }
+  if (env.STATS_DATABASE_URL !== undefined && env.STATS_DATABASE_URL.trim().length > 0) {
+    return {
+      connectionString: env.STATS_DATABASE_URL,
+      environment: options.environment ?? 'production',
+      ...tz,
+    };
+  }
+  if (options.wrangler !== undefined) {
+    const wranglerPath = resolve(cwd, options.wrangler);
+    if (!existsSync(wranglerPath)) {
+      throw new Error(`sendwend: wrangler config not found at ${wranglerPath}`);
+    }
+    const connectionString = readWranglerHyperdriveUrl(wranglerPath);
+    if (connectionString === undefined) {
+      throw new Error(`sendwend: no hyperdrive[].localConnectionString found in ${wranglerPath}`);
+    }
+    return {
+      connectionString,
+      environment: options.environment ?? 'development',
+      ...tz,
+    };
+  }
+  return undefined;
+}
+
+export function projectPlugin(
+  configPath: string,
+  statsPath: string | undefined,
+  builtinStats?: BuiltinStatsOptions
+): Plugin {
   let server: ViteDevServer | undefined;
   let evaluated = new Set<string>([resolve(configPath)]);
+
+  const loadActiveStats = async (
+    dev: ViteDevServer
+  ): Promise<Partial<Record<StatsMethod, (...args: unknown[]) => unknown>> | undefined> => {
+    if (statsPath !== undefined) return loadStats(dev, statsPath);
+    if (builtinStats === undefined) return undefined;
+    const mod = await dev.ssrLoadModule(configPath);
+    if (!isConfig(mod.default)) {
+      throw new Error(`sendwend: ${configPath} must \`export default defineConfig({...})\``);
+    }
+    const { postgresStats } = await import('./postgres');
+    return postgresStats({
+      config: mod.default,
+      connectionString: builtinStats.connectionString,
+      ...(builtinStats.environment === undefined ? {} : { environment: builtinStats.environment }),
+      ...(builtinStats.timeZone === undefined ? {} : { timeZone: builtinStats.timeZone }),
+    }) as Partial<Record<StatsMethod, (...args: unknown[]) => unknown>>;
+  };
+
   return {
     name: 'sendwend-studio:project',
     resolveId: (id) => (id === VIRTUAL_ID ? RESOLVED_ID : null),
@@ -175,10 +245,14 @@ export function projectPlugin(configPath: string, statsPath: string | undefined)
       });
       evaluated = evaluatedFiles(dev, configPath);
       let methods: StatsMethod[] | undefined;
-      if (statsPath !== undefined) {
-        const stats = await loadStats(dev, statsPath);
-        methods = STATS_METHODS.filter((method) => typeof stats[method] === 'function');
-        for (const file of evaluatedFiles(dev, statsPath)) evaluated.add(file);
+      if (statsPath !== undefined || builtinStats !== undefined) {
+        const stats = await loadActiveStats(dev);
+        if (stats !== undefined) {
+          methods = STATS_METHODS.filter((method) => typeof stats[method] === 'function');
+        }
+        if (statsPath !== undefined) {
+          for (const file of evaluatedFiles(dev, statsPath)) evaluated.add(file);
+        }
       }
       dev.watcher.add([...evaluated]);
       return virtualModule(snapshot, methods);
@@ -235,7 +309,10 @@ export function projectPlugin(configPath: string, statsPath: string | undefined)
             return;
           }
           const method = (req.url ?? '').replace(/^\//, '').split('?')[0] as StatsMethod;
-          if (statsPath === undefined || !STATS_METHODS.includes(method)) {
+          if (
+            (statsPath === undefined && builtinStats === undefined) ||
+            !STATS_METHODS.includes(method)
+          ) {
             sendJson(404, { error: `no stats method '${method}'` });
             return;
           }
@@ -245,9 +322,10 @@ export function projectPlugin(configPath: string, statsPath: string | undefined)
               sendJson(400, { error: 'the body is the arguments, as a JSON array' });
               return;
             }
-            const fn = (await loadStats(dev, statsPath))[method];
+            const stats = await loadActiveStats(dev);
+            const fn = stats?.[method];
             if (fn === undefined) {
-              sendJson(404, { error: `workflow.stats.ts defines no '${method}'` });
+              sendJson(404, { error: `stats source defines no '${method}'` });
               return;
             }
             sendJson(200, (await fn(...args)) ?? null);
@@ -453,6 +531,7 @@ export const STUDIO_FS_DENY: readonly string[] = [
   '**/.npmrc',
   '**/.netrc',
   '**/wrangler.{toml,json,jsonc}',
+  '**/workflow.stats.{ts,tsx,js,mjs}',
   '**/*.p8',
   '**/*.plist',
   '**/google-services.json',
@@ -565,8 +644,16 @@ export function studioFsAllow(options: {
 export interface StartOptions {
   cwd?: string;
   config?: string;
-  /** The studio's stats source (default ./workflow.stats.ts, if present). */
+  /** The studio's stats source (default ./workflow.stats.ts beside config, if present). */
   stats?: string;
+  /** Built-in Postgres stats connection string (used when no `workflow.stats.ts` is present). */
+  databaseUrl?: string;
+  /** Path to `wrangler.jsonc` / `wrangler.toml` to read `hyperdrive[].localConnectionString` for stats. */
+  wrangler?: string;
+  /** Runtime mode for built-in stats timeScale (`development` for `--wrangler`, `production` otherwise). */
+  environment?: string;
+  /** IANA time zone for built-in stats day bucketing. */
+  timeZone?: string;
   port?: number;
   open?: boolean;
 }
@@ -577,7 +664,9 @@ export async function startStudio(options: StartOptions = {}): Promise<ViteDevSe
   // The resolved path is what the plugin loads — resolving again from cwd
   // inside it is what once made --config point at a file it does not name.
   const configPath = findConfig(cwd, options.config);
-  const statsPath = findStats(cwd, options.stats);
+  const statsPath =
+    options.stats !== undefined ? findStats(cwd, options.stats) : findStats(dirname(configPath));
+  const builtinStats = statsPath === undefined ? resolveBuiltinStats(cwd, options) : undefined;
   const appRoot = resolveAppRoot();
 
   const server = await createServer({
@@ -588,7 +677,7 @@ export async function startStudio(options: StartOptions = {}): Promise<ViteDevSe
       react(),
       svgr(),
       tailwindcss(),
-      projectPlugin(configPath, statsPath),
+      projectPlugin(configPath, statsPath, builtinStats),
       studioApiPlugin(cwd),
     ],
     server: {

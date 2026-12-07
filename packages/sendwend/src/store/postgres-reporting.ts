@@ -18,6 +18,9 @@ import { beginReadCommitted, lockUser, lockUserTransaction } from './user-lock';
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 const MS = (column: string) => `(extract(epoch from ${column}) * 1000)::double precision`;
 
+/** Internal rollback sentinel when `linkVisitor` moved a message before its owner lock was taken. */
+class OwnerChangedError extends Error {}
+
 /**
  * Journey reporting on the engine's Postgres schema (tables.ts: instance, message,
  * message_link, message_open, message_click, segment_member, segment_snapshot). Every timestamp
@@ -52,10 +55,26 @@ export class PostgresReporting implements JourneyReporting {
     return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE user_id = ${user})`;
   }
 
+  /** Internal sentinel: a concurrent `linkVisitor` moved the message to a new owner before we locked it. */
+  private async withOwnerRetry<T>(fn: (tx: SqlClientLike) => Promise<T>): Promise<T> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await this.sql.transaction(fn);
+      } catch (error) {
+        if (error instanceof OwnerChangedError && attempt === 0) continue;
+        throw error;
+      }
+    }
+    throw new Error('unreachable');
+  }
+
   /**
    * The message-id paths' opening: READ COMMITTED, the copy's owner without a row lock, the
    * owner's user lock, then the copy re-read under it — present and its owner without a
    * tombstone, or `undefined` (the copy went, or its owner is being erased: nothing to record).
+   * If `linkVisitor` moved the copy to a signed-in user before the lock was acquired, throws
+   * `OwnerChangedError` so `withOwnerRetry` rolls back (releasing the old lock cleanly without
+   * deadlock) and retries once under the new owner's lock.
    * `forUpdate` locks the copy's row on that re-read, after the user lock.
    */
   private async lockMessage(
@@ -84,6 +103,7 @@ export class PostgresReporting implements JourneyReporting {
     );
     const row = rows.at(0);
     if (row === undefined) return undefined;
+    if (row.user_id !== owner.user_id) throw new OwnerChangedError();
     return { userId: row.user_id, deliveredAt: Number(row.delivered_at), channel: row.channel };
   }
 
@@ -257,7 +277,7 @@ export class PostgresReporting implements JourneyReporting {
       typeof link === 'string' || link.purpose === 'link' ? null : link.purpose
     );
     const values = urls.map((_, i) => `($1, ${i}, $${i + 2}, $${i + 2 + urls.length})`).join(', ');
-    await this.sql.transaction(async (tx) => {
+    await this.withOwnerRetry(async (tx) => {
       // No copy (or one being erased): nothing to record the links under
       if ((await this.lockMessage(tx, messageId)) === undefined) return;
       await tx.query(
@@ -277,7 +297,7 @@ export class PostgresReporting implements JourneyReporting {
   ): Promise<boolean> {
     // In a transaction: read through Hyperdrive, a bare read may come from its cache, from before
     // the copy existed
-    return this.sql.transaction(async (tx) => {
+    return this.withOwnerRetry(async (tx) => {
       const message = await this.lockMessage(tx, messageId);
       if (message === undefined) return false;
       const open = judge(message);
@@ -316,7 +336,7 @@ export class PostgresReporting implements JourneyReporting {
     windowMs: number,
     judge: (link: ClickContext) => { engagement: Engagement; backdate: boolean }
   ): Promise<{ url: string; engagement: Engagement } | undefined> {
-    return this.sql.transaction(async (tx) => {
+    return this.withOwnerRetry(async (tx) => {
       // The copy's row is the lock (taken after the user lock): concurrent clicks on it are
       // judged one at a time
       const message = await this.lockMessage(tx, messageId, true);
@@ -395,7 +415,7 @@ export class PostgresReporting implements JourneyReporting {
   }
 
   async recordDeviceDelivered(messageId: string, at: number): Promise<boolean> {
-    return this.sql.transaction(async (tx) => {
+    return this.withOwnerRetry(async (tx) => {
       if ((await this.lockMessage(tx, messageId)) === undefined) return false;
       const rows = await tx.query<{ id: string }>(
         `UPDATE ${this.t.message} SET device_delivered_at = coalesce(device_delivered_at, ${TS('$2')})
@@ -422,7 +442,7 @@ export class PostgresReporting implements JourneyReporting {
     at: number,
     scope: 'topic' | 'all' = 'topic'
   ): Promise<{ userId: string; topic: string | null } | undefined> {
-    return this.sql.transaction(async (tx) => {
+    return this.withOwnerRetry(async (tx) => {
       // The lock order of the other message-id paths (user lock, then the copy's row), so an
       // unsubscribe and an erasure never wait on each other crosswise. Not the tombstone check:
       // an opt-out is recorded whatever the user's state, on the copy as long as it is there
@@ -437,14 +457,21 @@ export class PostgresReporting implements JourneyReporting {
       // answers as for a link that does not exist
       if (owner.topic === null) return { userId: owner.user_id, topic: null };
       await lockUser(tx, this.schema, owner.user_id);
-      // The first unsubscribe sets the time; a later one keeps it and still names the recipient
+      // Verify ownership still holds under the user lock; if linkVisitor moved it, retry once
       const rows = await tx.query<{ user_id: string; topic: string | null }>(
         `UPDATE ${this.t.message} SET unsubscribed_at = coalesce(unsubscribed_at, ${TS('$2')})
-         WHERE id = $1 AND channel = 'email' RETURNING user_id, topic`,
-        [messageId, at]
+         WHERE id = $1 AND channel = 'email' AND user_id = $3 RETURNING user_id, topic`,
+        [messageId, at, owner.user_id]
       );
       const row = rows.at(0);
-      if (row === undefined) return undefined;
+      if (row === undefined) {
+        const moved = await tx.query<{ user_id: string }>(
+          `SELECT user_id FROM ${this.t.message} WHERE id = $1 AND channel = 'email'`,
+          [messageId]
+        );
+        if (moved.length > 0 && moved[0].user_id !== owner.user_id) throw new OwnerChangedError();
+        return undefined;
+      }
       // The opt-out itself: the copy's topic, or every email (the channel-wide null-topic row)
       await tx.query(
         `INSERT INTO ${this.t.suppression} (user_id, channel, topic, ts)
