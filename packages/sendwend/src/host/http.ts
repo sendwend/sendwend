@@ -145,9 +145,17 @@ function declaredTopics(ctx: Pick<RouteContext, 'host' | 'validation'>): readonl
   return ctx.host.bundle?.().subscriptions?.topics ?? ctx.validation.contract?.topics ?? [];
 }
 
+function safeDecodeSegment(raw: string): string | undefined {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return undefined;
+  }
+}
+
 const SUBSCRIPTIONS = /^\/subscriptions\/[^/]+$/;
 const subscriptionsUser = (url: URL) =>
-  decodeURIComponent(url.pathname.slice('/subscriptions/'.length));
+  safeDecodeSegment(url.pathname.slice('/subscriptions/'.length));
 /**
  * The same record, reached by one of the user's copies instead of their id: for the app's
  * preference page opened from an email's `preferencesUrl?m=<message>` without a sign-in. The
@@ -156,7 +164,7 @@ const subscriptionsUser = (url: URL) =>
  */
 const SUBSCRIPTIONS_BY_MESSAGE = /^\/subscriptions\/by-message\/[^/]+$/;
 const subscriptionsMessage = (url: URL) =>
-  decodeURIComponent(url.pathname.slice('/subscriptions/by-message/'.length));
+  safeDecodeSegment(url.pathname.slice('/subscriptions/by-message/'.length));
 
 /* --------------------------------- routes ---------------------------------- */
 
@@ -266,6 +274,7 @@ const routes: readonly Route[] = [
     auth: 'api',
     async handle(ctx) {
       const userId = subscriptionsUser(ctx.url);
+      if (userId === undefined) return json({ error: 'invalid userId encoding' }, 400);
       if (userId === '') return json({ error: 'userId required' }, 400);
       return json(await getSubscriptions(ctx.store, userId, declaredTopics(ctx)));
     },
@@ -276,6 +285,7 @@ const routes: readonly Route[] = [
     auth: 'api',
     async handle(ctx) {
       const userId = subscriptionsUser(ctx.url);
+      if (userId === undefined) return json({ error: 'invalid userId encoding' }, 400);
       if (userId === '') return json({ error: 'userId required' }, 400);
       const topics = declaredTopics(ctx);
       const parsed = parseSubscriptionsPatch(await readJson(ctx.request), topics);
@@ -289,6 +299,7 @@ const routes: readonly Route[] = [
     auth: 'api',
     async handle(ctx) {
       const messageId = subscriptionsMessage(ctx.url);
+      if (messageId === undefined) return json({ error: 'invalid messageId encoding' }, 400);
       const found = await getSubscriptionsByMessage(ctx.store, messageId, declaredTopics(ctx));
       return found === undefined ? json({ error: 'unknown message' }, 404) : json(found);
     },
@@ -299,6 +310,7 @@ const routes: readonly Route[] = [
     auth: 'api',
     async handle(ctx) {
       const messageId = subscriptionsMessage(ctx.url);
+      if (messageId === undefined) return json({ error: 'invalid messageId encoding' }, 400);
       const topics = declaredTopics(ctx);
       const parsed = parseSubscriptionsPatch(await readJson(ctx.request), topics);
       if (!parsed.ok) return json({ error: 'subscriptions refused', issues: parsed.issues }, 400);
@@ -390,7 +402,8 @@ const routes: readonly Route[] = [
     async handle({ url, host }) {
       const { preview } = host;
       if (preview === undefined) return notFound();
-      const key = url.pathname.slice('/preview/'.length);
+      const key = safeDecodeSegment(url.pathname.slice('/preview/'.length));
+      if (key === undefined) return json({ error: 'invalid template id encoding' }, 400);
       if (!preview.has(key)) return json({ error: `unknown email template: ${key}` }, 404);
       // `?props=<JSON object>`: JSON keeps numbers and booleans typed, which query strings cannot
       let props: unknown;
@@ -538,7 +551,7 @@ export async function serve(request: Request, ctx: ServeContext): Promise<Respon
   }
 }
 
-/** The bare ingest API over one store: `/health`, `/events`, `/identify`, `/devices*`, `/messages/opened`, `/subscriptions/:userId`, `/subscriptions/by-message/:messageId`, `/users/forget`, `/deploy`. */
+/** The bare ingest API over one store: `/health`, `/ingest`, `/devices*`, `/messages/opened`, `/subscriptions/:userId`, `/subscriptions/by-message/:messageId`, `/users/forget`, `/deploy`. */
 export function handleRequest(
   request: Request,
   env: JourneyEnv,

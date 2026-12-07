@@ -46,7 +46,8 @@ export function reportingObserver(
             : null,
         sentAt: Date.now(),
       });
-      if (message.channel === 'email' && base !== undefined) {
+      if (message.channel === 'email') {
+        if (base === undefined) return { messageId: id };
         const links: TrackedLink[] = [];
         return {
           messageId: id,

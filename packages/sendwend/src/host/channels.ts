@@ -247,6 +247,7 @@ export function channelsFromConfig(
         const result = await provider.send(message);
         if (
           result !== undefined &&
+          !result.delivered &&
           deadTokenReasons.has(result.reason) &&
           message.device !== undefined
         ) {

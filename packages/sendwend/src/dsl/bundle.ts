@@ -407,7 +407,7 @@ export function triggerRefUses(workflow: WorkflowIR): TriggerRefUse[] {
   };
   const inValues = (values: Record<string, PropValueIR>, where: string): void => {
     for (const value of Object.values(values)) {
-      if (typeof value === 'object' && value.type === 'trigger_payload') {
+      if (value !== null && typeof value === 'object' && value.type === 'trigger_payload') {
         uses.push({ event: value.event, path: value.path, where });
       }
     }

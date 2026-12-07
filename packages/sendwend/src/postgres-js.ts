@@ -53,7 +53,8 @@ export interface PostgresJsStoreOptions extends PostgresJourneyStoreOptions {
   /**
    * postgres.js options. Defaults suit a Worker with Hyperdrive: one
    * connection per request/run, closed after 2 s idle, no type fetch on
-   * connect, prepared statements (Hyperdrive caches them).
+   * connect. Queries go through parameterized unnamed statements (`sql.unsafe`),
+   * staying compatible with Hyperdrive, PgBouncer transaction pools, and dynamic SQL.
    */
   connection?: postgres.Options<Record<string, never>>;
 }
@@ -75,7 +76,6 @@ export function postgresJsStore(
     // database. Idle connections close and the next query opens a fresh one.
     idle_timeout: 2,
     fetch_types: false,
-    prepare: true,
     ...connection,
   });
   return {
@@ -107,7 +107,6 @@ export function postgresJsPool(
     max,
     idle_timeout: idleTimeout,
     fetch_types: false,
-    prepare: true,
     ...connection,
   });
   const client = postgresJsClient(sql);

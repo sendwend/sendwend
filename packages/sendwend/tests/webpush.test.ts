@@ -421,9 +421,11 @@ describe('web push', () => {
         (error: unknown) => ({ value: undefined, error })
       );
       const { error } = result;
+      const reasonOf =
+        result.value !== undefined && !result.value.delivered ? result.value.reason : undefined;
       const outcome: Outcome | undefined =
         error === undefined
-          ? DEAD_TOKEN_REASONS.has(result.value?.reason ?? '')
+          ? reasonOf !== undefined && DEAD_TOKEN_REASONS.has(reasonOf)
             ? 'settled-dead-token'
             : 'settled-undelivered'
           : error instanceof PermanentError
@@ -432,7 +434,7 @@ describe('web push', () => {
       return {
         outcome,
         settled: result.value,
-        dead: result.value === undefined ? undefined : DEAD_TOKEN_REASONS.has(result.value.reason),
+        dead: reasonOf === undefined ? undefined : DEAD_TOKEN_REASONS.has(reasonOf),
         retryable: error === undefined ? undefined : isRetryable(error),
         namesStatus: error instanceof Error ? error.message.includes(String(status)) : undefined,
       };

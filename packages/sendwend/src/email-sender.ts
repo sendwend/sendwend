@@ -92,7 +92,7 @@ export class EmailSender implements MessageSender {
       message.tracking === undefined ? html : trackEmail(html, message.tracking, unsubscribeUrl);
     await message.tracking?.commit?.();
     const headers = unsubscribeHeaders(unsubscribeUrl, message.tracking?.unsubscribe);
-    await this.options.transport.send({
+    const sent = await this.options.transport.send({
       from,
       to: message.recipient,
       ...(replyTo === undefined ? {} : { replyTo }),
@@ -101,6 +101,9 @@ export class EmailSender implements MessageSender {
       ...(headers === undefined ? {} : { headers }),
       idempotencyKey: message.idempotencyKey,
     });
+    if (sent.providerMessageId !== undefined && sent.providerMessageId !== '') {
+      return { delivered: true, providerMessageId: sent.providerMessageId };
+    }
   }
 }
 
@@ -121,14 +124,21 @@ export function unsubscribeHeaders(
   oneClick: string | undefined
 ): Record<string, string> | undefined {
   if (unsubscribeUrl === undefined) return undefined;
-  const https = (url: string | undefined) => url?.startsWith('https://') === true;
-  if (https(oneClick)) {
+  const safeHttps = (url: string | undefined): url is string => {
+    if (url === undefined || !url.startsWith('https://') || /[\s<>]/.test(url)) return false;
+    try {
+      return new URL(url).protocol === 'https:';
+    } catch {
+      return false;
+    }
+  };
+  if (safeHttps(oneClick)) {
     return {
       'List-Unsubscribe': `<${oneClick}>`,
       'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
     };
   }
-  if (https(unsubscribeUrl)) return { 'List-Unsubscribe': `<${unsubscribeUrl}>` };
+  if (safeHttps(unsubscribeUrl)) return { 'List-Unsubscribe': `<${unsubscribeUrl}>` };
   return undefined;
 }
 
@@ -157,7 +167,9 @@ export function trackEmail(
   }
   if (pixel !== undefined) {
     const image = `<img src="${escapeAttribute(pixel)}" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px" />`;
-    out = /<\/body>/i.test(out) ? out.replace(/<\/body>/i, `${image}</body>`) : `${out}${image}`;
+    out = /<\/body>/i.test(out)
+      ? out.replace(/<\/body>/i, (closing) => `${image}${closing}`)
+      : `${out}${image}`;
   }
   return out;
 }
@@ -167,5 +179,5 @@ function unescapeAttribute(value: string): string {
 }
 
 function escapeAttribute(value: string): string {
-  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+  return value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll("'", '&#x27;');
 }

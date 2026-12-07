@@ -313,7 +313,9 @@ describe('FcmPushSender', () => {
       const { error } = result;
       const outcome: Outcome | undefined =
         error === undefined
-          ? DEAD_TOKEN_REASONS.has(result.value?.reason ?? '')
+          ? result.value !== undefined &&
+            !result.value.delivered &&
+            DEAD_TOKEN_REASONS.has(result.value.reason)
             ? 'settled-dead-token'
             : 'settled-undelivered'
           : error instanceof PermanentError

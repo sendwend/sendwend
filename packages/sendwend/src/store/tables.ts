@@ -458,6 +458,10 @@ export const TABLES = {
         "The copy was handed to the transport (written just before the send, cleared when the send threw). Claimed and never settled: the transport may have taken it — the engine does not send it again unless the template says `redelivery: 'resend'`."
       ),
       deliveredAt: nullable(ts, 'The transport accepted it.'),
+      providerMessageId: nullable(
+        text,
+        "The provider's message id when the transport returned one (e.g. SES MessageId, APNs apns-id, FCM message name)."
+      ),
       deviceDeliveredAt: nullable(
         ts,
         "A push: the device reported it received (iOS's notification service extension, a browser's service worker)."
@@ -538,6 +542,18 @@ export type TableKey = keyof typeof TABLES;
 
 /** The engine's schema when the config names none. */
 export const DEFAULT_SCHEMA = 'workflow';
+
+const SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Validate a Postgres schema identifier before interpolating it into SQL. */
+export function assertSchemaName(schema: string): string {
+  if (!SQL_IDENTIFIER.test(schema)) {
+    throw new TypeError(
+      `invalid Postgres schema name '${schema}': expected letters, digits and '_', starting with a letter or '_'`
+    );
+  }
+  return schema;
+}
 
 /** `eventId` → `event_id`. */
 export function columnName(key: string): string {

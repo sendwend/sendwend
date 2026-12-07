@@ -132,7 +132,7 @@ async function main(): Promise<void> {
         ...(args.config !== undefined ? { config: args.config } : {}),
       });
       console.log(`\n  ${formatPlan(report).join('\n  ')}\n`);
-      if (report.problems.length > 0) process.exitCode = 1;
+      if (report.problems.length > 0 || report.schema.length > 0) process.exitCode = 1;
     } catch (error) {
       console.error(`\n${error instanceof Error ? error.message : String(error)}\n`);
       process.exitCode = 1;

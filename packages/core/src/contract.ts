@@ -200,11 +200,18 @@ export function defineContract<
   }
 
   assertJsonSchema(definition.profile, 'profile', true);
-  const profileShape = (definition.profile._zod.def as core.$ZodObjectDef).shape;
+  const profileDef = definition.profile._zod.def as core.$ZodObjectDef;
+  const profileShape = profileDef.shape;
+  if (Object.hasOwn(profileShape, 'userId')) {
+    throw new TypeError(
+      `contract profile.userId: 'userId' is reserved for the user's identity and cannot be declared as a profile field`
+    );
+  }
   for (const [field, schema] of Object.entries(profileShape)) {
     assertFlatScalar(schema, `profile.${field}`);
   }
-  const strictProfile = definition.profile._zod.def.catchall?._zod.def.type === 'never';
+  const profileCatchall = profileDef.catchall;
+  const strictProfile = profileCatchall?._zod.def.type === 'never';
 
   const clientNames = Object.keys(clientEvents) as (keyof E & string)[];
   const serverNames = Object.keys(serverEvents) as (keyof SE & string)[];
@@ -256,9 +263,29 @@ export function defineContract<
           // userId is the request's identity, not a profile field
           if (strictProfile || field === 'userId') {
             issues.push({ path: field, message: 'not a declared profile field' });
-          } else {
-            data[field] = value;
+          } else if (profileCatchall !== undefined) {
+            // z.looseObject / .catchall(schema): validate non-null values and keep flat scalars only
+            if (value === null) {
+              data[field] = null;
+            } else {
+              const result = z.safeParse(profileCatchall, value);
+              if (!result.success) {
+                issues.push(...prefixed(field, result.error));
+              } else if (
+                typeof result.data === 'string' ||
+                (typeof result.data === 'number' && Number.isFinite(result.data)) ||
+                typeof result.data === 'boolean'
+              ) {
+                data[field] = result.data;
+              } else {
+                issues.push({
+                  path: field,
+                  message: 'profile value must be a string, finite number, boolean, or null',
+                });
+              }
+            }
           }
+          // Default z.object (profileCatchall === undefined): strip undeclared keys, matching Zod
           continue;
         }
         if (value === null) {

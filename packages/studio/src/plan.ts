@@ -109,7 +109,11 @@ export function formatPlan(report: PlanReport): string[] {
     for (const problem of report.schema) lines.push(`  ${problem}`);
   }
   if (report.problems.length === 0) {
-    lines.push('this bundle keeps every running journey: safe to deploy');
+    lines.push(
+      report.schema.length > 0
+        ? 'this bundle keeps every running journey, but the database needs migrations before deploying'
+        : 'this bundle keeps every running journey: safe to deploy'
+    );
   } else {
     lines.push('this bundle would break running journeys:');
     for (const line of describeInFlight(report.problems)) lines.push(`  ${line}`);

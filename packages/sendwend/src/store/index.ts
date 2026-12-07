@@ -389,7 +389,9 @@ export interface JourneyReporting {
   releaseMessage(idempotencyKey: string): Promise<void>;
   settleMessage(
     idempotencyKey: string,
-    result: { delivered: true } | { delivered: false; reason: string },
+    result:
+      | { delivered: true; providerMessageId?: string | undefined }
+      | { delivered: false; reason: string },
     at: number
   ): Promise<void>;
   /**

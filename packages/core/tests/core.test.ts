@@ -70,6 +70,50 @@ describe('defineContract serverEvents (S6d)', () => {
       })
     ).toThrow(/already declared in events/);
   });
+
+  test('B5b-2: forbids declaring reserved profile.userId and honors Zod object unknown-key semantics', () => {
+    expect(() =>
+      defineContract({
+        events: {},
+        profile: z.object({ userId: z.string(), email: z.string().optional() }),
+      })
+    ).toThrow(/userId.*reserved/i);
+
+    const stripContract = defineContract({
+      events: {},
+      profile: z.object({ email: z.string().optional(), plan: z.string().optional() }),
+    });
+    expect(
+      stripContract.parseProfilePatch({
+        email: 'ada@acme.test',
+        extraSecret: 'ignored',
+        nested: { a: 1 },
+      })
+    ).toEqual({ ok: true, data: { email: 'ada@acme.test' } });
+    expect(stripContract.parseProfilePatch({ userId: 'u1' })).toMatchObject({
+      ok: false,
+      issues: [{ path: 'userId' }],
+    });
+
+    const looseContract = defineContract({
+      events: {},
+      profile: z.looseObject({ email: z.string().optional() }),
+    });
+    expect(
+      looseContract.parseProfilePatch({ email: 'ada@acme.test', score: 42, oldKey: null })
+    ).toEqual({
+      ok: true,
+      data: { email: 'ada@acme.test', score: 42, oldKey: null },
+    });
+    expect(looseContract.parseProfilePatch({ nested: { bad: true } })).toMatchObject({
+      ok: false,
+      issues: [{ path: 'nested' }],
+    });
+    expect(looseContract.parseProfilePatch({ badNum: Number.NaN })).toMatchObject({
+      ok: false,
+      issues: [{ path: 'badNum' }],
+    });
+  });
 });
 
 describe('JourneyClient ergonomics & queue (S6a, S6b, S6c)', () => {

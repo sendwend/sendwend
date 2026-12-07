@@ -123,43 +123,70 @@ function prop(
   );
 }
 
-export function eq<T>(ref: CondRef<T>, value: NoInfer<T>): Condition {
-  return prop(ref, 'eq', value as Scalar, undefined, captureLoc(eq));
+export function eq<T extends Scalar | null | undefined>(
+  ref: CondRef<T>,
+  value: NoInfer<NonNullable<T>>
+): Condition {
+  return prop(ref, 'eq', value, undefined, captureLoc(eq));
 }
-export function ne<T>(ref: CondRef<T>, value: NoInfer<T>): Condition {
-  return prop(ref, 'ne', value as Scalar, undefined, captureLoc(ne));
+/** Matches when the value differs from `value`, or when the property is missing (same as `not(eq(...))`). */
+export function ne<T extends Scalar | null | undefined>(
+  ref: CondRef<T>,
+  value: NoInfer<NonNullable<T>>
+): Condition {
+  return prop(ref, 'ne', value, undefined, captureLoc(ne));
 }
-export function gt<T extends string | number>(ref: CondRef<T>, value: NoInfer<T>): Condition {
+export function gt<T extends string | number | null | undefined>(
+  ref: CondRef<T>,
+  value: NoInfer<NonNullable<T>>
+): Condition {
   return prop(ref, 'gt', value, undefined, captureLoc(gt));
 }
-export function gte<T extends string | number>(ref: CondRef<T>, value: NoInfer<T>): Condition {
+export function gte<T extends string | number | null | undefined>(
+  ref: CondRef<T>,
+  value: NoInfer<NonNullable<T>>
+): Condition {
   return prop(ref, 'gte', value, undefined, captureLoc(gte));
 }
-export function lt<T extends string | number>(ref: CondRef<T>, value: NoInfer<T>): Condition {
+export function lt<T extends string | number | null | undefined>(
+  ref: CondRef<T>,
+  value: NoInfer<NonNullable<T>>
+): Condition {
   return prop(ref, 'lt', value, undefined, captureLoc(lt));
 }
-export function lte<T extends string | number>(ref: CondRef<T>, value: NoInfer<T>): Condition {
+export function lte<T extends string | number | null | undefined>(
+  ref: CondRef<T>,
+  value: NoInfer<NonNullable<T>>
+): Condition {
   return prop(ref, 'lte', value, undefined, captureLoc(lte));
 }
-export function between<T extends string | number>(
+export function between<T extends string | number | null | undefined>(
   ref: CondRef<T>,
-  min: NoInfer<T>,
-  max: NoInfer<T>
+  min: NoInfer<NonNullable<T>>,
+  max: NoInfer<NonNullable<T>>
 ): Condition {
   return prop(ref, 'between', undefined, [min, max], captureLoc(between));
 }
-export function notBetween<T extends string | number>(
+/** Matches when the value is outside `[min, max]`, or when the property is missing (same as `not(between(...))`). */
+export function notBetween<T extends string | number | null | undefined>(
   ref: CondRef<T>,
-  min: NoInfer<T>,
-  max: NoInfer<T>
+  min: NoInfer<NonNullable<T>>,
+  max: NoInfer<NonNullable<T>>
 ): Condition {
   return prop(ref, 'not_between', undefined, [min, max], captureLoc(notBetween));
 }
-export function inArray<T>(ref: CondRef<T>, values: readonly NoInfer<T>[]): Condition {
-  return prop(ref, 'in_array', undefined, values as readonly Scalar[], captureLoc(inArray));
+export function inArray<T extends Scalar | null | undefined>(
+  ref: CondRef<T>,
+  values: readonly NoInfer<NonNullable<T>>[]
+): Condition {
+  return prop(ref, 'in_array', undefined, values, captureLoc(inArray));
 }
-export function notInArray<T>(ref: CondRef<T>, values: readonly NoInfer<T>[]): Condition {
-  return prop(ref, 'not_in_array', undefined, values as readonly Scalar[], captureLoc(notInArray));
+/** Matches when the value is not in `values`, or when the property is missing (same as `not(inArray(...))`). */
+export function notInArray<T extends Scalar | null | undefined>(
+  ref: CondRef<T>,
+  values: readonly NoInfer<NonNullable<T>>[]
+): Condition {
+  return prop(ref, 'not_in_array', undefined, values, captureLoc(notInArray));
 }
 export function exists(ref: CondRef<unknown>): Condition {
   return prop(ref, 'exists', undefined, undefined, captureLoc(exists));
@@ -167,10 +194,17 @@ export function exists(ref: CondRef<unknown>): Condition {
 export function notExists(ref: CondRef<unknown>): Condition {
   return prop(ref, 'not_exists', undefined, undefined, captureLoc(notExists));
 }
-export function contains<T extends string>(ref: CondRef<T>, value: string): Condition {
+export function contains<T extends string | null | undefined>(
+  ref: CondRef<T>,
+  value: string
+): Condition {
   return prop(ref, 'contains', value, undefined, captureLoc(contains));
 }
-export function notContains<T extends string>(ref: CondRef<T>, value: string): Condition {
+/** Matches when the value does not contain `value`, or when the property is missing (same as `not(contains(...))`). */
+export function notContains<T extends string | null | undefined>(
+  ref: CondRef<T>,
+  value: string
+): Condition {
   return prop(ref, 'not_contains', value, undefined, captureLoc(notContains));
 }
 

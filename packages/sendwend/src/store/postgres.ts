@@ -40,6 +40,7 @@ import {
   DEFAULT_SCHEMA,
   TABLES,
   type TableKey,
+  assertSchemaName,
   columnName,
   indexName,
   uniqueConstraintName,
@@ -117,7 +118,7 @@ export class PostgresJourneyStore implements JourneyStore {
     private readonly sql: SqlClientLike,
     options: PostgresJourneyStoreOptions = {}
   ) {
-    this.schema = options.schema ?? DEFAULT_SCHEMA;
+    this.schema = assertSchemaName(options.schema ?? DEFAULT_SCHEMA);
     const qualify = (name: string) => `"${this.schema}"."${name}"`;
     this.t = Object.fromEntries(
       (Object.keys(TABLES) as TableKey[]).map((key) => [key, qualify(TABLES[key].name)])

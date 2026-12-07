@@ -64,8 +64,8 @@ export const templates = { email, push };
 - The Templates page lists every registered template, whether a workflow
   uses it yet or not; the IR adds where each one is used, and a template a
   workflow references without registering it shows as missing.
-- Email and push are the channels with templates. Messages on other channels
-  (Slack, Discord, …) appear on the canvas without a preview.
+- Email, push, Discord, and Slack templates all render live previews in the studio.
+  Messages on other custom channels appear on the canvas without a preview.
 
 `--config` names a different file, and it is that file the studio loads.
 
@@ -85,7 +85,7 @@ import postgres from 'postgres';
 const sql = postgres(process.env.DATABASE_URL!);
 
 export default defineStats({
-  reports: () => sql`select workflow as name, count(*)::int as entered … group by workflow`,
+  reports: () => sql`select workflow as id, count(*)::int as entered … group by workflow`,
   nodeStats: async (name) => Object.fromEntries((await sql`…`).map((r) => [r.node_id, r.count])),
 });
 ```

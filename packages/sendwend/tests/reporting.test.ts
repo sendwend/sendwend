@@ -236,9 +236,9 @@ describe('observer', () => {
     expect(await observer.messageClaimed?.(email({ idempotencyKey: 'i1:none' }))).toBe(false);
   });
 
-  test('without an origin, emails go out untracked', async () => {
+  test('without an origin, emails go out untracked while preserving messageId', async () => {
     const observer = reportingObserver(reporting(), undefined);
-    expect(await observer.messagePrepared?.(email())).toBeUndefined();
+    expect(await observer.messagePrepared?.(email())).toEqual({ messageId: expect.any(String) });
   });
 });
 

@@ -243,7 +243,9 @@ export class PostgresReporting implements JourneyReporting {
 
   async settleMessage(
     idempotencyKey: string,
-    result: { delivered: true } | { delivered: false; reason: string },
+    result:
+      | { delivered: true; providerMessageId?: string | undefined }
+      | { delivered: false; reason: string },
     at: number
   ): Promise<void> {
     if (result.delivered) {
@@ -252,12 +254,13 @@ export class PostgresReporting implements JourneyReporting {
       await this.sql.query(
         `UPDATE ${this.t.message} SET
            delivered_at = coalesce(delivered_at, ${TS('$2')}),
+           provider_message_id = coalesce($3, provider_message_id),
            undelivered_reason = CASE
              WHEN undelivered_reason IN ('unconfirmed', 'no_answer') THEN NULL
              ELSE undelivered_reason
            END
          WHERE idempotency_key = $1`,
-        [idempotencyKey, at]
+        [idempotencyKey, at, result.providerMessageId ?? null]
       );
     } else {
       // And is never written over: a copy known to be delivered has no reason not to be

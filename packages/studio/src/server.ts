@@ -501,10 +501,14 @@ export function isInsideProject(cwd: string, candidate: string): boolean {
  */
 function sourcePosition(cwd: string, rawFile: string, line: number): Located {
   let path = rawFile;
-  if (/^https?:\/\//.test(path)) path = new URL(path).pathname;
-  const fsPrefix = '/@fs';
-  if (path.startsWith(fsPrefix)) path = path.slice(fsPrefix.length);
-  path = resolve(cwd, decodeURIComponent(path));
+  try {
+    if (/^https?:\/\//.test(path)) path = new URL(path).pathname;
+    const fsPrefix = '/@fs';
+    if (path.startsWith(fsPrefix)) path = path.slice(fsPrefix.length);
+    path = resolve(cwd, decodeURIComponent(path));
+  } catch {
+    return { error: 'invalid source file path' };
+  }
 
   if (!isInsideProject(cwd, path)) return { error: 'source file is outside the project' };
   if (!existsSync(path)) return { error: `no such source file: ${path}` };

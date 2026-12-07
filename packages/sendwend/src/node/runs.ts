@@ -1,6 +1,6 @@
 import type { JourneyParams } from '../host/platform';
 import type { SqlClientLike } from '../store/sql';
-import { DEFAULT_SCHEMA, TABLES } from '../store/tables';
+import { DEFAULT_SCHEMA, TABLES, assertSchemaName } from '../store/tables';
 import { beginReadCommitted } from '../store/user-lock';
 
 /**
@@ -78,8 +78,9 @@ export class RunStore {
     private readonly sql: SqlClientLike,
     schema: string = DEFAULT_SCHEMA
   ) {
-    this.run = `"${schema}"."${TABLES.run.name}"`;
-    this.step = `"${schema}"."${TABLES.runStep.name}"`;
+    const safeSchema = assertSchemaName(schema);
+    this.run = `"${safeSchema}"."${TABLES.run.name}"`;
+    this.step = `"${safeSchema}"."${TABLES.runStep.name}"`;
   }
 
   /**
