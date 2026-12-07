@@ -1175,7 +1175,7 @@ export async function linkVisitor(
     ...merge.events,
     ...merge.props.map(profileUpdatedEvent),
   ]);
-  await refreshSegmentTriggers(env, store, userId, at);
+  await refreshSegmentTriggers(env, store, userId, Date.now());
 }
 
 /**

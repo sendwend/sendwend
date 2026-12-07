@@ -180,6 +180,11 @@ async function hkdf(salt: Bytes, ikm: Bytes, info: Bytes, length: number): Promi
   );
 }
 
+/** Raised when a subscription's 65-byte `p256dh` is not a valid point on the P-256 curve. */
+class InvalidSubscriptionKeyError extends Error {
+  override readonly name = 'InvalidSubscriptionKeyError';
+}
+
 /**
  * The `aes128gcm` body for one subscription (RFC 8291 §3.4): salt, record size, the sender's
  * ephemeral public key, then the payload sealed under a key both sides derive from ECDH and the
@@ -195,16 +200,23 @@ export async function encryptPayload(
     'deriveBits',
   ]);
   const senderPublic = new Uint8Array(await crypto.subtle.exportKey('raw', ephemeral.publicKey));
-  const receiver = await crypto.subtle.importKey(
-    'raw',
-    p256dh,
-    { name: 'ECDH', namedCurve: 'P-256' },
-    false,
-    []
-  );
-  const shared = new Uint8Array(
-    await crypto.subtle.deriveBits({ name: 'ECDH', public: receiver }, ephemeral.privateKey, 256)
-  );
+  let shared: Bytes;
+  try {
+    const receiver = await crypto.subtle.importKey(
+      'raw',
+      p256dh,
+      { name: 'ECDH', namedCurve: 'P-256' },
+      false,
+      []
+    );
+    shared = new Uint8Array(
+      await crypto.subtle.deriveBits({ name: 'ECDH', public: receiver }, ephemeral.privateKey, 256)
+    );
+  } catch (cause) {
+    throw new InvalidSubscriptionKeyError('subscription p256dh is not a valid P-256 public key', {
+      cause,
+    });
+  }
   const ikm = await hkdf(
     authSecret,
     shared,
@@ -393,10 +405,21 @@ export class WebPushSender implements MessageSender {
         { reason: 'PayloadTooLarge' }
       );
     }
-    const body = await encryptPayload(payload, subscription.p256dh, subscription.auth);
+    let body: Bytes;
+    try {
+      body = await encryptPayload(payload, subscription.p256dh, subscription.auth);
+    } catch (error) {
+      if (error instanceof InvalidSubscriptionKeyError) {
+        return { delivered: false, reason: 'InvalidSubscription' };
+      }
+      throw error;
+    }
     const doFetch = this.options.fetch ?? fetch;
     const response = await doFetch(subscription.endpoint, {
       method: 'POST',
+      // Refuse cross-host redirects: a compromised or spoofed push service must not bounce the
+      // VAPID Authorization header or encrypted payload to another host
+      redirect: 'manual',
       headers: {
         authorization: await this.options.credentials.authorization(subscription.endpoint),
         'content-encoding': 'aes128gcm',

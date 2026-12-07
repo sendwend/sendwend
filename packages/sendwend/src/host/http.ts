@@ -208,11 +208,11 @@ const routes: readonly Route[] = [
         if (endpoint === undefined) {
           return json({ error: 'token must be a PushSubscription as JSON for platform web' }, 400);
         }
-        if (!isPushServiceEndpoint(endpoint, host.config?.webPush?.pushServices)) {
+        if (!isPushServiceEndpoint(endpoint, host.config?.push?.web?.pushServices)) {
           return json(
             {
               error:
-                "the subscription's endpoint is not a known push service's (https, on FCM, Mozilla, WNS or Apple); other hosts are named in the config's webPush.pushServices",
+                "the subscription's endpoint is not a known push service's (https, on FCM, Mozilla, WNS or Apple); other hosts are named in the config's push.web.pushServices",
             },
             400
           );
@@ -318,10 +318,15 @@ const routes: readonly Route[] = [
     auth: 'api',
     async handle({ request, env, store }) {
       const { userId, visitorId } = await readBody(request);
-      if (isNonEmptyString(visitorId)) {
+      const hasUser = isNonEmptyString(userId);
+      const hasVisitor = isNonEmptyString(visitorId);
+      if (hasUser && hasVisitor) {
+        return json({ error: 'pass either userId or visitorId, not both' }, 400);
+      }
+      if (hasVisitor) {
         return json(await forgetUser(env, visitorSubject(visitorId), store));
       }
-      if (!isNonEmptyString(userId)) return json({ error: 'userId or visitorId required' }, 400);
+      if (!hasUser) return json({ error: 'userId or visitorId required' }, 400);
       return json(await forgetUser(env, userId, store));
     },
   },
@@ -422,30 +427,24 @@ function matches(path: Route['path'], pathname: string): boolean {
 const OPEN_MODES: ReadonlySet<string> = new Set(['development', 'test']);
 
 /**
- * Whether `ENVIRONMENT` names a mode that may serve without a token. Open is what has to be
- * asked for, by name: `development`, `test`, or a mode the config gives a `runtime` entry of its
- * own (`rehearsal`). Anything else is held to production's rule — `production` itself, an
- * unset var, and a value nobody declared, which is how a typo reads (`prod`, `Production`,
- * a `staging` copied from another project): comparing against the one string `production`
- * would serve all of those open, `/deploy` and `/users/forget` included.
+ * Whether `ENVIRONMENT` names a mode that may serve without a token: only `development` and
+ * `test`. Every other value — `production`, an unset var, `staging`, or a custom `config.runtime`
+ * mode — requires `API_TOKEN` or a custom `authorize` callback.
  */
 function runsOpen(ctx: ServeContext): boolean {
-  const mode = journeyMode(ctx.env);
-  if (mode === 'production') return false;
-  if (OPEN_MODES.has(mode)) return true;
-  const declared = ctx.host?.config?.runtime;
-  return declared !== undefined && Object.hasOwn(declared, mode);
+  return OPEN_MODES.has(journeyMode(ctx.env));
 }
 
 /**
- * Without a bearer token (and no authorizer of the host's own) a mode that does not run open
- * is not an open instance, it is a mistake: anyone could ingest, identify and deploy. Only what
- * recipients open (`/t/*`) and the health check stay up.
+ * Without a non-empty bearer token (and no authorizer of the host's own) a mode that does not run
+ * open is not an open instance, it is a mistake: anyone could ingest, identify and deploy. Only
+ * what recipients open (`/t/*`) and the health check stay up.
  */
 function refusesOpen(request: Request, ctx: ServeContext, pathname: string): boolean {
+  const hasToken = typeof ctx.env.API_TOKEN === 'string' && ctx.env.API_TOKEN.trim().length > 0;
   return (
     ctx.authorize === undefined &&
-    ctx.env.API_TOKEN === undefined &&
+    !hasToken &&
     !runsOpen(ctx) &&
     !pathname.startsWith('/t/') &&
     !(request.method === 'GET' && pathname === '/health')
@@ -503,7 +502,7 @@ export async function serve(request: Request, ctx: ServeContext): Promise<Respon
         error:
           mode === 'production'
             ? 'API_TOKEN is not set: production refuses to serve without it (set ENVIRONMENT=development to run open)'
-            : `API_TOKEN is not set, and ENVIRONMENT=${JSON.stringify(mode)} is not a mode that runs open: set API_TOKEN, or use 'development', 'test' or a mode with a runtime entry in the config`,
+            : `API_TOKEN is not set, and ENVIRONMENT=${JSON.stringify(mode)} is not a mode that runs open: set API_TOKEN, or use 'development' or 'test'`,
       },
       503
     );

@@ -1,4 +1,4 @@
-import { timingSafeEqual as timingSafeEqualBytes } from 'node:crypto';
+import { createHash, timingSafeEqual as timingSafeEqualBytes } from 'node:crypto';
 
 /**
  * Who may call the host's protected routes. By default the env's `API_TOKEN` as a bearer; a host
@@ -38,26 +38,34 @@ export async function timingSafeEqual(a: string, b: string): Promise<boolean> {
   return constantTimeEqual(new Uint8Array(x), new Uint8Array(y));
 }
 
+function sha256(value: string): Uint8Array {
+  return createHash('sha256').update(value, 'utf8').digest();
+}
+
 /**
  * Whether the request carries `token` as a bearer credential (`Authorization: Bearer <token>`).
- * The scheme is matched case-insensitively, as RFC 9110 says schemes are; the token is compared
- * in constant time.
+ * The scheme is matched case-insensitively, as RFC 9110 says schemes are; both tokens are hashed
+ * to equal-length SHA-256 digests before comparing in constant time so token length is never leaked.
  */
 export function bearerMatches(request: Request, token: string): boolean {
+  if (token.trim().length === 0) return false;
   const header = request.headers.get('authorization');
   if (header === null) return false;
   const space = header.indexOf(' ');
   if (space === -1) return false;
   if (header.slice(0, space).toLowerCase() !== 'bearer') return false;
   const presented = header.slice(space + 1).trim();
-  return constantTimeEqual(utf8.encode(presented), utf8.encode(token));
+  if (presented.length === 0) return false;
+  return timingSafeEqualBytes(sha256(presented), sha256(token));
 }
 
 /**
  * Whether the request may use the API: always when no token is configured (an open development
- * instance — production refuses to run that way, see `createJourneyHost`), otherwise only with
- * the matching bearer.
+ * instance — production refuses to run that way, see `serve`), otherwise only with the matching
+ * bearer. An empty or whitespace-only `API_TOKEN` never authorizes any request.
  */
 export function authorized(request: Request, env: { API_TOKEN?: string | undefined }): boolean {
-  return env.API_TOKEN === undefined || bearerMatches(request, env.API_TOKEN);
+  if (env.API_TOKEN === undefined) return true;
+  if (env.API_TOKEN.trim().length === 0) return false;
+  return bearerMatches(request, env.API_TOKEN);
 }

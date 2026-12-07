@@ -303,7 +303,8 @@ describe('a SQL verdict is what the evaluator answers', () => {
     // The dotted-path cases the SQL refuses to decide, stated: the evaluator reads them
     expect(matchesWhere({ list: [1, 2] }, payload('list.length', 'eq', { value: 2 }))).toBe(true);
     expect(matchesWhere({ list: [7] }, payload('list.0', 'eq', { value: 7 }))).toBe(true);
-    expect(matchesWhere({}, payload('toString', 'exists'))).toBe(true);
+    // Prototype properties are never read as own payload fields
+    expect(matchesWhere({}, payload('toString', 'exists'))).toBe(false);
   });
 });
 

@@ -1388,21 +1388,16 @@ describe('4.0: the run is bound to the registry', () => {
     return { journeys, sent, run: JSON.parse(starts[0].payload) as RunInput };
   }
 
-  test('an input that is not byte for byte a recorded start is refused, before any step', async () => {
+  test('an input that does not match a recorded start is refused, before any step', async () => {
     const { journeys, sent, run } = await recordedRun();
     const forged: RunInput = { ...run, params: { ...run.params, userId: 'u2' } };
     const { result } = await call(journeys.handler, forged);
     expect(result.getError().errorMessage).toMatch(/not a recorded start/);
     expect(result.getOperations()).toEqual([]);
     expect(sent).toEqual([]);
-    // A reordered copy of the same fields is another byte string too
-    const reordered = {
-      params: run.params,
-      instanceId: run.instanceId,
-      type: run.type,
-      enteredAtMs: run.enteredAtMs,
-    };
-    const again = await call(journeys.handler, reordered);
+    // Extra or altered fields are still refused even when core identifiers match
+    const tampered = { ...run, extra: true };
+    const again = await call(journeys.handler, tampered);
     expect(again.result.getError().errorMessage).toMatch(/not a recorded start/);
   });
 
@@ -1764,8 +1759,10 @@ describe('the provider clients live with the host, across invocations', () => {
       config: defineConfig({
         workflows: [flow],
         templates: { push: pushes },
-        apns: { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' },
-        fcm: {},
+        push: {
+          apns: { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' },
+          fcm: {},
+        },
       }),
       env: {
         // Not production: production ignores the relay origin, and the stand-in is reached as one
@@ -1814,4 +1811,39 @@ describe('the provider clients live with the host, across invocations', () => {
     expect(apnsAuths[2]).not.toBe(apnsAuths[0]);
     expect(fcmTokenCalls).toHaveLength(2);
   }, 60_000);
+
+  test('accepts a RunInput whose JSON object keys were reordered in transit', async () => {
+    const host = pushHost();
+    await call(host.journeys.handler, request('/bundle/deploy'));
+    await database.store.upsertDevice({
+      userId: 'u-order',
+      token: 'u-order-ios',
+      platform: 'ios',
+      at: 1,
+    });
+    await call(
+      host.journeys.handler,
+      request('/ingest', { userId: 'u-order', events: [{ event: 'login' }] })
+    );
+    const parsed = JSON.parse(host.starts[0].payload) as RunInput;
+    // Reverse both top-level keys and nested params keys so JSON.stringify differs
+    const reverseKeys = (obj: Record<string, unknown>): Record<string, unknown> => {
+      const out: Record<string, unknown> = {};
+      for (const k of Object.keys(obj).reverse()) {
+        const v = obj[k];
+        out[k] =
+          v !== null && typeof v === 'object' && !Array.isArray(v)
+            ? reverseKeys(v as Record<string, unknown>)
+            : v;
+      }
+      return out;
+    };
+    const reordered = reverseKeys(
+      parsed as unknown as Record<string, unknown>
+    ) as unknown as RunInput;
+    expect(JSON.stringify(reordered)).not.toBe(host.starts[0].payload);
+
+    const { result } = await call(host.journeys.handler, reordered);
+    expect(result.getResult()).toMatchObject({ status: 'completed' });
+  }, 30_000);
 });

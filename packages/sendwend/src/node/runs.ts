@@ -131,14 +131,15 @@ export class RunStore {
   }
 
   /**
-   * A wake: the counter moves, and a run that is parked or asleep becomes due now. A run in the
-   * middle of a turn only gets the counter — its park is conditional on it (`Suspension`).
+   * A wake: the counter moves, and a run parked in `waiting` becomes due now. Runs in `running`
+   * only get the counter (their park checks it); runs in `sleeping` (a delay, retry backoff, or
+   * `budget:sleep` after wake-storm capping) keep their `wake_at` so signals cannot cut them short.
    * False when the run is unknown or over.
    */
   async signal(id: string, now: number): Promise<boolean> {
     const rows = await this.write(
       `UPDATE ${this.run} SET signals = signals + 1,
-         wake_at = CASE WHEN status = 'running' THEN wake_at ELSE LEAST(wake_at, ${TS('$2')}) END
+         wake_at = CASE WHEN status = 'waiting' THEN LEAST(wake_at, ${TS('$2')}) ELSE wake_at END
        WHERE instance_id = $1 AND status IN ${LIVE} RETURNING instance_id`,
       [id, now]
     );

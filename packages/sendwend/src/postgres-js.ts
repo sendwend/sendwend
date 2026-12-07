@@ -83,3 +83,37 @@ export function postgresJsStore(
     close: () => sql.end({ timeout: 5 }),
   };
 }
+
+export interface PostgresJsPoolOptions {
+  /** Maximum concurrent connections in the pool (default 10). */
+  max?: number;
+  /** Idle connection timeout in seconds (default 20). */
+  idleTimeout?: number;
+  /** Additional postgres.js options. */
+  connection?: postgres.Options<Record<string, never>>;
+}
+
+/**
+ * Open a pooled `SqlClientLike` for long-lived Node processes (`journeyNode({ sql: pool })`).
+ * Unlike `postgresJsStore` (which opens a single connection per Worker request), this keeps a
+ * multi-connection pool shared across concurrent workers and HTTP requests; call `close()` on shutdown.
+ */
+export function postgresJsPool(
+  connectionString: string,
+  options: PostgresJsPoolOptions = {}
+): SqlClientLike & { close(): Promise<void> } {
+  const { max = 10, idleTimeout = 20, connection } = options;
+  const sql = postgres(connectionString, {
+    max,
+    idle_timeout: idleTimeout,
+    fetch_types: false,
+    prepare: true,
+    ...connection,
+  });
+  const client = postgresJsClient(sql);
+  return {
+    query: (text, params) => client.query(text, params),
+    transaction: (fn) => client.transaction(fn),
+    close: () => sql.end({ timeout: 5 }),
+  };
+}

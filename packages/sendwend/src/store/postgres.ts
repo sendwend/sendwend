@@ -386,51 +386,96 @@ export class PostgresJourneyStore implements JourneyStore {
     after?: string | undefined;
     limit: number;
   }): Promise<SegmentCandidate[]> {
-    if (page.segments.length === 0) return [];
-    const params: unknown[] = [];
-    const bind = (value: unknown) => {
-      params.push(value);
-      return `$${params.length}`;
-    };
+    if (page.segments.length === 0 || page.limit <= 0) return [];
     const definitions = new Map(page.segments.map((segment) => [segment.id, segment.condition]));
-    const branches = page.segments.map(({ id, condition }) => {
-      const segment = bind(id);
-      const matches = conditionToSql(condition, {
-        tables: this.t,
-        user: 'u.user_id',
-        props: 'p.props',
-        nowMs: page.now,
-        segments: definitions,
-        bind,
+    const windowSize = Math.max(page.limit * 10, 5_000);
+    const visitorPrefix = `${visitorSubject('')}%`;
+    const notVisitor = `user_id NOT LIKE '${visitorPrefix}'`;
+    const results: SegmentCandidate[] = [];
+    let cursor = page.after;
+
+    while (results.length < page.limit) {
+      const params: unknown[] = [];
+      const bind = (value: unknown) => {
+        params.push(value);
+        return `$${params.length}`;
+      };
+      const branches = page.segments.map(({ id, condition }) => {
+        const segment = bind(id);
+        const matches = conditionToSql(condition, {
+          tables: this.t,
+          user: 'u.user_id',
+          props: 'p.props',
+          nowMs: page.now,
+          segments: definitions,
+          bind,
+        });
+        const key = `segment = ${segment}::text AND user_id = u.user_id`;
+        // NULL is distinct from both, so whatever SQL cannot decide goes to the evaluator
+        return `SELECT ${segment}::text AS segment
+          WHERE (${matches}) IS DISTINCT FROM EXISTS (SELECT 1 FROM ${this.t.segmentMember} WHERE ${key})
+             OR EXISTS (SELECT 1 FROM ${this.t.segmentStart} WHERE ${key})`;
       });
-      const key = `segment = ${segment}::text AND user_id = u.user_id`;
-      // NULL is distinct from both, so whatever SQL cannot decide goes to the evaluator
-      return `SELECT ${segment}::text AS segment
-        WHERE (${matches}) IS DISTINCT FROM EXISTS (SELECT 1 FROM ${this.t.segmentMember} WHERE ${key})
-           OR EXISTS (SELECT 1 FROM ${this.t.segmentStart} WHERE ${key})`;
-    });
-    let keyset = '';
-    if (page.after !== undefined) keyset = ` AND user_id > ${bind(page.after)}::text`;
-    const rows = await this.sql.query<{ user_id: string; segments: unknown }>(
-      `WITH u AS MATERIALIZED (
-         SELECT user_id FROM (
-           SELECT user_id FROM ${this.t.profile}
-           UNION SELECT user_id FROM ${this.t.event}
-           UNION SELECT user_id FROM ${this.t.segmentMember}
-         ) known
-         -- Segments are about users: a visitor is not one until they sign in
-         WHERE user_id NOT LIKE '${visitorSubject('')}%'${keyset}
-       )
-       SELECT u.user_id, json_agg(c.segment) AS segments
-       FROM u
-       LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
-       CROSS JOIN LATERAL (${branches.join('\n UNION ALL ')}) c
-       GROUP BY u.user_id
-       ORDER BY u.user_id
-       LIMIT ${bind(page.limit)}::int`,
-      params
-    );
-    return rows.map((row) => ({ userId: row.user_id, segments: asJson<string[]>(row.segments) }));
+      const boundWindow = bind(windowSize);
+      const cursorFilter = cursor === undefined ? '' : ` AND user_id > ${bind(cursor)}::text`;
+      const remaining = bind(page.limit - results.length);
+      const rows = await this.sql.query<{
+        scanned: number | string;
+        last_scanned: string | null;
+        rows: unknown;
+      }>(
+        `WITH u AS MATERIALIZED (
+           SELECT user_id FROM (
+             (SELECT user_id FROM ${this.t.profile}
+               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
+             UNION
+             (SELECT DISTINCT user_id FROM ${this.t.event}
+               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
+             UNION
+             (SELECT DISTINCT user_id FROM ${this.t.segmentMember}
+               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
+             UNION
+             (SELECT DISTINCT user_id FROM ${this.t.device}
+               WHERE user_id IS NOT NULL AND ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
+           ) known
+           -- Segments are about users: a visitor is not one until they sign in
+           ORDER BY user_id
+           LIMIT ${boundWindow}::int
+         ),
+         matched AS (
+           SELECT u.user_id, json_agg(c.segment) AS segments
+           FROM u
+           LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
+           CROSS JOIN LATERAL (${branches.join('\n UNION ALL ')}) c
+           GROUP BY u.user_id
+           ORDER BY u.user_id
+           LIMIT ${remaining}::int
+         )
+         SELECT
+           (SELECT count(*)::int FROM u) AS scanned,
+           (SELECT user_id FROM u ORDER BY user_id DESC LIMIT 1) AS last_scanned,
+           coalesce(
+             (SELECT json_agg(json_build_object('userId', user_id, 'segments', segments) ORDER BY user_id) FROM matched),
+             '[]'::json
+           ) AS rows`,
+        params
+      );
+      const summary = rows.at(0);
+      if (summary === undefined) break;
+      const batch = asJson<SegmentCandidate[]>(summary.rows);
+      results.push(...batch);
+      const scanned = Number(summary.scanned);
+      if (
+        results.length >= page.limit ||
+        scanned < windowSize ||
+        summary.last_scanned === null ||
+        summary.last_scanned === cursor
+      ) {
+        break;
+      }
+      cursor = summary.last_scanned;
+    }
+    return results;
   }
 
   async listDateCandidates(page: {
@@ -439,45 +484,92 @@ export class PostgresJourneyStore implements JourneyStore {
     after?: string | undefined;
     limit: number;
   }): Promise<DateCandidate[]> {
-    const params: unknown[] = [];
-    const bind = (value: unknown) => {
-      params.push(value);
-      return `$${params.length}`;
-    };
-    let matches = 'TRUE';
-    if (page.filter !== undefined) {
-      const segments = new Map((await this.listSegments()).map((s) => [s.id, s.condition]));
-      matches = conditionToSql(page.filter, {
-        tables: this.t,
-        user: 'u.user_id',
-        props: 'p.props',
-        nowMs: page.now,
-        segments,
-        bind,
-      });
+    if (page.limit <= 0) return [];
+    const segments =
+      page.filter === undefined
+        ? undefined
+        : new Map((await this.listSegments()).map((s) => [s.id, s.condition]));
+    const windowSize = Math.max(page.limit * 10, 5_000);
+    const visitorPrefix = `${visitorSubject('')}%`;
+    const notVisitor = `user_id NOT LIKE '${visitorPrefix}'`;
+    const results: DateCandidate[] = [];
+    let cursor = page.after;
+
+    while (results.length < page.limit) {
+      const params: unknown[] = [];
+      const bind = (value: unknown) => {
+        params.push(value);
+        return `$${params.length}`;
+      };
+      const matches =
+        page.filter === undefined || segments === undefined
+          ? 'TRUE'
+          : conditionToSql(page.filter, {
+              tables: this.t,
+              user: 'u.user_id',
+              props: 'p.props',
+              nowMs: page.now,
+              segments,
+              bind,
+            });
+      const boundWindow = bind(windowSize);
+      const cursorFilter = cursor === undefined ? '' : ` AND user_id > ${bind(cursor)}::text`;
+      const remaining = bind(page.limit - results.length);
+      const rows = await this.sql.query<{
+        scanned: number | string;
+        last_scanned: string | null;
+        rows: unknown;
+      }>(
+        `WITH u AS MATERIALIZED (
+           SELECT user_id FROM (
+             (SELECT user_id FROM ${this.t.profile}
+               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
+             UNION
+             (SELECT DISTINCT user_id FROM ${this.t.event}
+               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
+             UNION
+             (SELECT DISTINCT user_id FROM ${this.t.device}
+               WHERE user_id IS NOT NULL AND ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
+           ) known
+           -- A date trigger is about users: a visitor is not one until they sign in
+           ORDER BY user_id
+           LIMIT ${boundWindow}::int
+         ),
+         matched AS (
+           SELECT u.user_id, m.matches IS TRUE AS certain
+           FROM u
+           LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
+           CROSS JOIN LATERAL (SELECT (${matches}) AS matches) m
+           -- NULL is what SQL cannot decide: the evaluator takes it
+           WHERE m.matches IS NOT FALSE
+           ORDER BY u.user_id
+           LIMIT ${remaining}::int
+         )
+         SELECT
+           (SELECT count(*)::int FROM u) AS scanned,
+           (SELECT user_id FROM u ORDER BY user_id DESC LIMIT 1) AS last_scanned,
+           coalesce(
+             (SELECT json_agg(json_build_object('userId', user_id, 'certain', certain) ORDER BY user_id) FROM matched),
+             '[]'::json
+           ) AS rows`,
+        params
+      );
+      const summary = rows.at(0);
+      if (summary === undefined) break;
+      const batch = asJson<DateCandidate[]>(summary.rows);
+      results.push(...batch);
+      const scanned = Number(summary.scanned);
+      if (
+        results.length >= page.limit ||
+        scanned < windowSize ||
+        summary.last_scanned === null ||
+        summary.last_scanned === cursor
+      ) {
+        break;
+      }
+      cursor = summary.last_scanned;
     }
-    let keyset = '';
-    if (page.after !== undefined) keyset = ` AND user_id > ${bind(page.after)}::text`;
-    const rows = await this.sql.query<{ user_id: string; certain: boolean }>(
-      `WITH u AS MATERIALIZED (
-         SELECT user_id FROM (
-           SELECT user_id FROM ${this.t.profile}
-           UNION SELECT user_id FROM ${this.t.event}
-         ) known
-         -- A date trigger is about users: a visitor is not one until they sign in
-         WHERE user_id NOT LIKE '${visitorSubject('')}%'${keyset}
-       )
-       SELECT u.user_id, m.matches IS TRUE AS certain
-       FROM u
-       LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
-       CROSS JOIN LATERAL (SELECT (${matches}) AS matches) m
-       -- NULL is what SQL cannot decide: the evaluator takes it
-       WHERE m.matches IS NOT FALSE
-       ORDER BY u.user_id
-       LIMIT ${bind(page.limit)}::int`,
-      params
-    );
-    return rows.map((row) => ({ userId: row.user_id, certain: row.certain }));
+    return results;
   }
 
   listDevices(subject: string): Promise<PushDevice[]> {
@@ -547,14 +639,15 @@ export class PostgresJourneyStore implements JourneyStore {
   }
 
   async touchVisitor(visitorId: string, at: number): Promise<string> {
+    const subject = visitorSubject(visitorId);
     const rows = await this.sql.query<{ user_id: string | null }>(
       `INSERT INTO ${this.t.visitor} (visitor_id, user_id, created_at, updated_at)
-       VALUES ($1, NULL, ${TS('$2')}, ${TS('$2')})
+       SELECT $1, NULL, ${TS('$2')}, ${TS('$2')} ${this.notErased('$3')}
        ON CONFLICT (visitor_id) DO UPDATE SET updated_at = EXCLUDED.updated_at
        RETURNING user_id`,
-      [visitorId, at]
+      [visitorId, at, subject]
     );
-    return rows[0]?.user_id ?? visitorSubject(visitorId);
+    return rows[0]?.user_id ?? subject;
   }
 
   async pruneVisitors(before: number, limit: number): Promise<number> {
@@ -603,17 +696,19 @@ export class PostgresJourneyStore implements JourneyStore {
       }
       const linked = await tx.query(
         `INSERT INTO ${this.t.visitor} (visitor_id, user_id, created_at, updated_at)
-         SELECT $1, $2, ${TS('$3')}, ${TS('$3')} ${this.notErased('$2')}
+         SELECT $1, $2, ${TS('$3')}, ${TS('$3')}
+         WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE user_id = ANY($4::text[]))
          ON CONFLICT (visitor_id) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = EXCLUDED.updated_at
            WHERE ${this.t.visitor}.user_id IS NULL
          RETURNING visitor_id`,
-        [visitorId, userId, at]
+        [visitorId, userId, at, [userId, subject]]
       );
       if (linked.length === 0) {
-        const erased = await tx.query(`SELECT 1 FROM ${this.t.erasure} WHERE user_id = $1`, [
-          userId,
-        ]);
-        if (erased.length > 0) throw new UserErasedError(userId);
+        const erased = await tx.query<{ user_id: string }>(
+          `SELECT user_id FROM ${this.t.erasure} WHERE user_id = ANY($1::text[])`,
+          [[userId, subject]]
+        );
+        if (erased.length > 0) throw new UserErasedError(erased[0].user_id);
         return null;
       }
       // The user's own entry wins: the visitor's copy of that journey stops
@@ -624,13 +719,25 @@ export class PostgresJourneyStore implements JourneyStore {
         [subject, userId]
       );
       const droppedIds = dropped.map((row) => row.instance_id);
-      // Gone with its entry: nothing should wake it, and no start of it is owed
-      await tx.query(`DELETE FROM ${this.t.subscription} WHERE wake_handle = ANY($1::text[])`, [
-        droppedIds,
-      ]);
-      await tx.query(`DELETE FROM ${this.t.execution} WHERE instance_id = ANY($1::text[])`, [
-        droppedIds,
-      ]);
+      if (droppedIds.length > 0) {
+        // Gone with its entry: nothing should wake it; Node runs are cleared; reporting marks the
+        // dropped instance exited instead of migrating it as running. Keep `execution` intact so
+        // `stopInstance` on AWS can still find its ARN and stop the durable execution.
+        await tx.query(`DELETE FROM ${this.t.subscription} WHERE wake_handle = ANY($1::text[])`, [
+          droppedIds,
+        ]);
+        await tx.query(`DELETE FROM ${this.t.runStep} WHERE instance_id = ANY($1::text[])`, [
+          droppedIds,
+        ]);
+        await tx.query(`DELETE FROM ${this.t.run} WHERE instance_id = ANY($1::text[])`, [
+          droppedIds,
+        ]);
+        await tx.query(
+          `UPDATE ${this.t.instance} SET status = 'exited', finished_at = coalesce(finished_at, ${TS('$2')})
+           WHERE instance_id = ANY($1::text[]) AND status = 'running'`,
+          [droppedIds, at]
+        );
+      }
       // One occurrence per id: a repeat the user already has is not moved
       await tx.query(
         `DELETE FROM ${this.t.event} v USING ${this.t.event} u
@@ -816,6 +923,11 @@ export class PostgresJourneyStore implements JourneyStore {
       await tx.query(`DELETE FROM ${this.t.device} WHERE visitor_id = $1 AND user_id IS NULL`, [
         visitorId,
       ]);
+      // Unlinked visitor erasure removes the visitor row itself (a signed-in user's linked visitor
+      // row is kept so late visitor events still resolve to the user's erasure tombstone)
+      await tx.query(`DELETE FROM ${this.t.visitor} WHERE visitor_id = $1 AND user_id IS NULL`, [
+        visitorId,
+      ]);
     }
   }
 
@@ -847,6 +959,7 @@ export class PostgresJourneyStore implements JourneyStore {
     if (changes.length === 0) return;
     await this.sql.transaction(async (tx) => {
       await this.lockUser(tx, userId);
+      await this.refuseIfErased(tx, userId);
       for (const { topic, suppressed } of changes) {
         if (suppressed) {
           // The first opt-out sets the time; a repeat keeps it
@@ -1259,6 +1372,14 @@ export class PostgresJourneyStore implements JourneyStore {
         );
       }
     }
+    // Drop orphaned pending segment starts whose (segment, workflow) trigger is no longer deployed
+    await tx.query(
+      `DELETE FROM ${this.t.segmentStart} s
+       WHERE NOT EXISTS (
+         SELECT 1 FROM ${this.t.segmentTrigger} t
+         WHERE t.segment = s.segment AND t.workflow = s.workflow
+       )`
+    );
   }
 
   async isSegmentMember(segment: string, userId: string): Promise<boolean> {
@@ -1308,12 +1429,12 @@ export class PostgresJourneyStore implements JourneyStore {
     segment: string,
     userId: string
   ): Promise<{ workflow: string; since: number }[]> {
-    const rows = await this.sql.query<{ workflow: string; since: number }>(
+    const rows = await this.sql.query<{ workflow: string; since: number | string }>(
       `SELECT workflow, (extract(epoch from ts) * 1000)::double precision AS since
        FROM ${this.t.segmentStart} WHERE segment = $1 AND user_id = $2`,
       [segment, userId]
     );
-    return rows.map((row) => ({ workflow: row.workflow, since: row.since }));
+    return rows.map((row) => ({ workflow: row.workflow, since: Number(row.since) }));
   }
 
   async completeSegmentStart(segment: string, userId: string, workflow: string): Promise<void> {
@@ -1325,6 +1446,7 @@ export class PostgresJourneyStore implements JourneyStore {
 
   async removeSegmentMember(segment: string, userId: string): Promise<void> {
     await this.sql.transaction(async (tx) => {
+      await this.lockUser(tx, userId);
       await tx.query(`DELETE FROM ${this.t.segmentStart} WHERE segment = $1 AND user_id = $2`, [
         segment,
         userId,
@@ -1389,7 +1511,7 @@ export class PostgresJourneyStore implements JourneyStore {
     const refused =
       reentry.mode === 'never'
         ? live > 0
-        : (reentry.mode === 'after_exit' && running > 0) || cooling > 0;
+        : (reentry.mode === 'after_exit' && running > 0) || (cooldownMs > 0 && cooling > 0);
     if (refused) {
       // A tombstone outranks the policy: the caller must learn the user is erased
       await this.refuseIfErased(sql, userId);

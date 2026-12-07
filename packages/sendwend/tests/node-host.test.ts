@@ -91,7 +91,7 @@ const config = defineConfig({
 });
 
 const node = (extra: Partial<Parameters<typeof journeyNode>[0]> = {}) =>
-  journeyNode({ config, sql: database.client, vars: { ENVIRONMENT: 'development' }, ...extra });
+  journeyNode({ config, sql: database.client, env: { ENVIRONMENT: 'development' }, ...extra });
 
 const post = (host: ReturnType<typeof node>, path: string, body?: unknown) =>
   host.fetch(
@@ -366,7 +366,7 @@ describe("the workflow's body", () => {
         ],
       }),
       sql: database.client,
-      vars: { ENVIRONMENT: 'development' },
+      env: { ENVIRONMENT: 'development' },
     });
     expect((await post(next, '/bundle/deploy')).status).toBe(200);
     advance(HOUR);

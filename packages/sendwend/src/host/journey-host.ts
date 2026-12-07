@@ -1,6 +1,6 @@
 import * as z from 'zod/mini';
 import type * as core from 'zod/v4/core';
-import { type JourneyConfig, compileConfig } from '../config';
+import { type JourneyConfig, assertPushConfig, compileConfig } from '../config';
 import { type Contract, ContractValidationError, checkEvent } from '../contract';
 import type { EmailTransport } from '../email-sender';
 import { RegistryActionInvoker } from '../engine/actions';
@@ -8,6 +8,7 @@ import { profileUpdatedEvent } from '../engine/condition';
 import type { JourneyObserver, MessageSender } from '../engine/ports';
 import { RECIPIENT_PROPERTY } from '../engine/recipient';
 import { scaleSegmentWindows } from '../engine/time-scale';
+import { validateConfigEnv } from '../env';
 import type { BundleIR, NodeIR } from '../ir';
 import { registryRenderer } from '../react-email';
 import { composeObservers, decidesDelivery, reportingObserver } from '../reporting/observer';
@@ -80,12 +81,13 @@ export interface JourneyHostOptions<Env extends JourneyEnv> {
   /** Per-instance runtime options override (a tester in fast-forward); by default `config.runtime` for `ENVIRONMENT`. */
   runtime?: (env: Env, params: JourneyParams) => JourneyRuntimeOptions;
   /**
-   * The host's environment, as a zod schema over its vars and secrets (bindings pass through
-   * untouched): checked the first time the host runs, so a missing or malformed variable fails
-   * there — every problem listed — not at the send that needs it. Webhook templates read their
-   * URL from the parsed values: `webhook: (env: Env) => env.WEBHOOK_DISCORD_ALERTS`.
+   * The host's extra environment variables, as a zod schema over app-specific vars and secrets
+   * (bindings pass through untouched): checked the first time the host runs alongside the built-in
+   * channel/runtime checks, so a missing or malformed variable fails there — every problem listed
+   * — not at the send that needs it. Webhook templates read their URL from the parsed values:
+   * `webhook: (env: Env) => env.WEBHOOK_DISCORD_ALERTS`.
    */
-  env?: core.$ZodType<object>;
+  envSchema?: core.$ZodType<object>;
   /** 'enforce' (default) answers an event or patch the contract refuses with a 400; 'report' only logs it. */
   contractMode?: 'enforce' | 'report';
   /**
@@ -187,8 +189,9 @@ export function createJourneyHost<Env extends JourneyEnv>(
 ): JourneyHost<Env> {
   const { config } = options;
   const emailIds = indexTemplates('email', config.templates?.email);
-  // A config still on `emails` (its sender would be silently dropped) fails here, not at a send
+  // A config still on `emails` or top-level `apns`/`fcm`/`webPush` fails here, not at a send
   assertEmailConfig(config, emailIds.values());
+  assertPushConfig(config);
   let compiled: BundleIR | undefined;
   const bundle = () => (compiled ??= compileConfig(config));
   // A journey that emails with nowhere to send fails here too, not at its first email
@@ -199,16 +202,23 @@ export function createJourneyHost<Env extends JourneyEnv>(
         '`email` transport: pass `email: (env) => cloudflareEmailTransport(...)` or `sesEmailTransport(...)`'
     );
   }
-  // Parsed once per env object: the runtime hands the same one to every request of an isolate
+  // Checked once per env object: the runtime hands the same one to every request of an isolate
   const checked = new WeakMap<object, Env>();
   const checkEnv = (env: Env): Env => {
-    if (options.env === undefined) return env;
     const cached = checked.get(env);
     if (cached !== undefined) return cached;
-    const result = z.safeParse(options.env, env);
+    const issues = validateConfigEnv(config, env as unknown as Record<string, unknown>, {
+      customAuthorize: options.authorize !== undefined,
+    });
+    let parsed: object | undefined;
+    if (options.envSchema !== undefined) {
+      const result = z.safeParse(options.envSchema, env);
+      if (result.success) parsed = result.data;
+      else issues.push(...result.error.issues.map(describeIssue));
+    }
     // Names and reasons only: the values are secrets
-    if (!result.success) throw new EnvValidationError(result.error.issues.map(describeIssue));
-    const merged: Env = { ...env, ...result.data };
+    if (issues.length > 0) throw new EnvValidationError(issues);
+    const merged: Env = parsed === undefined ? env : { ...env, ...parsed };
     checked.set(env, merged);
     return merged;
   };
@@ -273,7 +283,7 @@ export function createJourneyHost<Env extends JourneyEnv>(
    * topic wakes nothing: the user is still reachable.
    */
   const tracking = (env: Env, store: JourneyStore): TrackingOptions => {
-    const opened = config.webPush?.openedEvent;
+    const opened = config.push?.web?.openedEvent?.name;
     return {
       product: config.title,
       quickMs: config.email?.tracking?.quickClickMs,

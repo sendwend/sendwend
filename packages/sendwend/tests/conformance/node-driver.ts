@@ -13,7 +13,7 @@ export const nodeDriver: Driver = {
     const host = journeyNode({
       config,
       sql: database.client,
-      vars: { ENVIRONMENT: 'development' },
+      env: { ENVIRONMENT: 'development' },
       messages: () => messages,
     });
     const settle = async () => {

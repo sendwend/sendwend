@@ -1,0 +1,414 @@
+import * as z from 'zod/mini';
+import type * as core from 'zod/v4/core';
+import type { Contract, Topic } from './contract';
+import { type EmailAddress, assertEmailMetadata, assertTemplateTopic } from './template-rules';
+import type { Scalar } from './wire';
+
+/**
+ * Core template definitions — `emailTemplate`, `pushTemplate` and `templatesFor(contract)`.
+ * Kept completely free of React, Discord/Slack SDK types, and any renderer so shared contract
+ * packages depend only on `zod`.
+ */
+
+/** A strict Zod object schema of scalar fields — the accepted shape of `props`. */
+export type PropsSchema = core.$ZodObject;
+
+/** What a push template's `content` returns: the notification itself. */
+export interface PushContent {
+  title: string;
+  body: string;
+  /** Rich image URL (iOS attachment / Android BigPicture). */
+  image?: string;
+  /** Where a tap leads: the page a browser push opens (the site's root when absent). */
+  url?: string;
+}
+
+/** The channels a template can be declared for. */
+export type TemplateChannel = 'email' | 'push' | 'discord' | 'slack';
+
+export interface TemplateBase<S extends PropsSchema> {
+  /** Wire identity, unique per channel. */
+  readonly id: string;
+  /** Display name in the studio (not the email subject, not the notification title). */
+  readonly title: string;
+  readonly description?: string | undefined;
+  readonly props: S;
+  /** Sample props for the studio; parsed against `props` when the template is declared. */
+  readonly preview: core.input<S>;
+  /** At-most-once (`'skip'`, default) or at-least-once (`'resend'`). */
+  readonly redelivery?: 'skip' | 'resend' | undefined;
+}
+
+/** Who an email comes from and where it leads: declared on each template. */
+export interface EmailMetadata {
+  readonly from: EmailAddress;
+  /** Where replies go; left out, the email has no Reply-To. */
+  readonly replyTo?: EmailAddress | undefined;
+  /** This template's unsubscribe link; left out, the config's `email.unsubscribeUrl` (if any). */
+  readonly unsubscribeUrl?: string | undefined;
+}
+
+export type TemplateTopic<T extends string = string> =
+  | {
+      readonly topic: T;
+      readonly transactional?: "give either 'topic' or 'transactional: true', not both";
+    }
+  | {
+      readonly transactional: true;
+      readonly topic?: "a topic the contract declares, or none: 'topic' and 'transactional: true' are exclusive";
+    }
+  | {
+      readonly 'topic | transactional': "every template says what it is: 'topic: <id>' (one the contract declares) or 'transactional: true'";
+      readonly topic?: never;
+      readonly transactional?: never;
+    };
+
+export type EmailTemplateTopic<T extends string = string> =
+  | {
+      readonly topic: T;
+      readonly transactional?: "give either 'topic' or 'transactional: true', not both";
+      readonly unsubscribeUrl?: string;
+    }
+  | {
+      readonly transactional: true;
+      readonly topic?: "a topic the contract declares, or none: 'topic' and 'transactional: true' are exclusive";
+      readonly unsubscribeUrl?: "a transactional email has no unsubscribe link, so it takes no 'unsubscribeUrl'";
+    }
+  | {
+      readonly 'topic | transactional': "every template says what it is: 'topic: <id>' (one the contract declares) or 'transactional: true'";
+      readonly topic?: never;
+      readonly transactional?: never;
+      readonly unsubscribeUrl?: string;
+    };
+
+export interface EmailTemplate<S extends PropsSchema = PropsSchema, T extends string = string>
+  extends TemplateBase<S>, EmailMetadata {
+  readonly kind: 'email-template';
+  readonly version: 1;
+  readonly subject: string;
+  /** The subscription topic the email belongs to; null for a transactional email. */
+  readonly topic: T | null;
+  /** The email body: a component over the parsed props (rendered by `sendwend/react-email`). */
+  readonly component: (props: Readonly<core.output<S>>) => unknown;
+}
+
+export interface PushTemplate<
+  S extends PropsSchema = PropsSchema,
+  T extends string = string,
+> extends TemplateBase<S> {
+  readonly kind: 'push-template';
+  readonly version: 1;
+  /** The subscription topic the push belongs to; null for a transactional push. */
+  readonly topic: T | null;
+  /** The notification, from the parsed props. Synchronous and pure; its result is checked before sending. */
+  readonly content: (props: Readonly<core.output<S>>) => PushContent;
+}
+
+/** Strips a Promise return out of the accepted callback types: async content is rejected at the type level. */
+export type Sync<T> = T extends Promise<unknown> ? never : T;
+
+export interface EmailTemplateBase<S extends PropsSchema> {
+  id: string;
+  title: string;
+  description?: string;
+  from: EmailAddress;
+  replyTo?: EmailAddress;
+  props: S;
+  subject: string;
+  preview: NoInfer<core.input<S>>;
+  component: (props: NoInfer<Readonly<core.output<S>>>) => unknown;
+  /** See `TemplateBase.redelivery`: `'resend'` opts the template into at-least-once. */
+  redelivery?: 'skip' | 'resend';
+}
+
+export type EmailTemplateDefinition<
+  S extends PropsSchema,
+  T extends string = string,
+> = EmailTemplateBase<S> & EmailTemplateTopic<T>;
+
+export interface PushTemplateBase<S extends PropsSchema, R> {
+  id: string;
+  title: string;
+  description?: string;
+  props: S;
+  preview: NoInfer<core.input<S>>;
+  content: (props: NoInfer<Readonly<core.output<S>>>) => Sync<R> & PushContent;
+  /** See `TemplateBase.redelivery`: `'resend'` opts the template into at-least-once. */
+  redelivery?: 'skip' | 'resend';
+}
+
+export type PushTemplateDefinition<
+  S extends PropsSchema,
+  R,
+  T extends string = string,
+> = PushTemplateBase<S, R> & TemplateTopic<T>;
+
+export function emailTemplate<S extends PropsSchema, T extends string = never>(
+  definition: EmailTemplateDefinition<S, T>
+): EmailTemplate<S, T> {
+  return declareEmail(definition, undefined);
+}
+
+export function pushTemplate<
+  S extends PropsSchema,
+  R extends PushContent,
+  T extends string = never,
+>(definition: PushTemplateDefinition<S, R, T>): PushTemplate<S, T> {
+  return declarePush(definition, undefined);
+}
+
+/**
+ * The template factories bound to a contract: `emailTemplate` and `pushTemplate` with `topic`
+ * typed by the contract's `subscriptions.topics`.
+ */
+export function templatesFor<C extends Contract>(
+  contract: C
+): {
+  emailTemplate: <S extends PropsSchema, T extends Topic<C> = never>(
+    definition: EmailTemplateDefinition<S, T>
+  ) => EmailTemplate<S, T>;
+  pushTemplate: <S extends PropsSchema, R extends PushContent, T extends Topic<C> = never>(
+    definition: PushTemplateDefinition<S, R, T>
+  ) => PushTemplate<S, T>;
+} {
+  return {
+    emailTemplate: (definition) => declareEmail(definition, contract),
+    pushTemplate: (definition) => declarePush(definition, contract),
+  };
+}
+
+function declareEmail<S extends PropsSchema, T extends string>(
+  definition: EmailTemplateDefinition<S, T>,
+  contract: Contract | undefined
+): EmailTemplate<S, T> {
+  assertTemplateId(definition.id, 'emailTemplate');
+  const where = `emailTemplate('${definition.id}')`;
+  assertEmailMetadata(definition, where);
+  assertDeclaredTopic(definition, where, contract);
+  assertSupportedSchema(definition.props, definition.title);
+  parsePreview(definition.props, definition.preview, 'email', definition.title);
+  const { topic, transactional, ...rest } = definition as EmailTemplateBase<S> & {
+    topic?: T;
+    transactional?: true;
+    unsubscribeUrl?: string;
+  };
+  void transactional;
+  return { kind: 'email-template', version: 1, ...rest, topic: topic ?? null };
+}
+
+function declarePush<S extends PropsSchema, R extends PushContent, T extends string>(
+  definition: PushTemplateDefinition<S, R, T>,
+  contract: Contract | undefined
+): PushTemplate<S, T> {
+  assertTemplateId(definition.id, 'pushTemplate');
+  const where = `pushTemplate('${definition.id}')`;
+  assertTemplateTopic(definition, where, 'push');
+  assertDeclaredTopic(definition, where, contract);
+  assertSupportedSchema(definition.props, definition.title);
+  parsePreview(definition.props, definition.preview, 'push', definition.title);
+  const { topic, transactional, ...rest } = definition as PushTemplateBase<S, R> & {
+    topic?: T;
+    transactional?: true;
+  };
+  void transactional;
+  return {
+    kind: 'push-template',
+    version: 1,
+    ...rest,
+    topic: topic ?? null,
+  } as unknown as PushTemplate<S, T>;
+}
+
+function assertDeclaredTopic(
+  definition: { topic?: unknown },
+  where: string,
+  contract: Contract | undefined
+): void {
+  const { topic } = definition;
+  if (contract === undefined || typeof topic !== 'string' || contract.topics.includes(topic)) {
+    return;
+  }
+  const list =
+    contract.topics.length === 0
+      ? 'the contract declares no topics (defineContract({ subscriptions: { topics: [...] } }))'
+      : `the contract declares ${contract.topics.map((t) => `'${t}'`).join(', ')}`;
+  throw new TypeError(`${where}: topic '${topic}' is not declared — ${list}`);
+}
+
+export function assertTemplateId(id: unknown, factory: string): void {
+  if (!isTemplateId(id)) {
+    throw new TypeError(`${factory}(): 'id' must be a non-empty string`);
+  }
+}
+
+export function isTemplateId(id: unknown): id is string {
+  return typeof id === 'string' && id.trim() !== '';
+}
+
+export function isMarkedTemplate(value: unknown, kind: string): boolean {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { kind?: unknown }).kind === kind &&
+    (value as { version?: unknown }).version === 1
+  );
+}
+
+export function isEmailTemplate(value: unknown): value is EmailTemplate {
+  return isMarkedTemplate(value, 'email-template');
+}
+
+export function isPushTemplate(value: unknown): value is PushTemplate {
+  return isMarkedTemplate(value, 'push-template');
+}
+
+/* ------------------------------- validation -------------------------------- */
+
+/** One failed field, with the dotted path the studio and the logs show. */
+export interface TemplateIssue {
+  path: string;
+  message: string;
+}
+
+/** A template refused its input (`phase: 'props'`) or returned invalid content (`phase: 'content'`). */
+export class TemplateValidationError extends Error {
+  override readonly name = 'TemplateValidationError';
+  constructor(
+    readonly channel: TemplateChannel,
+    readonly template: string,
+    readonly phase: 'props' | 'content',
+    readonly issues: TemplateIssue[]
+  ) {
+    super(
+      `${channel} template '${template}' ${phase === 'props' ? 'rejected its props' : 'returned invalid content'}: ${issues
+        .map((i) => `${i.path || '(root)'} ${i.message}`)
+        .join('; ')}`
+    );
+  }
+}
+
+export function issuesOf(error: core.$ZodError): TemplateIssue[] {
+  return error.issues.map((issue) => ({
+    path: issue.path.map(String).join('.'),
+    message: issue.message,
+  }));
+}
+
+/** Parse message props against a template's schema. Throws `TemplateValidationError`. */
+export function parseTemplateProps<S extends PropsSchema>(
+  template: {
+    readonly kind: 'email-template' | 'push-template' | 'discord-template' | 'slack-template';
+    readonly id: string;
+    readonly props: S;
+  },
+  props: Record<string, unknown>
+): core.output<S> {
+  const channel: TemplateChannel =
+    template.kind === 'email-template'
+      ? 'email'
+      : template.kind === 'push-template'
+        ? 'push'
+        : template.kind === 'discord-template'
+          ? 'discord'
+          : 'slack';
+  const result = z.safeParse(template.props, props);
+  if (!result.success) {
+    throw new TemplateValidationError(channel, template.id, 'props', issuesOf(result.error));
+  }
+  return result.data;
+}
+
+const pushContentSchema = z.strictObject({
+  title: z.string(),
+  body: z.string(),
+  image: z.optional(z.string()),
+  url: z.optional(z.string()),
+});
+
+/** Run a push template's content over parsed props and check the notification it returns. */
+export function renderPushContent(
+  template: PushTemplate,
+  props: Record<string, unknown>
+): PushContent {
+  const parsed = parseTemplateProps(template, props);
+  const output: unknown = template.content(parsed);
+  const result = z.safeParse(pushContentSchema, output);
+  if (!result.success) {
+    throw new TemplateValidationError('push', template.id, 'content', issuesOf(result.error));
+  }
+  return result.data;
+}
+
+export function parsePreview(
+  schema: PropsSchema,
+  preview: unknown,
+  channel: TemplateChannel,
+  title: string
+): void {
+  const result = z.safeParse(schema, preview);
+  if (!result.success) {
+    throw new TemplateValidationError(
+      channel,
+      title,
+      'props',
+      issuesOf(result.error).map((i) => Object.assign(i, { message: `preview: ${i.message}` }))
+    );
+  }
+}
+
+/* ---------------------------- supported schemas ---------------------------- */
+
+const SCALAR_TYPES = new Set(['string', 'number', 'boolean', 'enum']);
+
+/** Throws when `schema` is outside the v1 subset. */
+export function assertSupportedSchema(schema: unknown, where: string): void {
+  const fail = (reason: string): never => {
+    throw new TypeError(`template '${where}': unsupported props schema — ${reason}`);
+  };
+  const def = (schema as { _zod?: { def?: core.$ZodTypeDef } } | null | undefined)?._zod?.def;
+  if (def?.type !== 'object') fail('props must be a z.strictObject({...})');
+  const object = def as core.$ZodObjectDef;
+  if (object.catchall?._zod.def.type !== 'never') {
+    fail(
+      'props must be strict (z.strictObject): unknown fields would be dropped or passed through'
+    );
+  }
+  rejectCustomChecks(object, where, fail);
+  for (const [field, value] of Object.entries(object.shape)) {
+    let fieldDef = value._zod.def;
+    if (fieldDef.type === 'optional') {
+      rejectCustomChecks(fieldDef, `${where}.${field}`, fail);
+      fieldDef = (fieldDef as core.$ZodOptionalDef).innerType._zod.def;
+    }
+    if (fieldDef.type === 'literal') {
+      const values = (fieldDef as core.$ZodLiteralDef<core.util.Literal>).values;
+      if (!values.every((v) => ['string', 'number', 'boolean'].includes(typeof v))) {
+        fail(`field '${field}' is a literal of a non-scalar value`);
+      }
+    } else if (!SCALAR_TYPES.has(fieldDef.type)) {
+      fail(
+        `field '${field}' is ${fieldDef.type}; only string, number, boolean, enum and literal fields (optionally .optional()) are supported`
+      );
+    }
+    if ((fieldDef as { coerce?: boolean }).coerce === true) {
+      fail(`field '${field}' coerces its input (z.coerce), which would change what the props mean`);
+    }
+    rejectCustomChecks(fieldDef, `${where}.${field}`, fail);
+  }
+}
+
+function rejectCustomChecks(def: core.$ZodTypeDef, where: string, fail: (reason: string) => never) {
+  for (const check of def.checks ?? []) {
+    if (check._zod.def.check === 'custom') {
+      fail(`'${where}' uses a custom refinement, which the template subset does not support`);
+    }
+    if (check._zod.def.check === 'overwrite') {
+      fail(
+        `'${where}' changes the value (.overwrite, .trim, .toLowerCase, …), which the template subset does not support`
+      );
+    }
+  }
+}
+
+/** The scalar props a template accepts, as the IR resolves them before parsing. */
+export type ResolvedProps = Record<string, Scalar | undefined>;

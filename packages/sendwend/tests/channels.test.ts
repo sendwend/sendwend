@@ -210,7 +210,10 @@ describe('channelsFromConfig', () => {
     // Two runs' senders: the misconfiguration is said once, not on every run
     for (let run = 0; run < 2; run++) {
       const sender = channelsFromConfig(
-        { templates, apns: { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' } },
+        {
+          templates,
+          push: { apns: { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' } },
+        },
         production,
         { fetch: fetchImpl }
       );
@@ -228,7 +231,10 @@ describe('channelsFromConfig', () => {
   test('an iOS push goes to APNs through the dev relay, in the sandbox for development', async () => {
     const { env, fetched, fetchImpl } = setup();
     const sender = channelsFromConfig(
-      { templates, apns: { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' } },
+      {
+        templates,
+        push: { apns: { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' } },
+      },
       env,
       { fetch: fetchImpl }
     );
@@ -251,7 +257,7 @@ describe('channelsFromConfig', () => {
       })
     ).toString('base64');
     const sender = channelsFromConfig(
-      { templates, fcm: { androidChannelId: 'default' } },
+      { templates, push: { fcm: { androidChannelId: 'default' } } },
       { ...env, GOOGLE_APPLICATION_CREDENTIALS_BASE64: serviceAccount },
       { fetch: fetchImpl }
     );
@@ -272,7 +278,7 @@ describe('channelsFromConfig', () => {
     );
     const noEmail: ChannelsConfig = {
       templates: { push: pushes },
-      apns: { topic: 't', keyId: 'k', teamId: 't' },
+      push: { apns: { topic: 't', keyId: 'k', teamId: 't' } },
     };
     await expect(channelsFromConfig(noEmail, env).send(message('email', 'a@b.c'))).rejects.toThrow(
       /no email templates are registered/
@@ -282,7 +288,7 @@ describe('channelsFromConfig', () => {
     ).rejects.toThrow(/no email transport is configured/);
     await expect(
       channelsFromConfig({ templates }, env).send(message('push', 'tok'))
-    ).rejects.toThrow(/none of apns, fcm or webPush/);
+    ).rejects.toThrow(/none of push\.apns, push\.fcm or push\.web/);
   });
 
   test('a configured channel without its secret fails its first send, naming the variable', async () => {
@@ -290,7 +296,7 @@ describe('channelsFromConfig', () => {
     const sender = channelsFromConfig(
       {
         templates,
-        apns: { topic: 't', keyId: 'k', teamId: 't' },
+        push: { apns: { topic: 't', keyId: 'k', teamId: 't' } },
       },
       { ...env, APNS_PRIVATE_KEY_BASE64: undefined },
       { email: cloudflareEmailTransport({ binding: env.EMAIL }) }
@@ -309,7 +315,10 @@ describe('channelsFromConfig', () => {
     const store = database.store;
     await store.upsertDevice({ userId: 'u1', token: 'deadtoken', platform: 'ios', at: 1 });
     const sender = channelsFromConfig(
-      { templates, apns: { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' } },
+      {
+        templates,
+        push: { apns: { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' } },
+      },
       env,
       { fetch: fetchImpl, store }
     );
@@ -320,7 +329,7 @@ describe('channelsFromConfig', () => {
 
 describe('the provider cache', () => {
   const apns = { topic: 'io.acme.app', keyId: 'KEY1234567', teamId: 'TEAM123456' };
-  const config = { templates, apns };
+  const config = { templates, push: { apns } };
 
   test('one APNs provider token across runs sharing a cache; a new one per cache, secret or key', async () => {
     const { env, fetched, fetchImpl } = setup();
@@ -350,16 +359,20 @@ describe('the provider cache', () => {
     ).send(message('push', 'tok4'));
     expect(auths()[3]).not.toBe(auths()[0]);
     // So is another key id
-    await channelsFromConfig({ ...config, apns: { ...apns, keyId: 'KEY7654321' } }, env, {
+    await channelsFromConfig({ ...config, push: { apns: { ...apns, keyId: 'KEY7654321' } } }, env, {
       fetch: fetchImpl,
       providers,
     }).send(message('push', 'tok5'));
     expect(auths()[4]).not.toBe(auths()[0]);
     // Another topic or fetch shapes the sender, not the credential: the same key, the same JWT
-    await channelsFromConfig({ ...config, apns: { ...apns, topic: 'io.acme.other' } }, env, {
-      fetch: fetchImpl,
-      providers,
-    }).send(message('push', 'tok6'));
+    await channelsFromConfig(
+      { ...config, push: { apns: { ...apns, topic: 'io.acme.other' } } },
+      env,
+      {
+        fetch: fetchImpl,
+        providers,
+      }
+    ).send(message('push', 'tok6'));
     expect(auths()[5]).toBe(auths()[0]);
     const other = setup();
     await channelsFromConfig(config, env, { fetch: other.fetchImpl, providers }).send(
@@ -393,7 +406,7 @@ describe('the provider cache', () => {
     const { env } = setup();
     const providers = createProviderCache();
     for (const body of ['A', 'B']) {
-      await channelsFromConfig({ templates: { push: registry(body) }, apns }, env, {
+      await channelsFromConfig({ templates: { push: registry(body) }, push: { apns } }, env, {
         fetch: fetchImpl,
         providers,
       }).send(message('push', 'tok'));
@@ -447,7 +460,7 @@ describe('the provider cache', () => {
     const providers = createProviderCache();
     const run = (fetch = fetchImpl) =>
       channelsFromConfig(
-        { templates, fcm: {} },
+        { templates, push: { fcm: {} } },
         { ...env, GOOGLE_APPLICATION_CREDENTIALS_BASE64: serviceAccountBase64 },
         { fetch, providers }
       );
@@ -491,7 +504,7 @@ describe('the provider cache', () => {
     const providers = createProviderCache();
     const run = (keys = vapid) =>
       channelsFromConfig(
-        { templates, webPush: { subject: 'mailto:ops@acme.test' } },
+        { templates, push: { web: { subject: 'mailto:ops@acme.test' } } },
         { ...env, VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey },
         { fetch: fetchImpl, providers }
       );

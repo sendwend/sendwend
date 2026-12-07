@@ -2,9 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vit
 import { z } from 'zod';
 import {
   JourneyClient,
-  JourneyQueue,
   type JourneyQueueBinding,
   JourneyValidationError,
+  cloudflareQueue,
 } from '../src/client';
 import { journeyWorker } from '../src/cloudflare/worker';
 import { defineContract } from '../src/contract';
@@ -237,11 +237,15 @@ describe('a late delivery', () => {
 describe('producers', () => {
   const profile = { name: 'Ada', email: 'ada@example.com' };
 
-  test('JourneyQueue sends one message with its ids and times fixed', async () => {
+  test('JourneyClient.queue sends one message with its ids and times fixed', async () => {
     const send = vi.fn<JourneyQueueBinding['send']>(async () => undefined);
-    const queue = new JourneyQueue({ contract, queue: { send } });
+    const client = new JourneyClient({
+      contract,
+      origin: 'https://wf.example',
+      queue: cloudflareQueue({ send }),
+    });
 
-    await queue.ingest({
+    await client.queue({
       userId: 'u1',
       profile,
       events: [{ event: 'login', payload: { method: 'x' } }],
@@ -265,30 +269,35 @@ describe('producers', () => {
 
   test('a batch the contract refuses is never sent', async () => {
     const send = vi.fn<JourneyQueueBinding['send']>(async () => undefined);
-    const queue = new JourneyQueue({ contract, queue: { send } });
+    const client = new JourneyClient({
+      contract,
+      origin: 'https://wf.example',
+      queue: cloudflareQueue({ send }),
+    });
 
     await expect(
-      queue.ingest({
+      client.queue({
         userId: 'u1',
         events: [{ event: 'login', payload: { method: 1 as never } }],
       })
     ).rejects.toBeInstanceOf(JourneyValidationError);
     await expect(
-      queue.ingest({ userId: 'u1', profile: { name: 'Ada', email: 'nope' } })
+      client.queue({ userId: 'u1', profile: { name: 'Ada', email: 'nope' } })
     ).rejects.toBeInstanceOf(JourneyValidationError);
     expect(send).not.toHaveBeenCalled();
   });
 
   test('a failed send rejects, so the caller knows it was not queued', async () => {
-    const queue = new JourneyQueue({
+    const client = new JourneyClient({
       contract,
-      queue: {
+      origin: 'https://wf.example',
+      queue: cloudflareQueue({
         send: async () => {
           throw new Error('queue down');
         },
-      },
+      }),
     });
-    await expect(queue.ingest({ userId: 'u1', profile })).rejects.toThrow('queue down');
+    await expect(client.queue({ userId: 'u1', profile })).rejects.toThrow('queue down');
   });
 
   test('JourneyClient.ingest posts the batch', async () => {
@@ -352,7 +361,7 @@ describe('a visitor before and after sign-in', () => {
         contract: visitorContract,
         workflows: [open, forVisitors],
         templates: {},
-      } as never),
+      }),
     });
     const post = async (path: string, body: unknown) =>
       worker.fetch(

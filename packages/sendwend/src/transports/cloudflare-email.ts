@@ -77,8 +77,12 @@ export function cloudflareEmailTransport(options: CloudflareEmailTransportOption
       async send(message) {
         // The key goes along, but Cloudflare does not de-duplicate on it: `send()` takes no
         // idempotency key or client message id (its result carries a server-generated
-        // messageId). A repeat is prevented upstream, by the engine's claim (see deliver)
-        const result: unknown = await binding.send(message);
+        // messageId). A repeat is prevented upstream, by the engine's claim (see deliver) — wrap
+        // in `awaitAnswer` so an RPC timeout/error whose delivery outcome is unknown is treated
+        // as unanswered (preserving at-most-once) rather than retried as a fresh send.
+        const result: unknown = await awaitAnswer('Cloudflare Email binding send', () =>
+          binding.send(message)
+        );
         const id = (result as { messageId?: unknown } | null | undefined)?.messageId;
         return typeof id === 'string' ? { providerMessageId: id } : {};
       },

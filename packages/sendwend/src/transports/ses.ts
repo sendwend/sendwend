@@ -1,6 +1,6 @@
 import { mimeAddress } from '../email';
 import type { EmailMessage, EmailTransport } from '../email-sender';
-import { awaitAnswer, isRetryableStatus } from '../engine/retry';
+import { PermanentError, awaitAnswer, isRetryableStatus } from '../engine/retry';
 import { signRequest } from './sigv4';
 
 /**
@@ -99,14 +99,20 @@ function environmentCredentials(): AwsCredentials {
   // Read through globalThis: a Worker has no `process`, and must pass credentials instead
   const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
     ?.env;
-  const accessKeyId = env?.AWS_ACCESS_KEY_ID;
-  const secretAccessKey = env?.AWS_SECRET_ACCESS_KEY;
-  if (accessKeyId === undefined || secretAccessKey === undefined) {
-    throw new Error(
-      'sesEmailTransport: no credentials — pass `credentials`, or run where AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are set (a Lambda execution role)'
+  const accessKeyId = env?.AWS_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = env?.AWS_SECRET_ACCESS_KEY?.trim();
+  if (!accessKeyId || !secretAccessKey) {
+    throw new PermanentError(
+      'sesEmailTransport: no credentials — pass `credentials`, or run where AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are set (a Lambda execution role)',
+      { reason: 'not_configured' }
     );
   }
-  return { accessKeyId, secretAccessKey, sessionToken: env?.AWS_SESSION_TOKEN };
+  const sessionToken = env?.AWS_SESSION_TOKEN?.trim();
+  return {
+    accessKeyId,
+    secretAccessKey,
+    ...(sessionToken ? { sessionToken } : {}),
+  };
 }
 
 export function sesEmailTransport(options: SesEmailTransportOptions): EmailTransport {

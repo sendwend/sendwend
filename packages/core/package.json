@@ -1,0 +1,77 @@
+{
+  "name": "@sendwend/core",
+  "version": "0.0.1",
+  "description": "Zero-dependency core for sendwend: typed contracts, template factories, and JourneyClient (HTTP + Cloudflare Queues + AWS SQS) with only zod as a peer dependency",
+  "keywords": [
+    "customer-journey",
+    "sendwend",
+    "typescript",
+    "workflow",
+    "zod"
+  ],
+  "homepage": "https://sendwend.com",
+  "bugs": {
+    "url": "https://github.com/sendwend/sendwend/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sendwend/sendwend.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./client": {
+      "import": {
+        "types": "./dist/client.d.mts",
+        "default": "./dist/client.mjs"
+      },
+      "require": {
+        "types": "./dist/client.d.cts",
+        "default": "./dist/client.cjs"
+      }
+    },
+    "./sigv4": {
+      "import": {
+        "types": "./dist/sigv4.d.mts",
+        "default": "./dist/sigv4.mjs"
+      },
+      "require": {
+        "types": "./dist/sigv4.d.cts",
+        "default": "./dist/sigv4.cjs"
+      }
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "dev": "tsc --watch",
+    "build": "tsdown",
+    "test": "vitest run --passWithNoTests",
+    "check-types": "tsc --noEmit",
+    "lint": "oxlint --type-aware src tests --fix"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "zod": "^4.6.5"
+  }
+}

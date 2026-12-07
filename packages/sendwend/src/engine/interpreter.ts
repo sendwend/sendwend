@@ -680,8 +680,16 @@ async function waitUntil(
   // after the deadline: a check that runs late (an instance resumed after an outage, a wake
   // delivered past the timeout) would otherwise take the timeout for a success.
   const anchorMs = deadline - node.timeout.ms;
+  const after =
+    ctx.trigger === undefined ? undefined : { event: ctx.trigger.event, ms: ctx.trigger.ts };
   const met = await waitLoop(node.id, ctx, deadline, events, async (now) =>
-    (await holds(node.condition, ctx, now, { anchorMs, untilMs: deadline })) ? true : null
+    (await holds(node.condition, ctx, now, {
+      anchorMs,
+      untilMs: deadline,
+      ...(after === undefined ? {} : { after }),
+    }))
+      ? true
+      : null
   );
   await ctx.step.unsubscribe(`${node.id}:unsubscribe`);
   return met === true;
@@ -721,7 +729,7 @@ async function awaitTail(ir: WorkflowIR, ctx: JourneyContext): Promise<FlowSigna
   if (hit === null) return null;
   if (hit.kind === 'goal') {
     state.convertedAt ??= hit.at;
-    return { kind: 'goal' };
+    return !goal.exitOnMatch ? null : { kind: 'goal' };
   }
   return { kind: 'exit_when' };
 }

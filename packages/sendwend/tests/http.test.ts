@@ -1249,9 +1249,11 @@ describe('a web device is registered only on a push service', () => {
     const journeyHost = createJourneyHost({
       config: defineConfig({
         ...hostConfig,
-        webPush: {
-          subject: 'mailto:ops@acme.test',
-          ...(pushServices === undefined ? {} : { pushServices }),
+        push: {
+          web: {
+            subject: 'mailto:ops@acme.test',
+            ...(pushServices === undefined ? {} : { pushServices }),
+          },
         },
       }),
       email: () => ({ send: async () => ({}) }),

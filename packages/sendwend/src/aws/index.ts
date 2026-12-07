@@ -8,6 +8,7 @@ import {
 import { longestJourneyMs } from '../engine/duration';
 import type { JourneyOutcome } from '../engine/ports';
 import { PermanentError } from '../engine/retry';
+import { canonicalJSON } from '../hash';
 import { executeJourney } from '../host/execute';
 import { readWithRetry } from '../host/fresh-read';
 import {
@@ -55,15 +56,15 @@ import { type LambdaApi, sdkLambdaApi } from './lambda-api';
 /** The scheduled tick (EventBridge Scheduler's payload): the segment sweep and maintenance. */
 export const SWEEP_EVENT_TYPE = '$workflow.sweep';
 
-/** What journeyLambda reads from its env: `JourneyEnv` without the binding it supplies itself. */
-export type JourneyLambdaEnv = Omit<JourneyEnv, 'JOURNEY' | 'DB' | 'EMAIL'>;
+/** What journeyLambda reads from its env: `JourneyEnv` without the bindings it supplies itself. */
+export type JourneyLambdaEnv = Omit<JourneyEnv, 'JOURNEY' | 'EMAIL'>;
 
-export interface JourneyLambdaOptions<Env extends JourneyLambdaEnv> extends Omit<
+export interface JourneyLambdaOptions<Env extends JourneyLambdaEnv = JourneyLambdaEnv> extends Omit<
   JourneyHostOptions<Env & JourneyEnv>,
-  'env' | 'store'
+  'store'
 > {
-  /** The validated environment (parsed from `process.env` with zod by the app). */
-  env: Env;
+  /** The host's environment (defaults to `process.env`); validated against built-in checks and `envSchema`. */
+  env?: Env;
   /** The Postgres store: AWS needs its execution registry (`postgresJsStore`). */
   store: (env: Env, database: { schema: string }) => JourneyStore | StoreLease;
   /** The Lambda control plane; `@aws-sdk/client-lambda` with the execution role by default. */
@@ -116,12 +117,22 @@ function unqualified(invokedFunctionArn: string): string {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-export function journeyLambda<Env extends JourneyLambdaEnv>(
+/** Compare recorded JSON against a parsed run input without sensitivity to object key ordering. */
+function matchesRecordedInput(recorded: string, received: unknown): boolean {
+  if (recorded === JSON.stringify(received)) return true;
+  try {
+    return canonicalJSON(JSON.parse(recorded)) === canonicalJSON(received);
+  } catch {
+    return false;
+  }
+}
+
+export function journeyLambda<Env extends JourneyLambdaEnv = JourneyLambdaEnv>(
   options: JourneyLambdaOptions<Env>
 ): JourneyLambda {
   type HostEnv = Env & JourneyEnv;
   const {
-    env: baseEnv,
+    env: rawEnv,
     lambda: lambdaOption,
     startRetryMs,
     stopDrainMs,
@@ -133,6 +144,7 @@ export function journeyLambda<Env extends JourneyLambdaEnv>(
     // Node 24's fetch cannot reach APNs (HTTP/2 only): see http2-client.ts for when this can go
     { apnsFetch: http2Fetch() }
   );
+  const baseEnv = host.checkEnv((rawEnv ?? (process.env as unknown as Env)) as HostEnv);
   if (executionTimeoutMs !== undefined) {
     const tooLong = host
       .bundle()
@@ -163,7 +175,7 @@ export function journeyLambda<Env extends JourneyLambdaEnv>(
   ): { store: JourneyStore; env: HostEnv; executions: ExecutionRegistry } => {
     const invocation = scope.getStore();
     if (invocation === undefined) throw new Error('journeyLambda: outside an invocation');
-    const placeholder = { ...baseEnv } as unknown as HostEnv;
+    const placeholder = { ...baseEnv };
     invocation.lease ??= host.lease(placeholder);
     const { store } = invocation.lease;
     const { executions } = store;
@@ -191,12 +203,12 @@ export function journeyLambda<Env extends JourneyLambdaEnv>(
   const run = async (input: RunInput, context: DurableContext): Promise<JourneyOutcome> => {
     const { store, env, executions } = open(context);
     const { instanceId, params } = input;
-    // Only a start the router recorded may run, byte for byte: the function can be invoked by
-    // anything its policy lets through, and an input of this shape would otherwise run any
-    // workflow for any user. A stopped execution (an erasure) may not come back either. Outside
-    // any step — a step would replay the first invocation's "not stopped" on every wake — so the
-    // execution fails at once on a refusal; only the read itself is retried, briefly, when the
-    // database stumbled.
+    // Only a start the router recorded may run (compared canonically so JSON key reordering in
+    // transit does not break legitimate starts): the function can be invoked by anything its
+    // policy lets through, and an input of this shape would otherwise run any workflow for any
+    // user. A stopped execution (an erasure) may not come back either. Outside any step — a step
+    // would replay the first invocation's "not stopped" on every wake — so the execution fails at
+    // once on a refusal; only the read itself is retried, briefly, when the database stumbled.
     const record = await readWithRetry(() => executions.get(instanceId), {
       what: 'run entry',
       instanceId,
@@ -204,7 +216,7 @@ export function journeyLambda<Env extends JourneyLambdaEnv>(
     if (
       record === undefined ||
       record.stoppedAt !== undefined ||
-      record.input !== JSON.stringify(input)
+      !matchesRecordedInput(record.input, input)
     ) {
       throw new PermanentError('journeyLambda: run input is not a recorded start');
     }
@@ -372,6 +384,15 @@ export function journeyLambda<Env extends JourneyLambdaEnv>(
   return { handler };
 }
 
+export { EnvValidationError } from '../host/journey-host';
+export { SesSendError, sesEmailTransport } from '../transports/ses';
+export type {
+  AwsCredentialProvider,
+  AwsCredentials,
+  SesEmailTransportOptions,
+} from '../transports/ses';
+export { sqsQueue } from '@sendwend/core/client';
+export type { QueueSend, SqsQueueOptions } from '@sendwend/core/client';
 export { AwsEngineStep, stepRetry } from './engine-step';
 export { AwsInstances, RUN_EVENT_TYPE, executionName, isRunInput } from './instances';
 export type { AwsInstancesOptions, RunInput } from './instances';

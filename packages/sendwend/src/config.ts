@@ -1,7 +1,13 @@
 import * as z from 'zod/mini';
 import type * as core from 'zod/v4/core';
 import type { Contract, Topic } from './contract';
-import { type ActionRef, type SegmentRef, type WorkflowBuilder, compileBundle } from './dsl';
+import {
+  type ActionRef,
+  type EventRef,
+  type SegmentRef,
+  type WorkflowBuilder,
+  compileBundle,
+} from './dsl';
 import { triggerRefUses } from './dsl/bundle';
 import { templateUses } from './dsl/flow';
 import type { BundleIR, ChannelIR, NodeIR, WorkflowIR } from './ir';
@@ -33,7 +39,7 @@ import {
  *     templates, // { email, push }: the definitions the workflows send
  *     email: { unsubscribeUrl: 'https://acme.test/unsubscribe' },
  *     runtime: { development: { timeScale: 600, logMessages: true } },
- *     apns: { topic: 'io.acme.app', keyId: 'ABC123DEFG', teamId: 'TEAM123456' },
+ *     push: { apns: { topic: 'io.acme.app', keyId: 'ABC123DEFG', teamId: 'TEAM123456' } },
  *   });
  *
  * Secrets are the one thing that stay out: a `.p8`, a service account, the
@@ -69,11 +75,10 @@ export interface WebPushConfig {
   subject: string;
   /**
    * The contract event a notification tap the browser reports (`opened_url`) is also recorded
-   * as, with `{ message_id }`: the app reports its own taps as an event, and a service worker has
-   * no session to do so — without this, browser opens reach the reports but not the conditions
-   * (a `performed(e.push_opened)` segment). One event per copy, however often it is tapped.
+   * as, with `{ message_id }`: pass the typed event reference (`e.push_opened`). One event per
+   * copy, however often it is tapped.
    */
-  openedEvent?: string;
+  openedEvent?: EventRef;
   /**
    * Push service hosts accepted besides the browsers' own (FCM, Mozilla, WNS, Apple — see
    * `PUSH_SERVICE_HOSTS` in `sendwend/webpush`): an exact host, or `*.example.com` for
@@ -88,6 +93,13 @@ export interface WebPushConfig {
 export interface FcmConfig {
   /** Android notification channel the pushes land in (`android.notification.channel_id`). */
   androidChannelId?: string;
+}
+
+/** Push delivery channels: iOS (APNs), Android (FCM), and browsers (Web Push / VAPID). */
+export interface PushConfig {
+  apns?: ApnsConfig;
+  fcm?: FcmConfig;
+  web?: WebPushConfig;
 }
 
 /**
@@ -122,21 +134,22 @@ export interface JourneyConfigDefinition<C extends Contract | undefined = Contra
   email?: EmailConfig;
   /** How the engine behaves per mode (`development`, `production`, …): time scale, message logging. */
   runtime?: JourneyRuntimeConfig;
-  apns?: ApnsConfig;
-  fcm?: FcmConfig;
-  webPush?: WebPushConfig;
+  /** Push delivery channels (`apns`, `fcm`, `web`). */
+  push?: PushConfig;
   /** The schema the store keeps the engine's tables in. */
   database?: DatabaseConfig;
 }
 
-export interface JourneyConfig extends JourneyConfigDefinition {
+export interface JourneyConfig<
+  C extends Contract | undefined = Contract | undefined,
+> extends JourneyConfigDefinition<C> {
   readonly kind: 'journey-config';
 }
 
 export function defineConfig<C extends Contract | undefined = undefined>(
   definition: JourneyConfigDefinition<C>
-): JourneyConfig {
-  return { kind: 'journey-config', ...(definition as JourneyConfigDefinition) };
+): JourneyConfig<C> {
+  return { kind: 'journey-config', ...definition };
 }
 
 export function isConfig(value: unknown): value is JourneyConfig {
@@ -199,11 +212,50 @@ const TEMPLATE_CHANNELS = ['email', 'push', 'discord', 'slack'] as const;
  * documents (every entry a template of its channel, ids registered once, valid email metadata and
  * `email` config, topics the contract declares). Fails with `ConfigCompileError`.
  */
+/** Validates the `push` config block and rejects removed top-level `apns` / `fcm` / `webPush`. */
+export function assertPushConfig(config: JourneyConfig): void {
+  const legacy = (['apns', 'fcm', 'webPush'] as const).filter((key) => Object.hasOwn(config, key));
+  if (legacy.length > 0) {
+    throw new TypeError(
+      `top-level ${legacy.map((k) => `\`${k}\``).join(', ')} moved under \`push: { apns, fcm, web }\``
+    );
+  }
+  const web = config.push?.web;
+  if (web !== undefined) {
+    if (
+      typeof web.subject !== 'string' ||
+      (!web.subject.startsWith('mailto:') && !web.subject.startsWith('https:'))
+    ) {
+      throw new TypeError("push.web.subject must be a 'mailto:' or 'https:' URL");
+    }
+    if (web.openedEvent !== undefined) {
+      const ref = web.openedEvent as unknown;
+      if (
+        typeof ref !== 'object' ||
+        ref === null ||
+        (ref as { type?: unknown }).type !== 'event_ref' ||
+        typeof (ref as { name?: unknown }).name !== 'string'
+      ) {
+        throw new TypeError(
+          'push.web.openedEvent must be an event reference from the contract (e.g. `e.push_opened`)'
+        );
+      }
+      const eventName = (ref as { name: string }).name;
+      if (config.contract !== undefined && !config.contract.isEvent(eventName)) {
+        throw new TypeError(
+          `push.web.openedEvent references '${String(eventName)}', which is not declared in the contract`
+        );
+      }
+    }
+  }
+}
+
 export function registryIndex(config: JourneyConfig): RegistryIndex {
   try {
     const email = indexTemplates('email', config.templates?.email);
     const push = indexTemplates('push', config.templates?.push);
     assertEmailConfig(config, email.values());
+    assertPushConfig(config);
     for (const template of push.values()) {
       assertTemplateTopic(template, `push template '${template.id}'`, 'push', true);
     }

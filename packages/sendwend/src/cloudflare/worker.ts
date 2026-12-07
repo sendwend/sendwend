@@ -40,10 +40,20 @@ export interface JourneyWorker<Env extends JourneyEnv> {
   /** The cron trigger's handler: runs the sweep. Export it beside `fetch` with a `triggers.crons` entry. */
   scheduled: (controller: unknown, env: Env, ctx: ExecutionContextLike) => Promise<void>;
   /**
-   * The queue consumer for `JourneyQueue`: export it beside `fetch` with a `queues.consumers`
-   * entry. A batch that fails is retried with a backoff, then goes to the dead letter queue.
+   * The queue consumer for `JourneyClient.queue` (via `cloudflareQueue`): export it beside `fetch`
+   * with a `queues.consumers` entry. A batch that fails is retried with a backoff, then goes to
+   * the dead letter queue.
    */
   queue: (batch: { messages: readonly QueueMessageLike[] }, env: Env) => Promise<void>;
+  /**
+   * Ready-to-export Worker default handler (`export default journeys.handler`), combining
+   * `fetch`, `scheduled`, and `queue`.
+   */
+  handler: {
+    fetch: (request: Request, env: Env, ctx?: ExecutionContextLike) => Promise<Response>;
+    scheduled: (controller: unknown, env: Env, ctx: ExecutionContextLike) => Promise<void>;
+    queue: (batch: { messages: readonly QueueMessageLike[] }, env: Env) => Promise<void>;
+  };
 }
 
 /**
@@ -151,5 +161,5 @@ export function journeyWorker<Env extends JourneyEnv>(
     }
   };
 
-  return { Runner, fetch, sweep, scheduled, queue };
+  return { Runner, fetch, sweep, scheduled, queue, handler: { fetch, scheduled, queue } };
 }

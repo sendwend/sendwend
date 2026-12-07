@@ -1,9 +1,9 @@
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import { executeJourney } from '../host/execute';
-import type { SweepResult } from '../host/ingest';
+import type { DateFanout, SweepResult } from '../host/ingest';
 import { type JourneyHostOptions, createJourneyHost } from '../host/journey-host';
 import type { JourneyEnv } from '../host/platform';
-import { http2Fetch } from '../http2-client';
+import { http2Fetch, http2Sessions } from '../http2-client';
 import { type BundleVersion, PostgresJourneyStore } from '../store/index';
 import type { SqlClientLike } from '../store/sql';
 import { DEFAULT_SCHEMA, TABLES } from '../store/tables';
@@ -28,6 +28,7 @@ import { NodeRuntime, type StepRetryPolicy, type TurnResult } from './runtime';
  * request, then `drain()` the runs it made due.
  */
 
+export { EnvValidationError } from '../host/journey-host';
 export { NodeRuntime, DEFAULT_LEASE_MS, DEFAULT_STEP_RETRY } from './runtime';
 export type { NodeRuntimeOptions, StepRetryPolicy, TurnParts, TurnResult } from './runtime';
 export { RunStore } from './runs';
@@ -36,7 +37,7 @@ export type { ClaimedRun, RunStatus, StepRecord, Suspension } from './runs';
 /** How long a run that ended is kept before the sweep removes it, as Cloudflare keeps its own. */
 export const DEFAULT_RETENTION_MS = 7 * 24 * 60 * 60_000;
 
-export interface JourneyNodeOptions<Env extends JourneyEnv> extends Omit<
+export interface JourneyNodeOptions<Env extends JourneyEnv = JourneyEnv> extends Omit<
   JourneyHostOptions<Env>,
   'store'
 > {
@@ -47,10 +48,9 @@ export interface JourneyNodeOptions<Env extends JourneyEnv> extends Omit<
   sql: SqlClientLike;
   /**
    * What the other hosts read from their platform's env — `ENVIRONMENT`, `API_TOKEN`, the
-   * secrets — handed over by the process (`process.env`). Checked against the config's `env`
-   * schema like theirs.
+   * secrets — defaults to `process.env`. Checked against built-in checks and `envSchema`.
    */
-  vars: Omit<Env, 'JOURNEY'>;
+  env?: Omit<Env, 'JOURNEY'>;
   /**
    * The version of this code: with it, the bundle compiled into the process goes live by itself,
    * and only over an older one — so two versions running side by side during a rollout cannot
@@ -90,10 +90,13 @@ const DEFAULT_POLL_MS = 1_000;
 const DEFAULT_SWEEP_MS = 15 * 60_000;
 const DEFAULT_MAX_BODY_BYTES = 10 * 1024 * 1024;
 
-export function journeyNode<Env extends JourneyEnv>(options: JourneyNodeOptions<Env>): JourneyNode {
+export function journeyNode<Env extends JourneyEnv = JourneyEnv>(
+  options: JourneyNodeOptions<Env>
+): JourneyNode {
   const { sql, version } = options;
   const now = options.now ?? (() => Date.now());
   const schema = options.config.database?.schema ?? DEFAULT_SCHEMA;
+  const apnsPool = http2Sessions();
   const host = createJourneyHost<Env>(
     {
       ...options,
@@ -101,7 +104,7 @@ export function journeyNode<Env extends JourneyEnv>(options: JourneyNodeOptions<
       store: (_env, database) => new PostgresJourneyStore(sql, database),
     },
     // Node's own fetch speaks HTTP/1.1; APNs wants HTTP/2
-    { apnsFetch: http2Fetch() }
+    { apnsFetch: http2Fetch(apnsPool) }
   );
 
   /** The worker loops asleep until their next poll. A run that becomes due rouses one of them. */
@@ -130,7 +133,10 @@ export function journeyNode<Env extends JourneyEnv>(options: JourneyNodeOptions<
       };
     },
   });
-  const env = host.checkEnv({ ...options.vars, JOURNEY: runtime.binding } as Env);
+  const env = host.checkEnv({
+    ...(options.env ?? (process.env as unknown as Omit<Env, 'JOURNEY'>)),
+    JOURNEY: runtime.binding,
+  } as Env);
 
   const fetch = async (request: Request): Promise<Response> => {
     await host.applyOwnBundle(env, version);
@@ -157,14 +163,29 @@ export function journeyNode<Env extends JourneyEnv>(options: JourneyNodeOptions<
       round.evaluated > 0 ||
       round.started.length > 0 ||
       round.dates.some((date) => date.entered > 0);
+    const dateMap = new Map<string, DateFanout>();
+    const mergeDates = (entries: readonly DateFanout[]) => {
+      for (const entry of entries) {
+        const key = `${entry.workflow}@${entry.at}`;
+        const existing = dateMap.get(key);
+        if (existing === undefined) {
+          dateMap.set(key, { ...entry });
+        } else {
+          existing.entered += entry.entered;
+          existing.finished = entry.finished;
+        }
+      }
+    };
+    mergeDates(result.dates);
     while (open(last) && moved(last) && !stopping && now() < until) {
       last = await host.sweep(env);
       result.evaluated += last.evaluated;
       result.started.push(...last.started);
       result.sizes = last.sizes;
       result.finished = last.finished;
-      result.dates.push(...last.dates);
+      mergeDates(last.dates);
     }
+    result.dates = [...dateMap.values()];
     await runtime.prune(options.retentionMs ?? DEFAULT_RETENTION_MS);
     return result;
   };
@@ -279,6 +300,8 @@ export function journeyNode<Env extends JourneyEnv>(options: JourneyNodeOptions<
     workers = [];
     // The sweep stops after the round it is in
     await sweeping;
+    // Close any pooled HTTP/2 APNs connections so the Node event loop can exit cleanly
+    apnsPool.close();
   };
 
   return { runtime, fetch, drain: (limit) => runtime.drain(limit), sweep, start, stop };
