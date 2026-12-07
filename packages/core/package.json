@@ -1,6 +1,6 @@
 {
   "name": "@sendwend/core",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zero-dependency core for sendwend: typed contracts, template factories, and JourneyClient (HTTP + Cloudflare Queues + AWS SQS) with only zod as a peer dependency",
   "keywords": [
     "customer-journey",
