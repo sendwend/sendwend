@@ -1,7 +1,6 @@
-import { Buffer } from 'node:buffer';
 import type { MessageSender, OutboundMessage, SendResult } from './engine';
 import { PermanentError, isRetryableStatus } from './engine/retry';
-import { base64url } from './jwt';
+import { base64url, fromBase64 } from './jwt';
 import type { PushRenderer } from './push';
 
 /**
@@ -167,10 +166,18 @@ const encoder = new TextEncoder();
 const utf8 = (text: string): Bytes => encoder.encode(text);
 
 export function fromBase64url(text: string): Bytes {
-  return new Uint8Array(Buffer.from(text, 'base64url'));
+  return fromBase64(text);
 }
 
-const concat = (...parts: Uint8Array[]): Bytes => new Uint8Array(Buffer.concat(parts));
+function concat(...parts: Uint8Array[]): Bytes {
+  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
 
 /** HKDF-SHA256 (RFC 5869), as WebCrypto provides it. */
 async function hkdf(salt: Bytes, ikm: Bytes, info: Bytes, length: number): Promise<Bytes> {

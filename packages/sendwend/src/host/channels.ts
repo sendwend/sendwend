@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import {
   DEAD_TOKEN_REASONS as APNS_DEAD_TOKEN_REASONS,
   ApnsProviderToken,
@@ -15,6 +14,7 @@ import {
   FcmPushSender,
   serviceAccountFromBase64,
 } from '../fcm';
+import { toHex } from '../jwt';
 import { registryPushRenderer } from '../push';
 import { registryRenderer } from '../react-email';
 import { type JourneyMode, type JourneyRuntimeOptions, resolveRuntime } from '../runtime';
@@ -161,7 +161,7 @@ function identity(value: object | undefined): string {
 /** The first 8 hex of the secret's SHA-256: enough to tell a rotation apart, nothing of the secret. */
 async function secretDigest(secret: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
-  return Buffer.from(digest.slice(0, 4)).toString('hex');
+  return toHex(new Uint8Array(digest.slice(0, 4)));
 }
 
 /**

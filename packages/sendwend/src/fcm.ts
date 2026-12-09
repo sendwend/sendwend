@@ -1,7 +1,6 @@
-import { Buffer } from 'node:buffer';
 import type { MessageSender, OutboundMessage, SendResult } from './engine';
 import { PermanentError, awaitAnswer, isRetryableStatus } from './engine/retry';
-import { base64url, pemToDer } from './jwt';
+import { base64ToText, base64url, pemToDer } from './jwt';
 import type { PushRenderer } from './push';
 
 /**
@@ -278,7 +277,7 @@ export async function signJwt(
 export function serviceAccountFromBase64(value: string): FcmServiceAccount {
   let json: Partial<FcmServiceAccount>;
   try {
-    json = JSON.parse(Buffer.from(value, 'base64').toString()) as Partial<FcmServiceAccount>;
+    json = JSON.parse(base64ToText(value)) as Partial<FcmServiceAccount>;
   } catch (error) {
     // A secret that is not base64 JSON is the same on every attempt: not worth a retry
     throw new PermanentError('service account is not base64-encoded JSON', {
