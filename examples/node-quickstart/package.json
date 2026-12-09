@@ -1,0 +1,31 @@
+{
+  "name": "workflow-node-quickstart",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:up": "docker run -d --name sendwend-quickstart-pg -e POSTGRES_PASSWORD=pw -e POSTGRES_DB=workflow -p 54321:5432 postgres:17",
+    "db:init": "node scripts/db-init.mjs",
+    "db:down": "docker rm -f sendwend-quickstart-pg",
+    "dev": "tsx src/server.ts",
+    "studio": "sendwend dev",
+    "send": "node scripts/send-event.mjs",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-email/components": "^1.0.12",
+    "postgres": "^4.1.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sendwend": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@sendwend/studio": "workspace:*",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "tsx": "^4.20.0",
+    "typescript": "^7.0.2"
+  }
+}

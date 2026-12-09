@@ -2,10 +2,19 @@
 
 Code-first customer journeys. Workflows are written as TypeScript, compiled to a
 versioned IR, and executed by a single generic runner: the IR is data, so one
-deployed Worker runs every journey. Events and profile fields are typed by a
+deployed host runs every journey. Events and profile fields are typed by a
 shared Zod contract, messages are typed templates (React email, push, Slack,
-Discord), and the host is a Cloudflare Worker on Cloudflare Workflows, with its
-data in your own Postgres.
+Discord), and the host is a Cloudflare Worker on Cloudflare Workflows, an AWS
+Lambda durable function or a plain Node process, with its data in your own
+Postgres.
+
+**[Documentation](https://sendwend.com/docs)** ·
+[Quickstart](https://github.com/sendwend/sendwend/tree/main/examples/node-quickstart) ·
+[Example journeys](https://sendwend.com/workflows) ·
+[GitHub](https://github.com/sendwend/sendwend)
+
+This README is the package reference. The guides on sendwend.com cover the same
+ground step by step.
 
 ```ts
 const welcome = workflow({
