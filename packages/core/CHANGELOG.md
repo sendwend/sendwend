@@ -1,5 +1,11 @@
 # @sendwend/core
 
+## 0.1.2
+
+### Patch Changes
+
+- e0cf925: Add a README for the npm page.
+
 ## 0.1.1
 
 ### Patch Changes
