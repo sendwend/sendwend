@@ -1,5 +1,12 @@
 # @sendwend/studio
 
+## 2.4.2
+
+### Patch Changes
+
+- Updated dependencies [e0cf925]
+  - sendwend@13.1.1
+
 ## 2.4.1
 
 ### Patch Changes
