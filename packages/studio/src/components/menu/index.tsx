@@ -89,7 +89,7 @@ export function Menu({ items, className, ...aria }: Props) {
           <div
             ref={setFloating}
             style={floatingStyles}
-            className="z-50 min-w-36 rounded-xl border border-border bg-card p-1 shadow-lg"
+            className="z-50 min-w-36 rounded-xl border border-transparent bg-card p-1 shadow-lg ring-1 ring-edge outline-hidden"
             {...getFloatingProps()}
           >
             {items.map((item, index) => (
@@ -102,8 +102,8 @@ export function Menu({ items, className, ...aria }: Props) {
                 }}
                 tabIndex={activeIndex === index ? 0 : -1}
                 className={cn(
-                  'flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-sm',
-                  item.danger === true ? 'text-red-500' : 'text-primary',
+                  'flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-sm outline-hidden',
+                  item.danger === true ? 'text-destructive' : 'text-primary',
                   activeIndex === index && 'bg-selected'
                 )}
                 style={superellipse}

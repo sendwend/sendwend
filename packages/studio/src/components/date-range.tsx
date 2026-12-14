@@ -15,8 +15,6 @@ import { Calendar } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../utils/cn';
-import { Button } from './button';
-import { superellipse } from './corner-shape';
 import { Input } from './input';
 
 /**
@@ -89,7 +87,7 @@ export function DateRangePicker({ value, onChange, className }: Props) {
     onOpenChange: setOpen,
     placement: 'bottom-start',
     whileElementsMounted: autoUpdate,
-    middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 })],
+    middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
   });
   const {
     setFloating,
@@ -123,32 +121,36 @@ export function DateRangePicker({ value, onChange, className }: Props) {
 
   return (
     <>
-      <Button
+      {/* Drawn as the design system's Select trigger at `sm`, like the dropdowns beside it. */}
+      <button
+        type="button"
         ref={setReference}
-        size="sm"
-        variant="outline"
-        className={cn('gap-2 font-normal', className)}
+        className={cn(
+          'flex h-9 items-center gap-2 rounded-lg px-2 text-sm transition-colors duration-100',
+          'border border-transparent bg-textfield shadow-xs ring-1 ring-edge hover:ring-edge-strong',
+          'focus-visible:border-accent-text focus-visible:ring-3 focus-visible:ring-accent-badge focus-visible:outline-hidden',
+          className
+        )}
         {...getReferenceProps()}
       >
         <Calendar size={16} strokeWidth={2} aria-hidden className="shrink-0 text-secondary" />
         <span className="tabular-nums">
           {formatDay(value.from, i18n.language)} – {formatDay(value.to, i18n.language)}
         </span>
-      </Button>
+      </button>
       {open && (
         <FloatingFocusManager context={context} modal={false}>
           <div
             ref={setFloating}
-            style={{ ...floatingStyles, ...superellipse }}
-            className="z-50 w-64 rounded-xl border border-border bg-card p-2 shadow-lg shadow-card-shadow"
+            style={floatingStyles}
+            className="z-50 w-64 rounded-xl border border-transparent bg-card p-2 shadow-lg ring-1 ring-edge outline-hidden"
             {...getFloatingProps()}
           >
             {PRESETS.map((days) => (
               <button
                 key={days}
                 type="button"
-                className="block w-full rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-hover"
-                style={superellipse}
+                className="block w-full rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-selected"
                 onClick={() => {
                   onChange(lastDays(days));
                   setOpen(false);

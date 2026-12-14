@@ -35,7 +35,7 @@ export function ThumbnailWindow({
         {children}
       </div>
       {onOpen !== undefined && (
-        <Button size="xs" variant="secondary" className="mt-2 w-full gap-1" onClick={onOpen}>
+        <Button size="xs" variant="outline" className="mt-2 w-full gap-1" onClick={onOpen}>
           {t('inspector.openTemplate')}
           <ArrowUpRight className="size-3.5" strokeWidth={2} aria-hidden />
         </Button>
