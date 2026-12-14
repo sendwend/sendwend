@@ -241,13 +241,14 @@ function Device({
 
 /**
  * iOS lock-screen wallpaper, cut from the brand's lime; the inspector's push thumbnail uses the
- * same one. Light is a soft sage into pale lime, quiet enough that the clock reads in dark olive.
+ * same one. Light runs pale to sage downward: the dark-olive clock sits on the palest part and
+ * the white glass banner on the deepest, since light glass on an equally light ground disappears.
  * Dark is near-black ink with a lime aurora breaking in from the top corner.
  */
 export const IOS_WALLPAPER = {
   light: [
     'radial-gradient(110% 55% at 100% 0%, rgba(217,249,157,0.55) 0%, rgba(217,249,157,0) 65%)',
-    'linear-gradient(165deg,#e4ecd2 0%,#eef4de 45%,#f5f9ea 100%)',
+    'linear-gradient(175deg,#f1f6e2 0%,#e2ebc8 45%,#bfd294 100%)',
   ].join(','),
   dark: [
     'radial-gradient(110% 55% at 100% 0%, rgba(190,242,100,0.55) 0%, rgba(132,204,22,0.16) 40%, rgba(132,204,22,0) 65%)',
