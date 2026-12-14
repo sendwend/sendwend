@@ -9,12 +9,15 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  Shapes,
   Users,
   Workflow,
 } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { superellipse } from '../../components/corner-shape';
+import { GitHubStar } from '../../components/github-star';
+import { Brand } from '../../components/logo';
 import { NavDrawer } from '../../components/nav-drawer';
 import type { ResolvedStudioConfig, StudioError } from '../../config';
 import { ToastProvider } from '../integrations/toast/toast-provider';
@@ -39,10 +42,15 @@ export interface RouterContext {
   i18n: I18n;
 }
 
+/*
+ * The pages, in the order Sendwend's console lists them: the overview, then who (people,
+ * segments), then what reaches them (workflows, templates), then settings.
+ */
 const NAV = [
   { to: '/', label: 'nav.home', icon: Home, exact: true },
+  { to: '/people', label: 'nav.people', icon: Users, exact: false },
+  { to: '/segments', label: 'nav.segments', icon: Shapes, exact: false },
   { to: '/workflows', label: 'nav.workflows', icon: Workflow, exact: false },
-  { to: '/segments', label: 'nav.segments', icon: Users, exact: false },
   { to: '/templates', label: 'nav.templates', icon: LayoutTemplate, exact: false },
   { to: '/settings', label: 'nav.settings', icon: Settings, exact: true },
 ] as const;
@@ -93,7 +101,7 @@ function Header({
    * than higher so a drawer's scrim (also z-20, and later in the tree) dims it.
    */
   return (
-    <header className="sticky top-0 z-20 grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 border-b border-border bg-card px-4">
+    <header className="header-fill sticky top-0 z-20 grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
       <div className="flex min-w-0 items-center gap-3">
         {/*
           Two buttons in one slot rather than one button with two behaviours:
@@ -188,16 +196,37 @@ function Shell() {
    * middle of a still-full-width panel and then dragging it back left as the
    * width caught up — the animation read as a bounce.
    *
-   * That fixes the rail's width too: 12px of nav padding + 12px of item padding
-   * + a 16px icon + 12px, i.e. 64px, is what leaves the icon centred once shut.
+   * That fixes the rail's width too: 12px of nav padding + 10px of item padding
+   * + a 16px icon puts it 2px left of the 64px rail's centre once shut,
+   * in line with the logo's mark above.
    *
    * The height is pinned for the same reason it is not padded: with `py-2` the
    * box was as tall as its content, so losing the label shrank every item by
    * 4px the instant the state flipped.
    */
+  /*
+   * The console's nav item, as Sendwend's console writes it: px-2.5 py-2, gap-2.5,
+   * text-sm font-medium, a 16px icon; hover and the current page share one fill. Two studio
+   * adjustments: the fill is --color-selected (the studio's --color-hover is a step lighter than
+   * cloud's, so `selected` is the same gray-100), and the label never wraps and the row keeps its
+   * 36px (min-h-9) when the collapsed rail drops the label, so nothing shifts.
+   */
   const itemClass = clsx(
-    'flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm font-medium',
-    'overflow-hidden whitespace-nowrap text-secondary transition-colors hover:bg-hover'
+    'flex min-h-9 shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-secondary',
+    'hover:bg-selected hover:text-primary data-[status=active]:bg-selected data-[status=active]:text-primary',
+    'overflow-hidden whitespace-nowrap'
+  );
+  const railLink = (item: (typeof NAV)[number]) => (
+    <Link
+      key={item.to}
+      to={item.to}
+      activeOptions={{ exact: item.exact }}
+      className={itemClass}
+      title={collapsed ? t(item.label) : undefined}
+    >
+      <item.icon className="size-4 shrink-0" strokeWidth={2} />
+      {!collapsed && t(item.label)}
+    </Link>
   );
 
   return (
@@ -208,37 +237,17 @@ function Shell() {
         className={clsx(
           'hidden shrink-0 flex-col overflow-hidden border-r border-border bg-card md:flex',
           'transition-[width] duration-200 ease-out',
-          collapsed ? 'w-16' : 'w-60'
+          collapsed ? 'w-16' : 'w-64'
         )}
       >
-        <div className="flex h-14 shrink-0 items-center gap-2.5 px-4">
-          <div
-            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary"
-            style={superellipse}
-          >
-            <Workflow className="size-4 text-card" strokeWidth={2} />
-          </div>
-          {!collapsed && (
-            <strong className="text-sm font-semibold whitespace-nowrap">Workflow Studio</strong>
-          )}
-        </div>
+        <Brand collapsed={collapsed} />
 
-        <nav className="flex flex-col gap-1.5 p-3 pt-1">
-          {NAV.map((item) => (
-            <Link
-              key={item.to}
-              to={item.to}
-              activeOptions={{ exact: item.exact }}
-              className={itemClass}
-              activeProps={{ className: '!bg-selected !text-primary' }}
-              style={superellipse}
-              title={collapsed ? t(item.label) : undefined}
-            >
-              <item.icon className="size-4 shrink-0" strokeWidth={2} />
-              {!collapsed && t(item.label)}
-            </Link>
-          ))}
-        </nav>
+        <nav className="flex flex-col gap-0.5 px-3">{NAV.map(railLink)}</nav>
+
+        {/* Pinned to the foot of the rail: the open-source repo, one click from a star. */}
+        <div className="mt-auto flex flex-col gap-0.5 px-3 pb-4">
+          <GitHubStar collapsed={collapsed} />
+        </div>
       </aside>
 
       {/*
@@ -271,8 +280,6 @@ function Shell() {
             to={item.to}
             activeOptions={{ exact: item.exact }}
             className={itemClass}
-            activeProps={{ className: '!bg-selected !text-primary' }}
-            style={superellipse}
             /* Picking a destination is the drawer's whole job; staying open
                after the page behind it changed would only hide the answer. */
             onClick={closeNav}

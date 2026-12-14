@@ -1,7 +1,6 @@
-import { Workflow } from 'lucide-react';
 import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { superellipse } from './corner-shape';
+import { Brand } from './logo';
 
 /**
  * The shell's navigation, as a panel over the left edge, for viewports too
@@ -67,17 +66,9 @@ export function NavDrawer({ open, onClose, children }: NavDrawerProps) {
       >
         {/* The rail's brand block, at the rail's height, so opening the drawer
             lands the logo exactly where the header would have drawn it. */}
-        <div className="flex h-14 shrink-0 items-center gap-2.5 px-4">
-          <div
-            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary"
-            style={superellipse}
-          >
-            <Workflow className="size-4 text-card" strokeWidth={2} />
-          </div>
-          <strong className="text-sm font-semibold whitespace-nowrap">Workflow Studio</strong>
-        </div>
+        <Brand />
 
-        <nav className="flex flex-col gap-1.5 p-3 pt-1">{children}</nav>
+        <nav className="flex flex-col gap-0.5 px-3">{children}</nav>
       </aside>
     </>
   );
