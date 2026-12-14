@@ -206,12 +206,15 @@
   --color-canvas-edge: var(--color-gray-300);
   /* react-flow's default dot is #91919a, outside the ramp; this replaces it. */
   --color-grid: var(--color-gray-400);
-  /* Node icons, one hue per NodeCategory. Exit stays gray: an ending, not a kind of work. */
+  /*
+   * Node icons. Only the trigger, where a journey starts, keeps a hue; every other kind takes the
+   * secondary text color, and exit drops to muted: an ending, not a kind of work.
+   */
   --color-icon-trigger: var(--color-amber-500);
-  --color-icon-message: var(--color-sky-500);
-  --color-icon-delay: var(--color-violet-500);
-  --color-icon-control: var(--color-pink-500);
-  --color-icon-data: var(--color-emerald-500);
+  --color-icon-message: var(--color-secondary);
+  --color-icon-delay: var(--color-secondary);
+  --color-icon-control: var(--color-secondary);
+  --color-icon-data: var(--color-secondary);
   --color-icon-exit: var(--color-muted);
   --color-card-shadow: oklch(from var(--color-gray-900) l c h / 0.08);
 
@@ -285,13 +288,8 @@
   --color-canvas: #000;
   --color-canvas-edge: var(--color-gray-700);
   --color-grid: var(--color-gray-700);
-  /* One step brighter, so the hues keep their bite against a dark card. */
+  /* One step brighter, so the trigger's hue keeps its bite against a dark card. */
   --color-icon-trigger: var(--color-amber-400);
-  --color-icon-message: var(--color-sky-400);
-  --color-icon-delay: var(--color-violet-400);
-  --color-icon-control: var(--color-pink-400);
-  --color-icon-data: var(--color-emerald-400);
-  --color-icon-exit: var(--color-muted);
   --color-card-shadow: oklch(from var(--color-gray-950) l c h / 0.6);
 
   /* Charts (studio) */
