@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { IOS_WALLPAPER, IosBanner } from './push-preview';
+import { IOS_WALLPAPER, IosBanner, ripples } from './push-preview';
 import { ThumbnailStatus, ThumbnailWindow } from './thumbnail-window';
 
 /**
@@ -56,14 +56,19 @@ export function PushThumbnail({
         </ThumbnailStatus>
       ) : drawn ? (
         <>
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={ripples('100% 0%', dark ? 'rgba(190,242,100,0.16)' : 'rgba(247,254,231,0.22)')}
+          />
           {/* Light behind the glass, so the banner's blur has something to smear. */}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
             style={{
               background: dark
-                ? 'radial-gradient(circle at 20% 30%, rgba(125,110,255,0.4), transparent 45%), radial-gradient(circle at 85% 80%, rgba(70,150,255,0.32), transparent 45%)'
-                : 'radial-gradient(circle at 20% 30%, rgba(255,255,255,0.75), transparent 45%), radial-gradient(circle at 85% 80%, rgba(255,170,205,0.7), transparent 45%)',
+                ? 'radial-gradient(circle at 20% 30%, rgba(190,242,100,0.34), transparent 45%), radial-gradient(circle at 85% 80%, rgba(74,222,128,0.22), transparent 45%)'
+                : 'radial-gradient(circle at 20% 30%, rgba(255,255,255,0.75), transparent 45%), radial-gradient(circle at 85% 80%, rgba(236,252,203,0.85), transparent 45%)',
             }}
           />
           <div className="relative w-full px-[12px]" style={{ zoom: BANNER_ZOOM }}>

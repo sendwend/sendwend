@@ -136,6 +136,7 @@ function Device({
   overlayPlacement = 'frame',
   screenShape,
   wallpaper,
+  pattern,
   children,
 }: {
   label: string;
@@ -148,6 +149,8 @@ function Device({
   /** Extra corner treatment for the screen content (the iPhone's squircle). */
   screenShape?: CSSProperties;
   wallpaper: string;
+  /** A decoration over the wallpaper, under the screen's content. */
+  pattern?: CSSProperties;
   children: ReactNode;
 }) {
   const scale = DEVICE_W / geometry.w;
@@ -195,8 +198,11 @@ function Device({
             ...screenShape,
           }}
         >
+          {pattern !== undefined && (
+            <div aria-hidden className="pointer-events-none absolute inset-0" style={pattern} />
+          )}
           <div
-            className="flex flex-col"
+            className="relative flex flex-col"
             style={{
               width: geometry.logicalW,
               height: logicalH,
@@ -235,6 +241,15 @@ export const IOS_WALLPAPER = {
     'linear-gradient(170deg,#18210d 0%,#0c1007 55%,#050605 100%)',
   ].join(','),
 };
+
+/**
+ * Send ripples: thin rings spreading out from the corner the wallpaper's light comes from, as a
+ * message going out, fading before they reach the far side. Screen pixels, not logical points.
+ */
+export const ripples = (origin: string, ink: string): CSSProperties => ({
+  background: `repeating-radial-gradient(circle at ${origin}, ${ink} 0 1px, transparent 1px 22px)`,
+  maskImage: `radial-gradient(circle at ${origin}, black 0%, rgba(0,0,0,0.5) 40%, transparent 78%)`,
+});
 
 const IOS_FACE: CSSProperties = {
   fontFamily: "-apple-system, 'SF Pro Text', system-ui, sans-serif",
@@ -309,6 +324,7 @@ function IosDevice({
       overlay={iphoneFrameUrl}
       screenShape={squircle}
       wallpaper={dark ? IOS_WALLPAPER.dark : IOS_WALLPAPER.light}
+      pattern={ripples('100% 0%', dark ? 'rgba(190,242,100,0.16)' : 'rgba(247,254,231,0.22)')}
     >
       <div className="relative flex min-h-0 flex-1 flex-col" style={IOS_FACE}>
         {/*
@@ -405,6 +421,7 @@ function AndroidDevice({
           ? 'radial-gradient(100% 50% at 0% 0%, rgba(190,242,100,0.22) 0%, rgba(190,242,100,0) 70%), linear-gradient(170deg,#1a2410 0%,#10150b 58%,#080a06 100%)'
           : 'linear-gradient(170deg,#d9f99d 0%,#bef264 52%,#ecfccb 100%)'
       }
+      pattern={ripples('0% 0%', dark ? 'rgba(190,242,100,0.12)' : 'rgba(63,98,18,0.12)')}
     >
       <div className="flex min-h-0 flex-1 flex-col" style={face}>
         {/* Lock-screen clock: date over the clock, per the kit's templates. */}
