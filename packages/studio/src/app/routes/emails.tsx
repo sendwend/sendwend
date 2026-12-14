@@ -1,9 +1,18 @@
 import { createRoute, useNavigate } from '@tanstack/react-router';
+import {
+  Bell,
+  LayoutTemplate,
+  type LucideIcon,
+  Mail,
+  MessageCircle,
+  MessagesSquare,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Breadcrumb } from '../../components/breadcrumb';
 import { EmailList, type EmailListItem } from '../../components/email-list';
 import { SearchInput } from '../../components/input/search-input';
+import { Select } from '../../components/select';
 import { collectTemplates } from '../../components/template-refs';
 import { TemplatesPage } from '../../components/templates-page';
 import { displayName } from '../../utils/label';
@@ -15,11 +24,24 @@ import { Route as rootRoute } from './__root';
 
 /* ---------------------------------- List ---------------------------------- */
 
+/** The type filter's value for "every type"; channels never start with a colon. */
+const ALL_TYPES = ':all';
+/** Template types in the filter's order; a reference without a channel is an email. */
+const TYPES = ['email', 'push', 'slack', 'discord'] as const;
+/** The same glyph per type as the list's rows. */
+const TYPE_ICON: Record<(typeof TYPES)[number], LucideIcon> = {
+  email: Mail,
+  push: Bell,
+  slack: MessagesSquare,
+  discord: MessageCircle,
+};
+
 function EmailsIndex() {
   const { config } = emailsIndexRoute.useRouteContext();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
+  const [type, setType] = useState(ALL_TYPES);
 
   const items = useMemo(() => {
     const refs = collectTemplates(Object.values(config.workflows), config);
@@ -39,16 +61,31 @@ function EmailsIndex() {
     });
   }, [config]);
 
-  /* Substring match over everything a template is known by: key, name, description. */
+  /* The channels this project's templates use, in a fixed order, for the type filter. */
+  const typeOptions = useMemo(() => {
+    const present = new Set(items.map((item) => item.channel ?? 'email'));
+    return [
+      { value: ALL_TYPES, label: t('emails.types.all'), icon: LayoutTemplate },
+      ...TYPES.filter((channel) => present.has(channel)).map((channel) => ({
+        value: channel,
+        label: t(`emails.types.${channel}`),
+        icon: TYPE_ICON[channel],
+      })),
+    ];
+  }, [items, t]);
+
+  /* The type, then a substring match over everything a template is known by: key, name, description. */
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (needle === '') return items;
-    return items.filter((item) =>
-      [item.key, item.name ?? '', item.description ?? ''].some((text) =>
-        text.toLowerCase().includes(needle)
-      )
+    return items.filter(
+      (item) =>
+        (type === ALL_TYPES || (item.channel ?? 'email') === type) &&
+        (needle === '' ||
+          [item.key, item.name ?? '', item.description ?? ''].some((text) =>
+            text.toLowerCase().includes(needle)
+          ))
     );
-  }, [items, query]);
+  }, [items, query, type]);
 
   if (items.length === 0) {
     return (
@@ -62,23 +99,29 @@ function EmailsIndex() {
     /* Nothing here scrolls: the shell's content column is the one scrollport. */
     <div className="flex-1">
       <PageChrome breadcrumb={<Breadcrumb items={[{ label: t('nav.templates') }]} />} />
-      {/*
-        The search field belongs with what it filters, not up in the chrome.
-        It scrolls away with the list: the app header is the only sticky
-        chrome, so nothing here needs an opaque fill or a stacking context.
-      */}
-      <div className="px-6 pt-4 pb-3">
-        <SearchInput
-          className="w-72"
-          placeholder={t('emails.searchPlaceholder')}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-      <div className="px-6 pb-6">
+      <div className="p-6">
+        {/* Title, then search and the type filter above the list, as on People. */}
+        <div className="mb-6">
+          <h1 className="text-2xl font-semibold tracking-tight">{t('emails.title')}</h1>
+          <p className="mt-1 max-w-2xl text-sm text-secondary">
+            {t('emails.listDescription', { count: items.length })}
+          </p>
+        </div>
+        <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+          <SearchInput
+            size="md"
+            className="flex-1"
+            placeholder={t('emails.searchPlaceholder')}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <Select className="sm:w-56" options={typeOptions} value={type} onChange={setType} />
+        </div>
         {filtered.length === 0 ? (
           <div className="flex items-center justify-center py-24 text-sm text-muted">
-            {t('emails.noMatches', { query: query.trim() })}
+            {query.trim() === ''
+              ? t('emails.noneOfType')
+              : t('emails.noMatches', { query: query.trim() })}
           </div>
         ) : (
           <EmailList

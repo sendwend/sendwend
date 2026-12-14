@@ -1,9 +1,9 @@
 import { createRoute } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { Breadcrumb } from '../../components/breadcrumb';
-import { Button } from '../../components/button';
 import { superellipse } from '../../components/corner-shape';
 import { EmailDefaults } from '../../components/email-defaults';
+import { TabList } from '../../components/tabs/tab-list';
 import {
   type SupportedLng,
   languageNames,
@@ -34,18 +34,19 @@ function Settings() {
       >
         <h2 className="text-sm font-medium">{t('settings.language')}</h2>
         <p className="mt-1 text-xs text-muted">{t('settings.languageHint')}</p>
-        <div className="mt-3 flex gap-2">
-          {supportedLngs.map((lng: SupportedLng) => (
-            <Button
-              key={lng}
-              size="sm"
-              variant={current === lng ? 'default' : 'secondary'}
-              onClick={() => void i18n.changeLanguage(lng)}
-            >
-              {languageNames[lng]}
-            </Button>
-          ))}
-        </div>
+        <TabList
+          id="settings-language"
+          className="mt-3"
+          items={supportedLngs.map((lng: SupportedLng) => ({
+            value: lng,
+            label: languageNames[lng],
+          }))}
+          value={current}
+          variant="segmented"
+          panel={false}
+          label={t('settings.language')}
+          onChange={(lng) => void i18n.changeLanguage(lng)}
+        />
       </section>
 
       <section
@@ -54,18 +55,19 @@ function Settings() {
       >
         <h2 className="text-sm font-medium">{t('settings.theme')}</h2>
         <p className="mt-1 text-xs text-muted">{t('settings.themeHint')}</p>
-        <div className="mt-3 flex gap-2">
-          {themes.map((option: Theme) => (
-            <Button
-              key={option}
-              size="sm"
-              variant={theme === option ? 'default' : 'secondary'}
-              onClick={() => setTheme(option)}
-            >
-              {t(`settings.themes.${option}`)}
-            </Button>
-          ))}
-        </div>
+        <TabList
+          id="settings-theme"
+          className="mt-3"
+          items={themes.map((option: Theme) => ({
+            value: option,
+            label: t(`settings.themes.${option}`),
+          }))}
+          value={theme}
+          variant="segmented"
+          panel={false}
+          label={t('settings.theme')}
+          onChange={setTheme}
+        />
       </section>
 
       <EmailDefaults

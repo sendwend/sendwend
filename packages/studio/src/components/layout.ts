@@ -110,6 +110,26 @@ const OP_LABEL: Record<string, string> = {
   not_contains: 'not contains',
 };
 
+/**
+ * What starts a workflow, as one line: `event sign_up where email exists`, `enters segment
+ * inactive_30d`, `on 2026-12-25 09:00:00`, `webhook`.
+ */
+export function triggerLabel(t: WorkflowIR['trigger']): string {
+  if (t.type === 'event') {
+    const where = t.where ?? t.filter;
+    return where === undefined
+      ? `event ${t.event}`
+      : `event ${t.event} where ${conditionLabel(where, '…')}`;
+  }
+  if (t.type === 'segment') return `enters segment ${t.segment}`;
+  if (t.type === 'date') {
+    return t.filter === undefined
+      ? `on ${t.at}`
+      : `on ${t.at} where ${conditionLabel(t.filter, '…')}`;
+  }
+  return 'webhook';
+}
+
 function conditionLabel(c: ConditionIR, fallback: string): string {
   if (c.type === 'segment') return c.segment;
   if (c.type === 'not') return `not ${conditionLabel(c.condition, fallback)}`;

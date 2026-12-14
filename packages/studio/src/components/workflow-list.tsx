@@ -1,46 +1,24 @@
-import { clsx } from 'clsx';
-import { AlarmClock, Mail, Workflow as WorkflowIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { NodeIR, WorkflowIR } from 'sendwend';
+import type { WorkflowIR } from 'sendwend';
 import type { WorkflowReport } from '../config';
+import { cn } from '../utils/cn';
 import { displayName } from '../utils/label';
-import { superellipse } from './corner-shape';
-import { Sparkline } from './sparkline';
+import { Badge } from './badge';
+import { triggerLabel } from './layout';
+import { Spark } from './spark';
 
 /**
- * The workflows list: one row per definition with its shape (how many
- * messages, how many waits) and the funnel from the stats source, all inside
- * a single card.
- *
- * One card of rows rather than a card per workflow: the four funnel numbers
- * are only worth showing because they can be read down a column, and a grid
- * of tiles breaks exactly that. Below `md` there are no columns left to align,
- * so a row folds into title-then-stats instead.
+ * The workflows list: a card per definition, as many across as fit at 24rem each (the four
+ * figures and their 14-day sparks need about that), so a wide screen shows three or four. Each card says what starts
+ * the workflow, then its funnel from the stats source (entered, delivered, opened, converted),
+ * each figure over a bar spark of its recent daily counts. Badges carry what needs attention:
+ * runs that failed, and how many people are in flight.
  */
 export interface WorkflowListProps {
   /** Local definitions, keyed by the id used in the URL. */
   items: { key: string; ir: WorkflowIR }[];
   reports?: WorkflowReport[];
   onOpen: (key: string) => void;
-}
-
-/** Count message and delay nodes across the whole tree, arms included. */
-function countNodes(nodes: readonly NodeIR[], acc = { messages: 0, delays: 0 }) {
-  for (const node of nodes) {
-    if (node.type === 'message') acc.messages++;
-    if (node.type === 'delay' || node.type === 'random_delay' || node.type === 'wait_until') {
-      acc.delays++;
-    }
-    if (node.type === 'branch') {
-      for (const branchCase of node.cases) countNodes(branchCase.flow, acc);
-      if (node.otherwise) countNodes(node.otherwise, acc);
-    }
-    if (node.type === 'cohort') for (const arm of node.arms) countNodes(arm.flow, acc);
-    if (node.type === 'wait_until' && Array.isArray(node.onTimeout)) {
-      countNodes(node.onTimeout, acc);
-    }
-  }
-  return acc;
 }
 
 const compact = (value: number) =>
@@ -51,181 +29,93 @@ const compact = (value: number) =>
 const rate = (part: number | undefined, whole: number | undefined) =>
   part === undefined || whole === undefined || whole === 0
     ? '—'
-    : `${((part / whole) * 100).toFixed(1)}%`;
+    : `${Math.round((part / whole) * 100)}%`;
 
-const COLUMNS = ['delivered', 'opened', 'clicked', 'converted'] as const;
+/** Bars per spark: two weeks fit a quarter of a half-width card. */
+const SPARK_DAYS = 14;
 
-/*
- * Not pinned: the app header is the only sticky chrome, so the head scrolls
- * away with the rows and needs no opaque fill of its own. The radii stay —
- * the card has no `overflow` to clip with, so its top corners are cut here.
- */
-const HEAD_CELL = 'border-border border-b py-3 first:rounded-tl-2xl last:rounded-tr-2xl';
+type Column = 'entered' | 'delivered' | 'opened' | 'converted';
+const COLUMNS: readonly Column[] = ['entered', 'delivered', 'opened', 'converted'];
 
-/*
- * Stacked, every cell is inset by the row's own padding instead of its own,
- * so the four metrics line up with the title above them and the row's hover
- * fill still reaches the card's edges.
- */
-const CELL = 'border-border border-b py-4 max-md:border-b-0 max-md:px-3';
-
-/*
- * The studio's palette is monochrome; colour is reserved for state. Running /
- * draft is state, so it keeps green and grey.
- */
+/** A column's daily series; Opened is the daily open rate, so its bars read like its figure. */
+function sparkOf(report: WorkflowReport | undefined, column: Column): number[] {
+  const series = report?.series;
+  if (column !== 'opened') return series?.[column] ?? [];
+  const delivered = series?.delivered ?? [];
+  return (series?.opened ?? []).map((opened, index) => {
+    const sent = delivered[index] ?? 0;
+    return sent === 0 ? 0 : opened / sent;
+  });
+}
 
 export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
   const { t } = useTranslation();
   const byId = new Map((reports ?? []).map((report) => [report.id, report]));
 
   return (
-    /*
-     * No `overflow` on the card, deliberately: any value at all turns it into
-     * a scrollport of its own and draws a second bar inset inside the border —
-     * the page is the one scroller (see __root). Nothing clips, so the corners
-     * are re-cut on the first and last cells below.
-     */
-    <div className="rounded-2xl border border-border bg-card" style={superellipse}>
-      {/* Below `md` the table leaves table layout entirely and each row lays
-          itself out as a four-column grid — see the row classes. */}
-      <table className="w-full table-fixed border-separate border-spacing-0 text-sm max-md:block">
-        <thead className="max-md:hidden">
-          <tr className="text-left text-xs font-medium text-muted">
-            <th className={clsx(HEAD_CELL, 'min-w-0 px-6')} style={superellipse}>
-              {t('common.name')}
-            </th>
-            <th className={clsx(HEAD_CELL, 'w-28 px-3')} style={superellipse} />
-            {COLUMNS.map((column) => (
-              <th key={column} className={clsx(HEAD_CELL, 'w-28 px-3')} style={superellipse}>
-                {t(`workflows.columns.${column}`)}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="max-md:block">
-          {items.map(({ key, ir }) => {
-            const shape = countNodes(ir.flow);
-            const report = byId.get(ir.id);
-            const values: Record<(typeof COLUMNS)[number], string> = {
-              delivered: report?.delivered === undefined ? '—' : compact(report.delivered),
-              opened: rate(report?.opened, report?.delivered),
-              clicked: rate(report?.clicked, report?.delivered),
-              converted: rate(report?.converted, report?.entered),
-            };
+    <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,24rem),1fr))] gap-3">
+      {items.map(({ key, ir }) => {
+        const report = byId.get(ir.id);
+        const values: Record<Column, string> = {
+          entered: report === undefined ? '—' : compact(report.entered),
+          delivered: report?.delivered === undefined ? '—' : compact(report.delivered),
+          opened: rate(report?.opened, report?.delivered),
+          converted: rate(report?.converted, report?.entered),
+        };
+        const failed = report?.failed ?? 0;
+        const active = report?.active ?? 0;
 
-            return (
-              <tr
-                key={key}
-                onClick={() => onOpen(key)}
-                className={clsx(
-                  'cursor-pointer align-top [&>td]:transition-colors',
-                  /*
-                   * Laid out as a table the hover fill has to live on the
-                   * cells: a row box paints its background underneath them,
-                   * where no cell radius reaches it, so the last row would
-                   * poke square grey corners out of the card. Stacked, the row
-                   * is an ordinary grid box and takes fill and radius itself.
-                   */
-                  'md:last:[&>td]:border-b-0 md:hover:[&>td]:bg-hover',
-                  'md:last:[&>td:first-child]:rounded-bl-2xl md:last:[&>td:last-child]:rounded-br-2xl',
-                  /* Stacked: title / status / the metrics two by two
-                     — four across a phone leaves no room for a label, let
-                     alone the sparkline under it. */
-                  'border-border max-md:grid max-md:grid-cols-6 max-md:hover:bg-hover',
-                  'max-md:border-b max-md:px-3 max-md:first:rounded-t-2xl',
-                  'max-md:last:rounded-b-2xl max-md:last:border-b-0'
-                )}
-                style={superellipse}
-              >
-                <td
-                  className={clsx(CELL, 'px-6 max-md:order-1 max-md:col-span-6 max-md:pb-2')}
-                  style={superellipse}
-                >
-                  <div className="flex items-start gap-3">
-                    <WorkflowIcon className="mt-0.5 size-4 shrink-0 text-muted" strokeWidth={2} />
-                    <div className="min-w-0">
-                      <div
-                        className={clsx(
-                          'truncate font-medium',
-                          ir.meta?.name === undefined ? 'text-muted italic' : 'text-primary'
-                        )}
-                      >
-                        {displayName(ir.meta?.name, t('common.untitled'))}
-                      </div>
-                      {/*
-                        Below md these two step back out of the title's indent
-                        (the 16px icon plus its 12px gap). The stacked rows under
-                        them — status, then the funnel — start at the card's edge,
-                        so keeping the indent here left a notch down the side.
-                      */}
-                      {ir.meta?.description !== undefined && (
-                        <p className="mt-1 truncate text-sm text-muted max-md:-ml-7">
-                          {ir.meta.description}
-                        </p>
-                      )}
-                      <div className="mt-2 flex items-center gap-3 text-xs text-muted max-md:-ml-7">
-                        <span className="flex items-center gap-1">
-                          <Mail className="size-3.5" strokeWidth={2} />
-                          {shape.messages}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <AlarmClock className="size-3.5" strokeWidth={2} />
-                          {shape.delays}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </td>
-
-                {/* Second in the DOM so the desktop column order holds; `order`
-                    moves it under the title once the row is a grid. */}
-                <td
-                  className={clsx(
-                    CELL,
-                    'px-3 max-md:order-3 max-md:col-span-6 max-md:pt-0 max-md:pb-3'
+        return (
+          <li key={key}>
+            <button
+              type="button"
+              onClick={() => onOpen(key)}
+              className={cn(
+                'flex h-full w-full flex-col rounded-2xl border border-transparent bg-card p-4 text-left sm:p-5',
+                'ring-1 ring-edge transition-colors hover:bg-hover',
+                'focus:outline-none focus-visible:ring-3 focus-visible:ring-accent-badge'
+              )}
+            >
+              <div className="flex w-full items-center justify-between gap-3">
+                <h3
+                  className={cn(
+                    'min-w-0 truncate font-semibold',
+                    ir.meta?.name === undefined && 'text-muted italic'
                   )}
-                  style={superellipse}
                 >
-                  <span
-                    className={clsx(
-                      'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
-                      report
-                        ? 'bg-green-50 text-green-700 dark:bg-green-400/10 dark:text-green-300'
-                        : 'bg-selected text-muted'
+                  {displayName(ir.meta?.name, t('common.untitled'))}
+                </h3>
+                {(failed > 0 || active > 0) && (
+                  <div className="flex shrink-0 gap-1">
+                    {failed > 0 && (
+                      <Badge tone="red">{t('workflows.failed', { count: failed })}</Badge>
                     )}
-                  >
-                    <span
-                      className={clsx(
-                        'size-1.5 rounded-full',
-                        report ? 'bg-green-500' : 'bg-muted'
-                      )}
-                    />
-                    {report ? t('status.running') : t('status.draft')}
-                  </span>
-                </td>
+                    {active > 0 && (
+                      <Badge tone="blue">{t('workflows.active', { count: active })}</Badge>
+                    )}
+                  </div>
+                )}
+              </div>
+              <p className="mt-1 truncate text-sm text-secondary">{triggerLabel(ir.trigger)}</p>
+              {ir.meta?.description !== undefined && (
+                <p className="mt-2 line-clamp-2 text-sm text-secondary">{ir.meta.description}</p>
+              )}
 
+              <dl className="mt-auto grid w-full grid-cols-4 gap-2 pt-4 text-sm">
                 {COLUMNS.map((column) => (
-                  <td
-                    key={column}
-                    className={clsx(
-                      CELL,
-                      'px-3 max-md:order-4 max-md:col-span-3 max-md:pt-0 max-md:pb-4'
-                    )}
-                    style={superellipse}
-                  >
-                    {/* The head is gone when stacked, so each figure names itself. */}
-                    <div className="mb-1 truncate text-xs text-muted md:hidden">
+                  <div key={column} className="min-w-0">
+                    <dt className="truncate text-xs text-secondary">
                       {t(`workflows.columns.${column}`)}
-                    </div>
-                    <div className="tabular-nums">{values[column]}</div>
-                    <Sparkline values={report?.series?.[column] ?? []} className="mt-1" />
-                  </td>
+                    </dt>
+                    <dd className="mt-0.5 font-semibold tabular-nums">{values[column]}</dd>
+                    <Spark values={sparkOf(report, column).slice(-SPARK_DAYS)} className="mt-2" />
+                  </div>
                 ))}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+              </dl>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

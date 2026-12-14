@@ -1,27 +1,25 @@
-import { clsx } from 'clsx';
-import { Users } from 'lucide-react';
+import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConditionIR } from 'sendwend';
 import type { SegmentReport } from '../config';
-import { displayName } from '../utils/label';
-import { superellipse } from './corner-shape';
-import { Sparkline } from './sparkline';
+import { cn } from '../utils/cn';
+import { conditionText } from '../utils/condition-text';
+import { Spark } from './spark';
 
 /**
- * Segments as a table, the same shape the workflows list uses: identity on the
- * left, runtime numbers on the right.
+ * Segments as one card of rows, after Sendwend's console:
+ * the segment, the condition that defines it, its size and a 14-day trend.
  *
- * Size is the column that matters. A segment's definition is code and can be
- * read in the editor; what the editor cannot tell you is whether the condition
- * you wrote actually matches the population you meant, and that only shows up
- * as a number and its trend.
+ * Size is the column that matters. A segment's definition is code; what the editor cannot tell
+ * you is whether the condition matches the population you meant, and that only shows up as a
+ * number and its trend.
  */
 export interface SegmentListItem {
   /** Wire key: how IR and the engine refer to it (`segment({ id })`). Identity, not a label. */
   id: string;
   /** Human label from `segment({ id, name })`; the list shows it, else the key. */
   label?: string;
-  /** `segment({ description })`: the second line, when there is one. */
+  /** `segment({ description })`: shown as the row's tooltip. */
   description?: string;
   /** Workflows that reference it, by id. */
   usedBy: string[];
@@ -36,149 +34,96 @@ export interface SegmentListProps {
   onOpen?: (id: string) => void;
 }
 
+/** Bars per spark, as on the workflow cards. */
+const SPARK_DAYS = 14;
+
 const compact = (value: number) =>
   value >= 1000
     ? `${(value / 1000).toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}k`
     : `${value}`;
-
-/** Percentage change across the series, so the number has a direction. */
-function trend(series: readonly number[] | undefined): { text: string; up: boolean } | undefined {
-  const first = series?.at(0);
-  const last = series?.at(-1);
-  if (first === undefined || last === undefined || first === 0) return undefined;
-  const change = ((last - first) / first) * 100;
-  return { text: `${change >= 0 ? '+' : ''}${change.toFixed(1)}%`, up: change >= 0 };
-}
-
-/*
- * Not pinned: the app header is the only sticky chrome, so the head scrolls
- * away with the rows and needs no opaque fill of its own. The radii stay —
- * the card has no `overflow` to clip with, so its top corners are cut here.
- */
-const HEAD_CELL = 'border-border border-b py-3 first:rounded-tl-2xl last:rounded-tr-2xl';
-/* The row carries the border below md, so the cells drop theirs there. */
-const CELL = 'border-border border-b py-4 max-md:border-b-0 max-md:px-3';
 
 export function SegmentList({ items, reports, onOpen }: SegmentListProps) {
   const { t } = useTranslation();
   const byId = new Map((reports ?? []).map((report) => [report.id, report]));
 
   return (
-    /*
-     * No `overflow` on the card, deliberately: any value at all turns it into
-     * a scrollport of its own and draws a second bar inset inside the border —
-     * the page is the one scroller (see __root). Nothing clips, so the corners
-     * are re-cut on the first and last cells below.
-     */
-    <div className="rounded-2xl border border-border bg-card" style={superellipse}>
-      <table className="w-full table-fixed border-separate border-spacing-0 text-sm max-md:block">
-        <thead className="max-md:hidden">
-          <tr className="text-left text-xs font-medium text-muted">
-            <th className={clsx(HEAD_CELL, 'min-w-0 px-6')} style={superellipse}>
-              {t('common.name')}
-            </th>
-            <th className={clsx(HEAD_CELL, 'w-28 px-3')} style={superellipse}>
-              {t('segments.size')}
-            </th>
-            <th className={clsx(HEAD_CELL, 'w-32 px-3')} style={superellipse}>
-              {t('segments.overTime')}
-            </th>
-          </tr>
-        </thead>
-        <tbody className="max-md:block">
-          {items.map((item) => {
-            const report = byId.get(item.id);
-            /* A blank label counts as none, like everywhere else names are shown. */
-            const label = displayName(item.label, '');
-            const movement = trend(report?.series);
-
-            return (
-              <tr
-                key={item.id}
-                {...(onOpen ? { onClick: () => onOpen(item.id) } : {})}
-                /*
-                 * On desktop the hover fill lives on the cells, not the row: a
-                 * row box paints its background underneath them, where no cell
-                 * radius reaches it, so the last row would poke square grey
-                 * corners out of the unclipped card. Below md the row is an
-                 * ordinary grid box and takes both itself.
-                 */
-                className={clsx(
-                  'align-top [&>td]:transition-colors',
-                  /* Below md the row leaves table layout and becomes the card's
-                     own grid, so the fill and the radius live on it there. */
-                  'max-md:grid max-md:grid-cols-2 max-md:border-b max-md:px-3',
-                  'border-border max-md:first:rounded-t-2xl max-md:last:rounded-b-2xl',
-                  'max-md:last:border-b-0',
-                  'last:[&>td]:border-b-0 md:last:[&>td:first-child]:rounded-bl-2xl',
-                  'md:last:[&>td:last-child]:rounded-br-2xl',
-                  onOpen && 'cursor-pointer max-md:hover:bg-hover md:hover:[&>td]:bg-hover'
-                )}
-                style={superellipse}
-              >
-                <td
-                  className={clsx(CELL, 'px-6 max-md:order-1 max-md:col-span-2 max-md:pb-2')}
-                  style={superellipse}
-                >
-                  <div className="flex items-start gap-3">
-                    <Users className="mt-0.5 size-4 shrink-0 text-muted" strokeWidth={2} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 font-medium">
-                        {label !== '' ? (
-                          label
-                        ) : (
-                          /* No label: the id, made readable — `used_api` reads "Used api". ::first-letter needs a block box, not the flex row. */
-                          <span className="inline-block first-letter:uppercase">
-                            {item.id.replaceAll('_', ' ')}
-                          </span>
-                        )}
-                        {item.definition === undefined && (
-                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-700 dark:bg-amber-400/10 dark:text-amber-300">
-                            {t('segments.notDefined')}
-                          </span>
-                        )}
-                      </div>
-                      {item.description !== undefined && (
-                        <p className="mt-1 truncate text-sm text-secondary">{item.description}</p>
-                      )}
-                      <div className="mt-2 truncate text-xs text-muted">
-                        {item.usedBy.length === 0
-                          ? t('segments.unused')
-                          : `${t('segments.usedBy')}: ${item.usedBy.join(', ')}`}
-                      </div>
-                    </div>
-                  </div>
-                </td>
-
-                <td
-                  className={clsx(CELL, 'px-3 max-md:order-2 max-md:pt-0 max-md:pb-4')}
-                  style={superellipse}
-                >
-                  <div className="mb-1 truncate text-xs text-muted md:hidden">
-                    {t('segments.size')}
-                  </div>
-                  <div className="tabular-nums">
-                    {report === undefined ? '—' : compact(report.size)}
-                  </div>
-                  {movement !== undefined && (
-                    <div className="mt-1 text-xs text-muted tabular-nums">{movement.text}</div>
+    <div className="min-w-0 rounded-2xl border border-transparent bg-card ring-1 ring-edge">
+      <div className="border-b px-4 py-3 sm:px-5">
+        <h2 className="text-sm font-semibold">{t('segments.title')}</h2>
+        <p className="mt-0.5 text-sm text-secondary">{t('segments.listDescription')}</p>
+      </div>
+      <ul className="divide-y">
+        {items.map((item) => {
+          const report = byId.get(item.id);
+          const row = (
+            <>
+              {/* A phone reads it like a watchlist row; from `sm` the left wrapper turns into
+                  `contents`, so name, condition and size + trend become three columns. */}
+              <div className="min-w-0 flex-1 sm:contents">
+                <div className="truncate text-sm font-medium">
+                  {item.label !== undefined && item.label.trim() !== '' ? item.label : item.id}
+                </div>
+                <div className="mt-0.5 font-mono text-xs wrap-anywhere text-secondary sm:mt-0">
+                  {item.definition === undefined ? (
+                    <span className="font-sans text-amber-700 dark:text-amber-300">
+                      {t('segments.notDefined')}
+                    </span>
+                  ) : (
+                    <SoftBreaks text={conditionText(item.definition)} />
                   )}
-                </td>
-
-                <td
-                  className={clsx(CELL, 'px-3 max-md:order-3 max-md:pt-0 max-md:pb-4')}
-                  style={superellipse}
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+                <span className="text-sm font-semibold tabular-nums sm:w-12 sm:text-right sm:font-normal">
+                  {report === undefined ? '—' : compact(report.size)}
+                </span>
+                <Spark values={(report?.series ?? []).slice(-SPARK_DAYS)} />
+              </div>
+            </>
+          );
+          const layout =
+            'flex w-full items-center gap-4 px-4 py-3 text-left sm:grid sm:grid-cols-[11rem_minmax(0,1fr)_auto] sm:px-5';
+          const title =
+            item.usedBy.length === 0
+              ? t('segments.unused')
+              : `${t('segments.usedBy')}: ${item.usedBy.join(', ')}`;
+          return (
+            <li key={item.id}>
+              {onOpen === undefined ? (
+                <div className={layout} title={item.description ?? title}>
+                  {row}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpen(item.id)}
+                  title={item.description ?? title}
+                  className={cn(
+                    layout,
+                    'transition-colors hover:bg-hover focus:outline-none focus-visible:bg-hover'
+                  )}
                 >
-                  <div className="mb-1 truncate text-xs text-muted md:hidden">
-                    {t('segments.overTime')}
-                  </div>
-                  <Sparkline values={report?.series ?? []} />
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                  {row}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
+}
+
+/**
+ * A condition with break opportunities after `(`, `_` and `,`, so a long one wraps at a natural
+ * seam (`performed(integration_` / `connected)`) rather than mid-word.
+ */
+function SoftBreaks({ text }: { text: string }) {
+  return text.split(/(?<=[(_,])/).map((part, index) => (
+    // oxlint-disable-next-line react/no-array-index-key -- the pieces are positional
+    <Fragment key={index}>
+      {index > 0 && <wbr />}
+      {part}
+    </Fragment>
+  ));
 }

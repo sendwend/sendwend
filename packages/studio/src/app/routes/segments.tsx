@@ -4,10 +4,10 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConditionIR, WorkflowIR } from 'sendwend';
 import { Breadcrumb } from '../../components/breadcrumb';
-import { SearchInput } from '../../components/input/search-input';
 import { SegmentList } from '../../components/segment-list';
 import { displayName } from '../../utils/label';
 import { PageChrome } from '../page-chrome';
+import { PageSearch } from '../page-search';
 import { Route as rootRoute } from './__root';
 
 /**
@@ -144,20 +144,9 @@ function Segments() {
     /* Nothing here scrolls: the shell's content column is the one scrollport. */
     <div className="flex-1">
       <PageChrome breadcrumb={<Breadcrumb items={[{ label: t('nav.segments') }]} />} />
-      {/*
-        The search field belongs with what it filters, not up in the chrome.
-        It scrolls away with the list: only the app header pins, and a stack
-        of three fixed bars over a short list was more chrome than content.
-      */}
-      <div className="px-6 pt-4 pb-3">
-        <SearchInput
-          className="w-72"
-          placeholder={t('segments.searchPlaceholder')}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-      <div className="px-6 pb-6">
+      {/* Search sits at the header's right from md (PageSearch), above the list below it. */}
+      <PageSearch placeholder={t('segments.searchPlaceholder')} value={query} onChange={setQuery} />
+      <div className="px-6 pt-3 pb-6 md:pt-6">
         {filtered.length === 0 ? (
           <div className="flex items-center justify-center py-24 text-sm text-muted">
             {t('segments.noMatches', { query: query.trim() })}

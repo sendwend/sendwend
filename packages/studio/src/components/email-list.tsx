@@ -2,6 +2,7 @@ import { clsx } from 'clsx';
 import { Bell, Mail, MessageCircle, MessagesSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { displayName } from '../utils/label';
+import { Badge } from './badge';
 import { superellipse } from './corner-shape';
 
 /**
@@ -123,22 +124,9 @@ export function EmailList({ items, onOpen }: EmailListProps) {
                 )}
                 style={superellipse}
               >
-                <span
-                  className={clsx(
-                    'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
-                    item.registered
-                      ? 'bg-green-50 text-green-700 dark:bg-green-400/10 dark:text-green-300'
-                      : 'bg-amber-100 text-amber-700 dark:bg-amber-400/10 dark:text-amber-300'
-                  )}
-                >
-                  <span
-                    className={clsx(
-                      'size-1.5 rounded-full',
-                      item.registered ? 'bg-green-500' : 'bg-amber-500'
-                    )}
-                  />
+                <Badge tone={item.registered ? 'green' : 'amber'}>
                   {item.registered ? t('emails.ready') : t('emails.noContent')}
-                </span>
+                </Badge>
               </td>
             </tr>
           ))}
