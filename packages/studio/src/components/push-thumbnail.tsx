@@ -72,7 +72,7 @@ export function PushThumbnail({
             style={{
               background: dark
                 ? 'radial-gradient(circle at 20% 30%, rgba(190,242,100,0.34), transparent 45%), radial-gradient(circle at 85% 80%, rgba(74,222,128,0.22), transparent 45%)'
-                : 'radial-gradient(circle at 20% 30%, rgba(255,255,255,0.75), transparent 45%), radial-gradient(circle at 85% 80%, rgba(217,249,157,0.6), transparent 45%)',
+                : 'radial-gradient(circle at 20% 30%, rgba(163,230,53,0.38), transparent 45%), radial-gradient(circle at 85% 80%, rgba(132,204,22,0.26), transparent 45%)',
             }}
           />
           <div className="relative w-full px-[12px]" style={{ zoom: BANNER_ZOOM }}>

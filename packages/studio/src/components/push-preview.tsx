@@ -300,12 +300,13 @@ export function IosBanner({
       style={{
         ...IOS_FACE,
         /* Liquid glass: brighter than the wallpaper, heavy blur, a specular rim. */
-        background: dark ? 'rgba(110,115,135,0.34)' : 'rgba(250,250,252,0.5)',
+        background: dark ? 'rgba(110,115,135,0.34)' : 'rgba(255,255,255,0.72)',
         backdropFilter: 'blur(28px) saturate(180%)',
         WebkitBackdropFilter: 'blur(28px) saturate(180%)',
         boxShadow: dark
           ? '0 8px 32px rgba(0,0,0,0.35), inset 0 0 0 1px rgba(255,255,255,0.16)'
-          : '0 8px 32px rgba(0,0,0,0.12), inset 0 0 0 1px rgba(255,255,255,0.55)',
+          : // On the pale wallpaper the glass needs its own edge: an olive hairline and a lift.
+            '0 8px 28px rgba(26,46,5,0.16), 0 0 0 0.5px rgba(26,46,5,0.1), inset 0 0 0 1px rgba(255,255,255,0.7)',
         ...squircle,
       }}
     >
@@ -367,7 +368,7 @@ function IosDevice({
               width: 240,
               height: 240,
               background: `radial-gradient(circle, ${
-                dark ? 'rgba(190,242,100,0.34)' : 'rgba(255,255,255,0.75)'
+                dark ? 'rgba(190,242,100,0.34)' : 'rgba(163,230,53,0.38)'
               }, transparent 65%)`,
             }}
           />
@@ -379,7 +380,7 @@ function IosDevice({
               width: 280,
               height: 280,
               background: `radial-gradient(circle, ${
-                dark ? 'rgba(74,222,128,0.22)' : 'rgba(236,252,203,0.85)'
+                dark ? 'rgba(74,222,128,0.22)' : 'rgba(132,204,22,0.26)'
               }, transparent 65%)`,
             }}
           />
