@@ -1,4 +1,5 @@
 import { type ComponentType, type SVGProps, useEffect, useState } from 'react';
+import { cn } from '../utils/cn';
 
 /*
  * Country flags, lazy per code: 265 SVGs live in the glob, and eagerly
@@ -18,6 +19,7 @@ const FLAGS: Partial<Record<string, () => Promise<FlagComponent>>> =
 export interface FlagProps {
   /** ISO 3166-1 alpha-2, case-insensitive. Unknown codes render nothing. */
   code: string;
+  /** The flag's box: size and radius (the hairline follows the radius). */
   className?: string;
 }
 
@@ -42,5 +44,23 @@ export function Flag({ code, className }: FlagProps) {
 
   const Component = loaded !== undefined && loaded.load === load ? loaded.Component : undefined;
   if (Component === undefined) return null;
-  return <Component className={className} aria-hidden />;
+  /*
+   * A 0.5px hairline drawn on top of the flag, so all-white flags (JP, …) keep an edge on a white
+   * card. It has to be an overlay: an inset ring on the SVG itself is painted under the SVG's
+   * content, and the flag's own white fill covers it. The box should be 3:2 like the SVGs, so
+   * the flag fills it and the line sits on the flag's edge.
+   */
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'relative inline-flex shrink-0 overflow-hidden',
+        'after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit]',
+        'after:ring-[0.5px] after:ring-black/25 after:ring-inset dark:after:ring-white/30',
+        className
+      )}
+    >
+      <Component className="size-full" />
+    </span>
+  );
 }
