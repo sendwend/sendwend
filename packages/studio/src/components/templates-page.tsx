@@ -19,6 +19,7 @@ import {
   resolvePush,
   resolveSlack,
 } from '../utils/template-content';
+import { Button } from './button';
 import { superellipse } from './corner-shape';
 import { DiscordPreview } from './discord-preview';
 import { DARK_SIMULATION } from './email-thumbnail';
@@ -224,19 +225,20 @@ function ToolButton({
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="text"
+      size="xs"
       title={label}
       aria-label={label}
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'flex size-8 items-center justify-center rounded-full transition-colors',
-        active ? 'bg-selected text-primary' : 'text-muted hover:bg-hover hover:text-primary'
+        'size-7 justify-center px-0',
+        active ? 'bg-selected text-primary hover:bg-selected' : 'text-muted hover:text-primary'
       )}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -553,7 +555,8 @@ export function TemplatesPage({
                     error === undefined &&
                     failure === undefined) && (
                 <div className="pointer-events-none sticky bottom-0 z-10 flex justify-center pt-2 pb-4">
-                  <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border bg-card p-1 shadow-lg">
+                  {/* Drawn like the design system's outline Button: a ring, a transparent border, shadow-xs. */}
+                  <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-transparent bg-card p-1 shadow-xs ring-1 ring-edge">
                     <ToolButton
                       active={scheme === 'light'}
                       label={t('emails.previewLight')}
@@ -595,14 +598,15 @@ export function TemplatesPage({
                     >
                       <Minus size={16} strokeWidth={2} aria-hidden />
                     </ToolButton>
-                    <button
-                      type="button"
+                    <Button
+                      variant="text"
+                      size="xs"
                       title={t('emails.zoomReset')}
                       onClick={() => setZoom(1)}
-                      className="w-11 text-center text-xs font-medium text-secondary tabular-nums transition-colors hover:text-primary"
+                      className="w-12 justify-center px-0 font-medium text-secondary tabular-nums hover:text-primary"
                     >
                       {Math.round(zoom * 100)}%
-                    </button>
+                    </Button>
                     <ToolButton
                       label={t('emails.zoomIn')}
                       onClick={() => setZoom((level) => Math.min(1.5, level + 0.25))}
