@@ -1,5 +1,5 @@
 import { Camera, ChevronDown, Flashlight, Lock } from 'lucide-react';
-import type { CSSProperties, ReactNode } from 'react';
+import { type CSSProperties, type ReactNode, useState } from 'react';
 import iphoneFrameUrl from '../app/assets/devices/iphone-17-pro.png';
 import pixelBackUrl from '../app/assets/devices/pixel-10-pro-back.webp';
 import pixelMaskUrl from '../app/assets/devices/pixel-10-pro-mask.webp';
@@ -199,8 +199,9 @@ function Device({
       >
         {underlay !== undefined && <img src={underlay} alt="" style={frameRect} />}
         <div
-          className="overflow-hidden"
           style={{
+            // clip, not hidden: a hidden box still scrolls when focus lands on the expander inside.
+            overflow: 'clip',
             ...screenRect,
             borderRadius: geometry.screenRadius * scale,
             background: wallpaper,
@@ -439,6 +440,8 @@ function AndroidDevice({
   const secondary = dark ? 'rgba(255,255,255,0.65)' : 'rgba(68,71,78,0.8)';
   /* Material You: the clock picks up the wallpaper's tone, dark on light. */
   const clockColor = dark ? 'rgba(236,252,203,0.95)' : 'rgba(26,46,5,0.9)';
+  /* The expander works, as on the device: open shows the whole title and body. */
+  const [expanded, setExpanded] = useState(false);
   return (
     <Device
       label="Android"
@@ -477,12 +480,12 @@ function AndroidDevice({
               : '0 4px 16px rgba(0,0,0,0.12)',
           }}
         >
-          <div className="flex items-center gap-[12px]">
+          <div className={`flex gap-[12px] ${expanded ? 'items-start' : 'items-center'}`}>
             <AppIcon size={40} radius={12} />
             <div className="min-w-0 flex-1">
               <div className="flex items-baseline gap-[6px]">
                 <span
-                  className="min-w-0 truncate text-[14px] leading-[20px] font-bold"
+                  className={`min-w-0 text-[14px] leading-[20px] font-bold ${expanded ? '' : 'truncate'}`}
                   style={{ color: primary }}
                 >
                   {title}
@@ -491,19 +494,32 @@ function AndroidDevice({
                   • now
                 </span>
               </div>
-              <div className="line-clamp-2 text-[14px] leading-[20px]" style={{ color: primary }}>
+              <div
+                className={`text-[14px] leading-[20px] ${expanded ? 'mt-[2px]' : 'line-clamp-2'}`}
+                style={{ color: primary }}
+              >
                 {body}
               </div>
             </div>
-            <span
-              className="flex size-[28px] shrink-0 items-center justify-center rounded-full"
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={expanded ? 'Collapse notification' : 'Expand notification'}
+              onClick={() => setExpanded((open) => !open)}
+              className="flex size-[28px] shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors"
               style={{
                 background: dark ? 'rgba(255,255,255,0.12)' : 'rgba(27,27,31,0.08)',
                 color: secondary,
               }}
             >
-              <ChevronDown size={16} strokeWidth={2.5} aria-hidden />
-            </span>
+              <ChevronDown
+                size={16}
+                strokeWidth={2.5}
+                aria-hidden
+                className="transition-transform duration-200"
+                style={{ transform: expanded ? 'rotate(180deg)' : undefined }}
+              />
+            </button>
           </div>
         </div>
         <div className="min-h-0 flex-1" />
