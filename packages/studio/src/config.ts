@@ -28,12 +28,15 @@ export interface WorkflowReport {
   converted: number;
   /** Currently in flight. */
   active: number;
+  /** Runs that ended in an error; the list badges a non-zero count. */
+  failed?: number;
   /** Messages delivered; rates below are computed against it. */
   delivered?: number;
   opened?: number;
   clicked?: number;
   /** Recent daily counts, oldest first — drives the sparklines in the list. */
   series?: {
+    entered?: number[];
     delivered?: number[];
     opened?: number[];
     clicked?: number[];
@@ -222,6 +225,75 @@ export interface ProfileQuery {
 }
 
 /**
+ * One person as the People list shows them: the profile, plus what the engine knows about their
+ * activity. Every activity field is optional; the list leaves a column blank without it.
+ */
+export interface Person extends Profile {
+  /** ISO timestamp of the last event seen from them. */
+  lastSeenAt?: string;
+  /** Workflows they are in right now, of all they have entered. */
+  journeys?: { active: number; total: number };
+  /** Messages sent to them, and how many were opened, clicked or never delivered. */
+  messages?: { sent: number; opened: number; clicked: number; undelivered?: number };
+  /** Topics or channels they opted out of. */
+  optedOut?: string[];
+}
+
+/**
+ * One thing that happened to a person, for their timeline (after Sendwend's console):
+ * an event they sent, a workflow they entered or left, a message and what became of it.
+ * `at` is an ISO timestamp; `workflow` is the workflow's id, `name` its display name.
+ */
+export type TimelineItem =
+  | { kind: 'event'; at: string; name: string; payload: Record<string, unknown> }
+  | { kind: 'entered'; at: string; workflow: string; name: string; instanceId: string }
+  | {
+      kind: 'finished';
+      at: string;
+      workflow: string;
+      name: string;
+      status: string;
+      converted: boolean;
+    }
+  | {
+      kind: 'message';
+      at: string;
+      workflow: string;
+      template: string;
+      channel: string;
+      nodeId: string;
+      status: string;
+      reason: string | null;
+    }
+  | {
+      kind: 'opened';
+      at: string;
+      template: string;
+      channel: string;
+      machine: boolean;
+      userAgent: string | null;
+      country: string | null;
+    }
+  | { kind: 'clicked'; at: string; template: string; url: string; machine: boolean }
+  | { kind: 'unsubscribed'; at: string; template: string; topic: string | null }
+  | { kind: 'device'; at: string; platform: string; token: string }
+  | { kind: 'not_entered'; at: string; workflow: string; name: string; reason: string };
+
+/** A People query: a page, optionally narrowed by text and by segment. */
+export interface PeopleQuery extends ProfileQuery {
+  /** Matches name, email or user id. */
+  search?: string;
+  /** Only members of this segment, by id. */
+  segment?: string;
+}
+
+/** One page of people, plus the total that matches the query. */
+export interface PeoplePage {
+  people: Person[];
+  total: number;
+}
+
+/**
  * Where runtime numbers come from. Without one the studio renders the reports
  * view in demo mode and says so — it never passes mock data off as real.
  */
@@ -230,6 +302,12 @@ export interface StatsSource {
   reports?: () => Promise<WorkflowReport[]> | WorkflowReport[];
   /** Size per segment. */
   segments?: () => Promise<SegmentReport[]> | SegmentReport[];
+  /** Everyone the engine knows, a page at a time (the People page). */
+  people?: (query: PeopleQuery) => Promise<PeoplePage> | PeoplePage;
+  /** One person by user id (a person's page); null when there is no such person. */
+  person?: (id: string) => Promise<Person | null> | Person | null;
+  /** What happened to one person, newest first (a person's page). */
+  timeline?: (id: string) => Promise<TimelineItem[]> | TimelineItem[];
   /** Who is in one segment right now, a page at a time. */
   profiles?: (segmentName: string, query: ProfileQuery) => Promise<ProfilePage> | ProfilePage;
   /** Users waiting on each node of one workflow (drives the canvas badges). */

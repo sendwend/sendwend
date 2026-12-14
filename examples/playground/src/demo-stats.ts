@@ -5,11 +5,15 @@ import type {
   MetricChannel,
   MetricPoint,
   MetricsQuery,
+  PeoplePage,
+  PeopleQuery,
+  Person,
   Profile,
   ProfilePage,
   SegmentReport,
   StatsRange,
   StatsSource,
+  TimelineItem,
   WorkflowReport,
 } from '@sendwend/studio/config';
 import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from 'sendwend';
@@ -354,11 +358,17 @@ const reportFor = (name: string): WorkflowReport => {
 
   const entered = 2_000 + pseudoRandom(name, 8_000);
   const active = pseudoRandom(`${name}:active`, Math.floor(entered / 4));
+  /* A few workflows carry failed runs, so the list's failure badge has something to show. */
+  const failed =
+    pseudoRandom(`${name}:failed`, 3) === 0 ? 1 + pseudoRandom(`${name}:failures`, 20) : 0;
+  /* Entries spread over the window in the shape of the sends they caused. */
+  const sent = Math.max(1, sum('delivered'));
 
   return {
     id: name,
     entered,
     active,
+    failed,
     completed: entered - active,
     delivered: sum('delivered'),
     opened: sum('opened'),
@@ -366,6 +376,7 @@ const reportFor = (name: string): WorkflowReport => {
     converted: sum('converted'),
     /* The list draws sparklines from these; one point per day is plenty. */
     series: {
+      entered: points.map((point) => Math.round((point.delivered / sent) * entered)),
       delivered: points.map((point) => point.delivered),
       opened: points.map((point) => point.opened),
       clicked: points.map((point) => point.clicked),
@@ -444,10 +455,226 @@ const profileFor = (segmentName: string, index: number): Profile => {
   };
 };
 
+/* -------------------------------- People --------------------------------- */
+
+/** How many people the demo engine knows. */
+const PEOPLE_TOTAL = 328;
+const PERSON_FIRST = [
+  'Finn',
+  'Lucas',
+  'Felix',
+  'Lena',
+  'Ingrid',
+  'Jonas',
+  'Mateo',
+  'Noah',
+  'Sam',
+  'Olivia',
+  'Wen',
+  'Aiko',
+  'Priya',
+  'Omar',
+];
+const PERSON_LAST = [
+  'Larsen',
+  'Schmidt',
+  'Rossi',
+  'Ortiz',
+  'Novak',
+  'Moreau',
+  'Fischer',
+  'Costa',
+  'Martin',
+  'Silva',
+  'Khan',
+  'Tanaka',
+];
+const DOMAINS = ['fastmail.com', 'gmail.com', 'icloud.com', 'proton.me', 'outlook.com', 'acme.io'];
+
+/**
+ * The demo's people, most recently seen first: a profile each, journeys and messages drawn from
+ * the seed, and segment memberships so the People page's filter has something to narrow.
+ */
+const PEOPLE: (Person & { segments: string[] })[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
+  const seed = `person:${i}`;
+  const first = PERSON_FIRST[pseudoRandom(`${seed}:f`, PERSON_FIRST.length)] ?? 'Finn';
+  const last = PERSON_LAST[pseudoRandom(`${seed}:l`, PERSON_LAST.length)] ?? 'Larsen';
+  const domain = DOMAINS[pseudoRandom(`${seed}:d`, DOMAINS.length)] ?? 'gmail.com';
+  const base = profileFor('people', i);
+  const total = 1 + pseudoRandom(`${seed}:jt`, 4);
+  const sent = pseudoRandom(`${seed}:sent`, 11);
+  const opened = Math.min(sent, pseudoRandom(`${seed}:open`, 7));
+  const unreachable = sent > 0 && pseudoRandom(`${seed}:bounce`, 40) === 0;
+  return {
+    ...base,
+    email: `${first}.${last}${i === 0 ? '' : i}@${domain}`.toLowerCase(),
+    properties: {
+      ...base.properties,
+      name: `${first} ${last}`,
+      first_name: first.toLowerCase(),
+      last_name: last.toLowerCase(),
+      /* Half the cast has a portrait, so the list shows both pictures and initials. */
+      picture: i % 2 === 0 ? base.properties?.picture : undefined,
+    },
+    /* Spread over the last few days, newest first. */
+    lastSeenAt: new Date(Date.now() - (30 + i * 17) * 60_000).toISOString(),
+    journeys: { active: Math.min(total, i < 260 ? 1 + pseudoRandom(`${seed}:ja`, 3) : 0), total },
+    messages: {
+      sent,
+      opened: unreachable ? 0 : opened,
+      clicked: unreachable ? 0 : Math.min(opened, pseudoRandom(`${seed}:click`, 3)),
+      undelivered: unreachable ? sent : 0,
+    },
+    optedOut: pseudoRandom(`${seed}:opt`, 9) === 0 ? ['marketing'] : [],
+    segments: SEGMENT_NAMES.filter((name) => pseudoRandom(`${seed}:${name}`, 3) === 0),
+  };
+});
+
+const peopleFor = ({ limit, offset, search, segment }: PeopleQuery): PeoplePage => {
+  const needle = search?.trim().toLowerCase() ?? '';
+  const matches = PEOPLE.filter(
+    (person) =>
+      (segment === undefined || person.segments.includes(segment)) &&
+      (needle === '' ||
+        [
+          person.id,
+          person.email ?? '',
+          typeof person.properties?.name === 'string' ? person.properties.name : '',
+        ].some((text) => text.toLowerCase().includes(needle)))
+  );
+  return {
+    total: matches.length,
+    people: matches.slice(offset, offset + limit).map(({ segments: _, ...person }) => person),
+  };
+};
+
+/** A user agent per device the demo's opens come from. */
+const AGENTS = [
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15',
+  'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36',
+];
+
+/**
+ * A person's history, newest first: for each workflow they entered, the event that started it,
+ * the entry, its messages (some opened, a few clicked) and, for the finished ones, the exit.
+ * Deterministic per person, and in line with their row on the People page.
+ */
+const timelineFor = (id: string): TimelineItem[] => {
+  const person = PEOPLE.find((candidate) => candidate.id === id);
+  if (person === undefined) return [];
+  const irs = WORKFLOWS.map((builder) => builder.toIR());
+  const total = person.journeys?.total ?? 1;
+  const active = person.journeys?.active ?? 0;
+  const last = Date.parse(person.lastSeenAt ?? new Date().toISOString());
+  const items: TimelineItem[] = [];
+  for (let j = 0; j < total; j++) {
+    const seed = `${id}:j${j}`;
+    const ir = irs[pseudoRandom(seed, irs.length)];
+    if (ir === undefined) continue;
+    const name = ir.meta?.name ?? ir.id;
+    /* Each journey a day or two before the next, the newest ending at their last-seen time. */
+    let at = last - (total - 1 - j) * (1 + pseudoRandom(`${seed}:gap`, 2)) * DAY_MS - 6 * 3_600_000;
+    const stamp = () => new Date(at).toISOString();
+    if (ir.trigger.type === 'event') {
+      items.push({
+        kind: 'event',
+        at: stamp(),
+        name: ir.trigger.event,
+        payload: { source: 'web' },
+      });
+    }
+    items.push({
+      kind: 'entered',
+      at: stamp(),
+      workflow: ir.id,
+      name,
+      instanceId: `run_${seed.length}${j}${pseudoRandom(seed, 9999)}`,
+    });
+    const messages: { template: string; channel: string; nodeId: string }[] = [];
+    walk(ir.flow, (node) => {
+      if (node.type === 'message')
+        messages.push({ template: node.template, channel: node.channel, nodeId: node.id });
+    });
+    for (const [m, message] of messages.slice(0, 3).entries()) {
+      at += (1 + pseudoRandom(`${seed}:m${m}`, 3)) * 3_600_000;
+      const bounced =
+        person.messages?.undelivered === person.messages?.sent && (person.messages?.sent ?? 0) > 0;
+      items.push({
+        kind: 'message',
+        at: stamp(),
+        workflow: ir.id,
+        template: message.template,
+        channel: message.channel,
+        nodeId: message.nodeId,
+        status: bounced ? 'bounced' : 'delivered',
+        reason: bounced ? 'mailbox does not exist' : null,
+      });
+      if (!bounced && pseudoRandom(`${seed}:o${m}`, 2) === 0) {
+        at += 20 * 60_000;
+        items.push({
+          kind: 'opened',
+          at: stamp(),
+          template: message.template,
+          channel: message.channel,
+          machine: pseudoRandom(`${seed}:mpp${m}`, 5) === 0,
+          userAgent: AGENTS[pseudoRandom(`${seed}:ua`, AGENTS.length)] ?? null,
+          country:
+            typeof person.properties?.country === 'string' ? person.properties.country : null,
+        });
+        if (pseudoRandom(`${seed}:c${m}`, 3) === 0) {
+          at += 2 * 60_000;
+          items.push({
+            kind: 'clicked',
+            at: stamp(),
+            template: message.template,
+            url: 'https://example.com/app?utm_source=sendwend',
+            machine: false,
+          });
+        }
+      }
+    }
+    if (j < total - active) {
+      at += 3_600_000;
+      const converted = pseudoRandom(`${seed}:conv`, 3) === 0;
+      items.push({
+        kind: 'finished',
+        at: stamp(),
+        workflow: ir.id,
+        name,
+        status: converted ? 'completed' : 'exited',
+        converted,
+      });
+    }
+  }
+  if ((person.optedOut ?? []).length > 0) {
+    items.push({
+      kind: 'unsubscribed',
+      at: new Date(last - 3_600_000).toISOString(),
+      template: 'newsletter',
+      topic: person.optedOut?.[0] ?? null,
+    });
+  }
+  /* Shift everything back so the newest entry is their last-seen time, never in the future. */
+  const newest = Math.max(...items.map((item) => Date.parse(item.at)));
+  const shift = Math.max(0, newest - last);
+  for (const item of items) item.at = new Date(Date.parse(item.at) - shift).toISOString();
+  /* Newest first; a stable sort keeps same-instant items in cause-then-effect order. */
+  return items.reverse().sort((a, b) => b.at.localeCompare(a.at));
+};
+
 const irOf = (workflowName: string): WorkflowIR | undefined =>
   WORKFLOWS.map((builder) => builder.toIR()).find((ir) => ir.id === workflowName);
 
 export const demoStats: StatsSource = {
+  people: peopleFor,
+  timeline: timelineFor,
+  person: (id) => {
+    const found = PEOPLE.find((person) => person.id === id);
+    if (found === undefined) return null;
+    const { segments: _, ...person } = found;
+    return person;
+  },
   segments: (): SegmentReport[] => SEGMENT_NAMES.map(segmentReportFor),
   profiles: (segmentName, { limit, offset }): ProfilePage => {
     const total = segmentReportFor(segmentName).size;

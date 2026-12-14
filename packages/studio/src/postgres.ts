@@ -4,10 +4,15 @@ import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
   type Granularity,
   type MetricChannel,
+  type Person,
   type StatsRange,
   type StatsSource,
+  type TimelineItem,
   defineStats,
 } from './config';
+
+/** The most rows of each kind a person's timeline reads. */
+const TIMELINE_LIMIT = 200;
 
 /**
  * `@sendwend/studio/postgres` — the Studio's numbers read straight from the reporting a
@@ -95,7 +100,10 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         (select max(sent_at) from ${t('message')}),
         (select max(node_at) from ${t('instance')}),
         (select max(finished_at) from ${t('instance')}),
-        (select max(taken_at) from ${t('segment_snapshot')})
+        (select max(taken_at) from ${t('segment_snapshot')}),
+        (select max(ts) from ${t('event')}),
+        (select max(opened_at) from ${t('message_open')}),
+        (select max(clicked_at) from ${t('message_click')})
       ) as latest`;
     const row = rows.at(0);
     const latest =
@@ -192,6 +200,108 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
   const channelFilter = (channel: MetricChannel | undefined) =>
     channel === undefined ? sql`true` : sql`m.channel = ${channel}`;
 
+  /** Workflow id → display name, for the timeline's sentences. */
+  const workflowNames = new Map(
+    options.config.workflows.map((builder) => {
+      const ir = builder.toIR();
+      return [ir.id, ir.meta?.name ?? ir.id] as const;
+    })
+  );
+
+  /** The People filter: name, email or id containing the text, and membership of a segment. */
+  const peopleWhere = (search: string | undefined, segment: string | undefined) => {
+    const needle = search?.trim() ?? '';
+    const text =
+      needle === ''
+        ? sql`true`
+        : sql`(p.user_id ilike ${`%${needle}%`} or p.props->>'email' ilike ${`%${needle}%`}
+            or p.props->>'name' ilike ${`%${needle}%`})`;
+    const member =
+      segment === undefined
+        ? sql`true`
+        : sql`exists (select 1 from ${t('segment_member')} sm
+            where sm.user_id = p.user_id and sm.segment = ${segment})`;
+    return sql`${text} and ${member}`;
+  };
+
+  /**
+   * People as the list and the person page show them: the profile, the first and last event,
+   * their instances (running and all), their message copies and what became of them, and what
+   * they opted out of. Most recently seen first.
+   */
+  async function personRows(
+    onJourneyClock: (
+      instant: postgres.PendingQuery<postgres.Row[]>
+    ) => postgres.PendingQuery<postgres.Row[]>,
+    where: postgres.PendingQuery<postgres.Row[]>,
+    limit: number,
+    offset: number
+  ): Promise<Person[]> {
+    const rows = await sql<
+      {
+        id: string;
+        props: Record<string, unknown> | null;
+        first_seen: Date | null;
+        last_seen: Date | null;
+        active: number;
+        total: number;
+        sent: number;
+        opened: number;
+        clicked: number;
+        undelivered: number;
+        opted_out: string[] | null;
+      }[]
+    >`
+      select p.user_id as id, p.props,
+        ${onJourneyClock(sql`seen.first_ts`)} as first_seen,
+        ${onJourneyClock(sql`seen.last_ts`)} as last_seen,
+        coalesce(i.active, 0) as active, coalesce(i.total, 0) as total,
+        coalesce(msg.sent, 0) as sent, coalesce(msg.opened, 0) as opened,
+        coalesce(msg.clicked, 0) as clicked, coalesce(msg.undelivered, 0) as undelivered,
+        sup.opted_out
+      from ${t('profile')} p
+      left join lateral (
+        select min(ts) as first_ts, max(ts) as last_ts from ${t('event')} e where e.user_id = p.user_id
+      ) seen on true
+      left join lateral (
+        select count(*) filter (where status = 'running')::int as active, count(*)::int as total
+        from ${t('instance')} i where i.user_id = p.user_id
+      ) i on true
+      left join lateral (
+        select count(*)::int as sent,
+          count(opened_at) filter (where ${reached} is not null)::int as opened,
+          count(clicked_at) filter (where ${reached} is not null)::int as clicked,
+          count(*) filter (where undelivered_reason is not null)::int as undelivered
+        from ${t('message')} m where m.user_id = p.user_id
+      ) msg on true
+      left join lateral (
+        select array_agg(coalesce(topic, channel) order by ts) as opted_out
+        from ${t('suppression')} s where s.user_id = p.user_id
+      ) sup on true
+      where ${where}
+      order by seen.last_ts desc nulls last, p.user_id
+      limit ${limit} offset ${offset}`;
+    return rows.map((row) => {
+      const { email, ...properties } = row.props ?? {};
+      const person: Person = {
+        id: row.id,
+        properties,
+        journeys: { active: row.active, total: row.total },
+        messages: {
+          sent: row.sent,
+          opened: row.opened,
+          clicked: row.clicked,
+          undelivered: row.undelivered,
+        },
+        optedOut: row.opted_out ?? [],
+      };
+      if (typeof email === 'string') person.email = email;
+      if (row.first_seen !== null) person.createdAt = new Date(row.first_seen).toISOString();
+      if (row.last_seen !== null) person.lastSeenAt = new Date(row.last_seen).toISOString();
+      return person;
+    });
+  }
+
   return defineStats({
     async reports() {
       const { onJourneyClock, local, realRange, lastDays } = await openClock();
@@ -233,6 +343,16 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           and coalesce(converted_at, finished_at) >= ${window.from}
           and coalesce(converted_at, finished_at) < ${window.to}
         group by 1, 2`;
+      const entries = await sql<{ id: string; day: string; entered: number }[]>`
+        select workflow as id, to_char(${local('entered_at')}, 'YYYY-MM-DD') as day,
+          count(*)::int as entered
+        from ${t('instance')}
+        where entered_at >= ${window.from} and entered_at < ${window.to}
+        group by 1, 2`;
+      // Failed entries: the run died (an outage, a bug), as the entry ledger records them
+      const failures = await sql<{ id: string; failed: number }[]>`
+        select workflow as id, count(*)::int as failed
+        from ${t('entry')} where status = 'failed' group by workflow`;
       const daily = (id: string, rows: { id: string; day: string }[], key: string) =>
         days.map(
           (day) =>
@@ -251,7 +371,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           delivered: e?.delivered ?? 0,
           opened: e?.opened ?? 0,
           clicked: e?.clicked ?? 0,
+          failed: failures.find((row) => row.id === total.id)?.failed ?? 0,
           series: {
+            entered: daily(total.id, entries, 'entered'),
             delivered: daily(total.id, series, 'delivered'),
             opened: daily(total.id, series, 'opened'),
             clicked: daily(total.id, series, 'clicked'),
@@ -418,6 +540,162 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         });
         return { id, size, series };
       });
+    },
+
+    async people({ limit, offset, search, segment }) {
+      const { onJourneyClock } = await openClock();
+      const where = peopleWhere(search, segment);
+      const counts = await sql<{ total: number }[]>`
+        select count(*)::int as total from ${t('profile')} p where ${where}`;
+      const rows = await personRows(onJourneyClock, where, limit, offset);
+      return { total: counts.at(0)?.total ?? 0, people: rows };
+    },
+
+    async person(id) {
+      const { onJourneyClock } = await openClock();
+      const rows = await personRows(onJourneyClock, sql`p.user_id = ${id}`, 1, 0);
+      return rows.at(0) ?? null;
+    },
+
+    async timeline(id) {
+      const { onJourneyClock } = await openClock();
+      const at = (column: postgres.PendingQuery<postgres.Row[]>) => onJourneyClock(column);
+      const iso = (value: Date | string) => new Date(value).toISOString();
+      const [events, instances, messages, opens, clicks, suppressions, devices] = await Promise.all(
+        [
+          sql<{ at: Date; name: string; payload: Record<string, unknown> | null }[]>`
+          select ${at(sql`ts`)} as at, name, payload from ${t('event')}
+          where user_id = ${id} order by ts desc limit ${TIMELINE_LIMIT}`,
+          sql<
+            {
+              instance_id: string;
+              workflow: string;
+              entered_at: Date;
+              finished_at: Date | null;
+              status: string;
+              converted: boolean;
+            }[]
+          >`
+          select instance_id, workflow, ${at(sql`entered_at`)} as entered_at,
+            ${at(sql`coalesce(converted_at, finished_at)`)} as finished_at, status,
+            ${converted} as converted
+          from ${t('instance')} where user_id = ${id}
+          order by entered_at desc limit ${TIMELINE_LIMIT}`,
+          sql<
+            {
+              at: Date;
+              workflow: string;
+              template: string;
+              channel: string;
+              node_id: string;
+              delivered: boolean;
+              reason: string | null;
+            }[]
+          >`
+          select ${at(sql`sent_at`)} as at, workflow, template, channel, node_id,
+            ${reached} is not null as delivered, undelivered_reason as reason
+          from ${t('message')} m where user_id = ${id}
+          order by sent_at desc limit ${TIMELINE_LIMIT}`,
+          sql<
+            {
+              at: Date;
+              template: string;
+              channel: string;
+              machine: boolean;
+              user_agent: string | null;
+              country: string | null;
+            }[]
+          >`
+          select ${at(sql`o.opened_at`)} as at, m.template, m.channel, o.machine,
+            o.user_agent, o.country
+          from ${t('message_open')} o join ${t('message')} m on m.id = o.message_id
+          where m.user_id = ${id} order by o.opened_at desc limit ${TIMELINE_LIMIT}`,
+          sql<{ at: Date; template: string; url: string; machine: boolean }[]>`
+          select ${at(sql`c.clicked_at`)} as at, m.template, c.url, c.machine
+          from ${t('message_click')} c join ${t('message')} m on m.id = c.message_id
+          where m.user_id = ${id} order by c.clicked_at desc limit ${TIMELINE_LIMIT}`,
+          sql<{ at: Date; channel: string; topic: string | null }[]>`
+          select ${at(sql`ts`)} as at, channel, topic from ${t('suppression')}
+          where user_id = ${id}`,
+          sql<{ at: Date; platform: string; token: string }[]>`
+          select ${at(sql`created_at`)} as at, platform, token from ${t('device')}
+          where user_id = ${id}`,
+        ]
+      );
+      const name = (workflow: string) => workflowNames.get(workflow) ?? workflow;
+      const items: TimelineItem[] = [
+        ...events.map((row): TimelineItem => ({
+          kind: 'event',
+          at: iso(row.at),
+          name: row.name,
+          payload: row.payload ?? {},
+        })),
+        ...instances.flatMap((row): TimelineItem[] => {
+          const entered: TimelineItem = {
+            kind: 'entered',
+            at: iso(row.entered_at),
+            workflow: row.workflow,
+            name: name(row.workflow),
+            instanceId: row.instance_id,
+          };
+          if (row.finished_at === null || row.status === 'running') return [entered];
+          return [
+            entered,
+            {
+              kind: 'finished',
+              at: iso(row.finished_at),
+              workflow: row.workflow,
+              name: name(row.workflow),
+              status: row.status,
+              converted: row.converted,
+            },
+          ];
+        }),
+        ...messages.map((row): TimelineItem => ({
+          kind: 'message',
+          at: iso(row.at),
+          workflow: row.workflow,
+          template: row.template,
+          channel: row.channel,
+          nodeId: row.node_id,
+          status: row.delivered ? 'delivered' : row.reason === null ? 'sent' : 'undelivered',
+          reason: row.reason,
+        })),
+        ...opens.map((row): TimelineItem => ({
+          kind: 'opened',
+          at: iso(row.at),
+          template: row.template,
+          channel: row.channel,
+          machine: row.machine,
+          userAgent: row.user_agent,
+          country: row.country,
+        })),
+        ...clicks.map((row): TimelineItem => ({
+          kind: 'clicked',
+          at: iso(row.at),
+          template: row.template,
+          url: row.url,
+          machine: row.machine,
+        })),
+        ...suppressions.map((row): TimelineItem => ({
+          kind: 'unsubscribed',
+          at: iso(row.at),
+          template: row.channel,
+          topic: row.topic,
+        })),
+        ...devices.map((row): TimelineItem => ({
+          kind: 'device',
+          at: iso(row.at),
+          platform: row.platform,
+          token: row.token,
+        })),
+      ];
+      // Newest first; at the same instant the effect reads above its cause (a message above
+      // the entry that sent it), as a newest-first list should
+      return items
+        .map((item, index) => ({ item, index }))
+        .sort((a, b) => b.item.at.localeCompare(a.item.at) || b.index - a.index)
+        .map(({ item }) => item);
     },
 
     async profiles(segment, { limit, offset }) {
