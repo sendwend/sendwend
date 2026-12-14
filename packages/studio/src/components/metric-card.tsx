@@ -80,7 +80,7 @@ const TOP_PAD = 22;
  * table: accent is the only colour in the studio.
  */
 const seriesColor = (index: number): string =>
-  `color-mix(in oklab, var(--color-accent) ${Math.round(100 * 0.7 ** index)}%, var(--color-card))`;
+  `color-mix(in oklab, var(--color-accent-stroke) ${Math.round(100 * 0.7 ** index)}%, var(--color-card))`;
 
 interface Point {
   x: number;

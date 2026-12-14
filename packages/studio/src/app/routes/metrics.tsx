@@ -540,7 +540,7 @@ function MetricsTab() {
                               search={{
                                 channel: row.channel.startsWith('push') ? 'push' : row.channel,
                               }}
-                              className="truncate text-accent hover:underline"
+                              className="truncate text-accent-text hover:underline"
                             >
                               {label}
                             </Link>
