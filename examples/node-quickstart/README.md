@@ -45,13 +45,26 @@ and look at the `workflow` schema (profiles, events, the entry ledger, every mes
 
 ## Files
 
-| File                 | What it is                                                                  |
-| -------------------- | --------------------------------------------------------------------------- |
-| `src/contract.ts`    | The events and profile fields, as Zod schemas; your api imports it too      |
-| `src/email/*.tsx`    | React Email templates with typed props                                      |
-| `src/workflows.ts`   | The journey                                                                 |
-| `workflow.config.ts` | Registers it all; read by the host, the compiler and the studio             |
-| `src/server.ts`      | The host: `journeyNode` over a postgres.js pool, with a console "transport" |
+| File                 | What it is                                                                   |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `src/contract.ts`    | The events and profile fields, as Zod schemas; your api imports it too       |
+| `src/email/*.tsx`    | React Email templates with typed props                                       |
+| `src/workflows.ts`   | The journeys (welcome, checkout recovery) and the segments they use          |
+| `workflow.config.ts` | Registers it all; read by the host, the compiler and the studio              |
+| `src/server.ts`      | The host: `journeyNode` over a postgres.js pool, with a console "transport"  |
+| `workflow.stats.ts`  | The Studio's reports, People and timelines, read from this database          |
+| `scripts/seed.mjs`   | `pnpm seed`: 60 people through the running host, for a Studio with real data |
+
+## Journeys
+
+| Journey              | Starts when              | What it does                                                        |
+| -------------------- | ------------------------ | ------------------------------------------------------------------- |
+| Welcome              | `sign_up`                | Welcome email, then a nudge 3 days later unless they activated      |
+| Checkout Recovery    | `checkout_started`       | Pro: one reminder; others: a reminder, then a last call a day later |
+| Re-engagement        | enters `inactive_7d`     | "We miss you", waits 3 days for a login, a last check-in if not     |
+| Trial Ending         | `trial_started`          | Day 11: "your trial ends in 3 days", unless they bought             |
+| Winback              | `subscription_cancelled` | A week later, an offer to come back; buying again is the goal       |
+| Post-purchase Review | `purchased`              | Two days later, a short feedback request                            |
 
 ## Next
 

@@ -6,8 +6,13 @@ export const contract = defineContract({
   events: {
     sign_up: looseObject({ method: string() }),
     activated: looseObject({}),
+    checkout_started: looseObject({ plan: string() }),
+    purchased: looseObject({}),
+    login: looseObject({}),
+    trial_started: looseObject({}),
+    subscription_cancelled: looseObject({ reason: string() }),
   },
-  profile: strictObject({ email: optional(email()), name: string() }),
+  profile: strictObject({ email: optional(email()), name: string(), plan: optional(string()) }),
   subscriptions: { topics: ['tips'] },
 });
 
