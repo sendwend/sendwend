@@ -9,7 +9,7 @@ import { getRouter } from './router';
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('missing #root element');
 
-/* Names the tab after the project; the sidebar always reads "Workflow Studio". */
+/* Names the tab after the project; the sidebar always shows the sendwend logo. */
 if (config.title !== undefined) document.title = config.title;
 
 /* Before the first paint, so a dark-mode user never sees a white flash. */
