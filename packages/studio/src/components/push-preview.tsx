@@ -158,8 +158,8 @@ function Device({
   /** Extra corner treatment for the screen content (the iPhone's squircle). */
   screenShape?: CSSProperties;
   wallpaper: string;
-  /** A decoration over the wallpaper, under the screen's content. */
-  pattern?: CSSProperties;
+  /** Decoration layers over the wallpaper, under the screen's content. */
+  pattern?: CSSProperties[];
   children: ReactNode;
 }) {
   const scale = DEVICE_W / geometry.w;
@@ -207,9 +207,15 @@ function Device({
             ...screenShape,
           }}
         >
-          {pattern !== undefined && (
-            <div aria-hidden className="pointer-events-none absolute inset-0" style={pattern} />
-          )}
+          {pattern?.map((layer, index) => (
+            <div
+              // oxlint-disable-next-line no-array-index-key -- fixed layers, never reordered
+              key={index}
+              aria-hidden
+              className="pointer-events-none absolute inset-0"
+              style={layer}
+            />
+          ))}
           <div
             className="relative flex flex-col"
             style={{
@@ -235,14 +241,13 @@ function Device({
 
 /**
  * iOS lock-screen wallpaper, cut from the brand's lime; the inspector's push thumbnail uses the
- * same one. Light runs deep to pale, so the white clock sits on the darkest green and the banner's
- * glass on the brightest. Dark is near-black ink with a lime aurora breaking in from the top
- * corner.
+ * same one. Light is a soft sage into pale lime, quiet enough that the clock reads in dark olive.
+ * Dark is near-black ink with a lime aurora breaking in from the top corner.
  */
 export const IOS_WALLPAPER = {
   light: [
-    'radial-gradient(90% 45% at 100% 100%, rgba(247,254,231,0.9) 0%, rgba(247,254,231,0) 70%)',
-    'linear-gradient(165deg,#3f6212 0%,#65a30d 38%,#a3e635 72%,#d9f99d 100%)',
+    'radial-gradient(110% 55% at 100% 0%, rgba(217,249,157,0.55) 0%, rgba(217,249,157,0) 65%)',
+    'linear-gradient(165deg,#e4ecd2 0%,#eef4de 45%,#f5f9ea 100%)',
   ].join(','),
   dark: [
     'radial-gradient(110% 55% at 100% 0%, rgba(190,242,100,0.55) 0%, rgba(132,204,22,0.16) 40%, rgba(132,204,22,0) 65%)',
@@ -251,14 +256,27 @@ export const IOS_WALLPAPER = {
   ].join(','),
 };
 
+/** Dot ink: lime light on the dark wallpaper, an olive shade on the light one. */
+const dotInk = (dark: boolean) => (dark ? 'rgba(190,242,100,0.28)' : 'rgba(63,98,18,0.2)');
+
+const dotGrid = (ink: string, radius: number): string =>
+  `radial-gradient(circle, ${ink} 0 ${radius}px, transparent ${radius + 0.5}px) 0 0 / 10px 10px`;
+
 /**
- * Send ripples: thin rings spreading out from the corner the wallpaper's light comes from, as a
- * message going out, fading before they reach the far side. Screen pixels, not logical points.
+ * A small patch of dots in the corner the wallpaper's light comes from, the workflow canvas's own
+ * texture, and only there. Two layers on one 10px grid make the transition: fuller dots right in
+ * the corner, finer ones beyond, and both fade out well before the clock. Screen pixels.
  */
-export const ripples = (origin: string, ink: string): CSSProperties => ({
-  background: `repeating-radial-gradient(circle at ${origin}, ${ink} 0 1px, transparent 1px 22px)`,
-  maskImage: `radial-gradient(circle at ${origin}, black 0%, rgba(0,0,0,0.5) 40%, transparent 78%)`,
-});
+export const wallpaperDots = (origin: string, dark: boolean): CSSProperties[] => [
+  {
+    background: dotGrid(dotInk(dark), 0.6),
+    maskImage: `radial-gradient(circle at ${origin}, black 0%, rgba(0,0,0,0.55) 16%, rgba(0,0,0,0.18) 30%, transparent 44%)`,
+  },
+  {
+    background: dotGrid(dotInk(dark), 1.1),
+    maskImage: `radial-gradient(circle at ${origin}, black 0%, rgba(0,0,0,0.4) 12%, transparent 24%)`,
+  },
+];
 
 const IOS_FACE: CSSProperties = {
   fontFamily: "-apple-system, 'SF Pro Text', system-ui, sans-serif",
@@ -332,7 +350,7 @@ function IosDevice({
       overlay={iphoneFrameUrl}
       screenShape={squircle}
       wallpaper={dark ? IOS_WALLPAPER.dark : IOS_WALLPAPER.light}
-      pattern={ripples('100% 0%', dark ? 'rgba(190,242,100,0.16)' : 'rgba(247,254,231,0.22)')}
+      pattern={wallpaperDots('100% 0%', dark)}
     >
       <div className="relative flex min-h-0 flex-1 flex-col" style={IOS_FACE}>
         {/*
@@ -374,7 +392,11 @@ function IosDevice({
         */}
         <div
           className="mt-[76px] shrink-0 text-center"
-          style={{ color: 'rgba(255,255,255,0.95)', textShadow: '0 1px 18px rgba(0,0,0,0.18)' }}
+          style={
+            dark
+              ? { color: 'rgba(255,255,255,0.95)', textShadow: '0 1px 18px rgba(0,0,0,0.18)' }
+              : { color: 'rgba(26,46,5,0.88)' }
+          }
         >
           <div className="text-[22px] leading-[26px] font-medium">Monday, June 9</div>
           <div className="mt-[3px] text-[100px] leading-[100px] font-semibold tracking-[-2px]">
@@ -426,9 +448,9 @@ function AndroidDevice({
       wallpaper={
         dark
           ? 'radial-gradient(100% 50% at 0% 0%, rgba(190,242,100,0.22) 0%, rgba(190,242,100,0) 70%), linear-gradient(170deg,#1a2410 0%,#10150b 58%,#080a06 100%)'
-          : 'linear-gradient(170deg,#d9f99d 0%,#bef264 52%,#ecfccb 100%)'
+          : 'radial-gradient(100% 50% at 0% 0%, rgba(217,249,157,0.5) 0%, rgba(217,249,157,0) 70%), linear-gradient(170deg,#e4ecd2 0%,#eef4de 55%,#f5f9ea 100%)'
       }
-      pattern={ripples('0% 0%', dark ? 'rgba(190,242,100,0.12)' : 'rgba(63,98,18,0.12)')}
+      pattern={wallpaperDots('0% 0%', dark)}
     >
       <div className="flex min-h-0 flex-1 flex-col" style={face}>
         {/* Lock-screen clock: date over the clock, per the kit's templates. */}
