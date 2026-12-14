@@ -87,7 +87,7 @@ const PIXEL: FrameGeometry = {
  */
 const squircle = { cornerShape: 'superellipse(2)' } as CSSProperties;
 
-/** App icon stand-in: initial on a gradient, sized by the caller. */
+/** App icon stand-in: the initial on the brand's lime, sized by the caller. */
 function AppIcon({
   name,
   size,
@@ -104,13 +104,16 @@ function AppIcon({
   return (
     <div
       aria-hidden
-      className={`flex shrink-0 items-center justify-center font-semibold text-white ${className ?? ''}`}
+      className={`flex shrink-0 items-center justify-center font-semibold ${className ?? ''}`}
       style={{
         width: size,
         height: size,
         borderRadius: radius,
         fontSize: size * 0.48,
-        background: 'linear-gradient(135deg,#6366f1 0%,#8b5cf6 55%,#d946ef 100%)',
+        // lime-300 into lime-400, the ink is lime-950: the accent and its on-accent text
+        background: 'linear-gradient(135deg,#d9f99d 0%,#bef264 45%,#a3e635 100%)',
+        color: '#1a2e05',
+        boxShadow: 'inset 0 0 0 0.5px rgba(26,46,5,0.18)',
         ...shape,
       }}
     >
@@ -215,10 +218,22 @@ function Device({
   );
 }
 
-/** iOS lock-screen wallpaper; the inspector's push thumbnail uses the same one. */
+/**
+ * iOS lock-screen wallpaper, cut from the brand's lime; the inspector's push thumbnail uses the
+ * same one. Light runs deep to pale, so the white clock sits on the darkest green and the banner's
+ * glass on the brightest. Dark is near-black ink with a lime aurora breaking in from the top
+ * corner.
+ */
 export const IOS_WALLPAPER = {
-  light: 'linear-gradient(170deg,#a9c4ff 0%,#d5b3f7 52%,#ffc0d3 100%)',
-  dark: 'linear-gradient(170deg,#26355f 0%,#45296b 52%,#131625 100%)',
+  light: [
+    'radial-gradient(90% 45% at 100% 100%, rgba(247,254,231,0.9) 0%, rgba(247,254,231,0) 70%)',
+    'linear-gradient(165deg,#3f6212 0%,#65a30d 38%,#a3e635 72%,#d9f99d 100%)',
+  ].join(','),
+  dark: [
+    'radial-gradient(110% 55% at 100% 0%, rgba(190,242,100,0.55) 0%, rgba(132,204,22,0.16) 40%, rgba(132,204,22,0) 65%)',
+    'radial-gradient(80% 40% at 0% 100%, rgba(163,230,53,0.18) 0%, rgba(163,230,53,0) 70%)',
+    'linear-gradient(170deg,#18210d 0%,#0c1007 55%,#050605 100%)',
+  ].join(','),
 };
 
 const IOS_FACE: CSSProperties = {
@@ -310,7 +325,7 @@ function IosDevice({
               width: 240,
               height: 240,
               background: `radial-gradient(circle, ${
-                dark ? 'rgba(125,110,255,0.4)' : 'rgba(255,255,255,0.75)'
+                dark ? 'rgba(190,242,100,0.34)' : 'rgba(255,255,255,0.75)'
               }, transparent 65%)`,
             }}
           />
@@ -322,7 +337,7 @@ function IosDevice({
               width: 280,
               height: 280,
               background: `radial-gradient(circle, ${
-                dark ? 'rgba(70,150,255,0.32)' : 'rgba(255,170,205,0.7)'
+                dark ? 'rgba(74,222,128,0.22)' : 'rgba(236,252,203,0.85)'
               }, transparent 65%)`,
             }}
           />
@@ -376,7 +391,7 @@ function AndroidDevice({
   const primary = dark ? 'rgba(255,255,255,0.95)' : 'rgba(27,27,31,0.95)';
   const secondary = dark ? 'rgba(255,255,255,0.65)' : 'rgba(68,71,78,0.8)';
   /* Material You: the clock picks up the wallpaper's tone, dark on light. */
-  const clockColor = dark ? 'rgba(255,255,255,0.95)' : 'rgba(28,44,40,0.9)';
+  const clockColor = dark ? 'rgba(236,252,203,0.95)' : 'rgba(26,46,5,0.9)';
   return (
     <Device
       label="Android"
@@ -387,8 +402,8 @@ function AndroidDevice({
       overlayPlacement="screen"
       wallpaper={
         dark
-          ? 'linear-gradient(170deg,#1d2b33 0%,#262040 58%,#0f1317 100%)'
-          : 'linear-gradient(170deg,#b6d2c8 0%,#a3c2b4 55%,#ddd3c0 100%)'
+          ? 'radial-gradient(100% 50% at 0% 0%, rgba(190,242,100,0.22) 0%, rgba(190,242,100,0) 70%), linear-gradient(170deg,#1a2410 0%,#10150b 58%,#080a06 100%)'
+          : 'linear-gradient(170deg,#d9f99d 0%,#bef264 52%,#ecfccb 100%)'
       }
     >
       <div className="flex min-h-0 flex-1 flex-col" style={face}>
