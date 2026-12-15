@@ -1,4 +1,11 @@
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 
 /*
  * The frame is sized to its document and never scrolls itself — the page is
@@ -10,6 +17,10 @@ import { type CSSProperties, useCallback, useEffect, useRef, useState } from 're
  */
 const NO_SCROLL = '<style>html,body{overflow:hidden}</style>';
 
+/** The frame opens on about:blank, which is complete before the email is there. */
+const isParsed = (doc: Document | null | undefined): doc is Document =>
+  doc?.URL === 'about:srcdoc' && doc.readyState !== 'loading';
+
 /**
  * A rendered email in a frame as tall as its document, so long emails scroll in the page — which
  * can pad past the floating toolbar; an iframe scrolling internally cannot.
@@ -19,6 +30,10 @@ const NO_SCROLL = '<style>html,body{overflow:hidden}</style>';
  * invisible, so it never shows at a height that is not the email's. Measured again on `load`
  * (images without a size) and when the width changes (the device toggle). The document itself is
  * not observed: one sized to its viewport would grow with every height set.
+ *
+ * Only the first document is loaded. A later one (other props, the dark toggle) takes the place of
+ * the one shown and is measured before the browser paints: a load per keystroke blanked the email
+ * each time.
  */
 export function EmailFrame({
   title,
@@ -33,6 +48,9 @@ export function EmailFrame({
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
+  /* What the frame loads, and what it shows now. */
+  const [source, setSource] = useState(html);
+  const shown = useRef(html);
 
   const measure = useCallback(() => {
     const frame = ref.current;
@@ -44,18 +62,30 @@ export function EmailFrame({
     if (content > 0) setHeight(content + frame.offsetHeight - frame.clientHeight);
   }, []);
 
-  /* A new document: look each frame until it is parsed. `load` still measures if none comes. */
+  useLayoutEffect(() => {
+    if (html === shown.current) return;
+    shown.current = html;
+    const doc = ref.current?.contentDocument;
+    if (!isParsed(doc)) {
+      setSource(html);
+      return;
+    }
+    const next = new DOMParser().parseFromString(`${html}${NO_SCROLL}`, 'text/html');
+    doc.replaceChild(doc.adoptNode(next.documentElement), doc.documentElement);
+    measure();
+  }, [html, measure]);
+
+  /* A loading document: look each frame until it is parsed. `load` still measures if none comes. */
   useEffect(() => {
     let request = 0;
     const look = () => {
       const doc = ref.current?.contentDocument;
-      /* The frame opens on about:blank, which is complete before the email is there. */
-      if (doc?.URL === 'about:srcdoc' && doc.readyState !== 'loading') measure();
+      if (isParsed(doc)) measure();
       else request = requestAnimationFrame(look);
     };
     request = requestAnimationFrame(look);
     return () => cancelAnimationFrame(request);
-  }, [html, measure]);
+  }, [source, measure]);
 
   useEffect(() => {
     const frame = ref.current;
@@ -74,7 +104,7 @@ export function EmailFrame({
     <iframe
       ref={ref}
       title={title}
-      srcDoc={`${html}${NO_SCROLL}`}
+      srcDoc={`${source}${NO_SCROLL}`}
       /*
        * Same-origin so the document's height is readable; no allow-scripts, so
        * nothing in the email runs — a script in a template would otherwise run

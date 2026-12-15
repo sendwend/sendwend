@@ -64,6 +64,8 @@ export function useEmailPreview(
         return { status: 'invalid', failure: renderFailure(error) };
       }
     },
+    /* The same template with other props keeps its last render up until the new one is ready. */
+    placeholderData: (previous, query) => (query?.queryKey[1] === key ? previous : undefined),
     enabled: mod !== undefined,
     retry: false,
   });

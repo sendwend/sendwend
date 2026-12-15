@@ -184,6 +184,8 @@ function editProps(text: string) {
 }
 
 const frame = () => document.querySelector<HTMLIFrameElement>('iframe');
+/** Whether the email on the stage is dimmed and out of reach, as it is under a failure. */
+const isSetBack = () => frame()?.closest('[inert]') !== null;
 
 describe('email preview validation', () => {
   test("a valid preview renders inside the email's context, with the template's sender", async () => {
@@ -196,7 +198,7 @@ describe('email preview validation', () => {
     expect(screen.getByText('Welcome aboard')).toBeDefined();
   });
 
-  test('invalid in-memory props show the field path and drop the last good render', async () => {
+  test('invalid in-memory props show the field path over the last good render, dimmed', async () => {
     renderHarness('email');
     await waitFor(() => expect(frame()).not.toBeNull());
 
@@ -204,21 +206,33 @@ describe('email preview validation', () => {
 
     expect(await screen.findByRole('alert')).toBeDefined();
     expect(screen.getByText('name')).toBeDefined();
-    expect(frame()).toBeNull();
+    expect(isSetBack()).toBe(true);
 
     editProps('{ "name": "Grace" }');
     await waitFor(() => expect(frame()?.srcdoc).toContain('Hello <!-- -->Grace'));
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(isSetBack()).toBe(false);
   });
 
-  test('text that is not JSON is a failure too, never the previous render', async () => {
+  test('other props keep the same frame on the page', async () => {
+    renderHarness('email');
+    await waitFor(() => expect(frame()).not.toBeNull());
+    const before = frame();
+
+    editProps('{ "name": "Grace" }');
+    expect(frame()).toBe(before);
+    await waitFor(() => expect(frame()?.srcdoc).toContain('Hello <!-- -->Grace'));
+    expect(frame()).toBe(before);
+  });
+
+  test('text that is not JSON is a failure too, never the previous render as if it were this one', async () => {
     renderHarness('email');
     await waitFor(() => expect(frame()).not.toBeNull());
 
     editProps('{ "name": ');
 
     expect((await screen.findByRole('alert')).textContent).toContain('Not valid JSON');
-    expect(frame()).toBeNull();
+    expect(isSetBack()).toBe(true);
   });
 });
 

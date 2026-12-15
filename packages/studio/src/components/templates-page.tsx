@@ -281,6 +281,18 @@ export function TemplatesPage({
   const failure = propsFailure ?? preview.failure;
 
   /*
+   * The email on the stage: this render, or under a failure the last good one of this template,
+   * so that half-typed props neither empty the stage nor move the page.
+   */
+  const [lastGood, setLastGood] = useState<{ for: string; html: string } | undefined>();
+  const good = failure === undefined && error === undefined && !loading ? html : undefined;
+  if (good !== undefined && (lastGood?.for !== activeId || lastGood.html !== good)) {
+    setLastGood({ for: activeId, html: good });
+  }
+  const shownHtml =
+    good ?? (error === undefined && lastGood?.for === activeId ? lastGood.html : undefined);
+
+  /*
    * The notification, from the same validated content a send uses — the props
    * override when there is one, the template's `preview` otherwise.
    */
@@ -470,10 +482,43 @@ export function TemplatesPage({
                       {t('emails.notRegisteredHint', { key: active.key })}
                     </p>
                   </div>
+                ) : shownHtml !== undefined ? (
+                  <div className="relative">
+                    {/* Dimmed under a failure: the last good render, plainly not this one. */}
+                    <div
+                      inert={failure !== undefined}
+                      className={cn('transition-opacity', failure !== undefined && 'opacity-30')}
+                    >
+                      <EmailFrame
+                        /* A frame per template: its height is never the last one's. */
+                        key={activeId}
+                        title={`${active.key} preview`}
+                        html={emailDocument(shownHtml, scheme)}
+                        /*
+                         * Square corners — this box IS the email's viewport, not a
+                         * studio card. Border and fill follow the toolbar's
+                         * light/dark toggle with the stage, not the studio theme.
+                         */
+                        className="mx-auto border"
+                        style={{
+                          borderColor:
+                            scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-300)',
+                          backgroundColor: '#fff',
+                          width: device === 'mobile' ? 375 : '100%',
+                          maxWidth: device === 'mobile' ? 375 : 672,
+                          transform: `scale(${zoom})`,
+                          transformOrigin: 'top center',
+                        }}
+                      />
+                    </div>
+                    {failure !== undefined && (
+                      <div className="absolute inset-x-4 top-4">
+                        <TemplateFailurePanel failure={failure} />
+                      </div>
+                    )}
+                  </div>
                 ) : failure !== undefined ? (
                   <TemplateFailurePanel failure={failure} />
-                ) : loading ? (
-                  <div className="text-center text-sm text-muted">{t('emails.rendering')}</div>
                 ) : error !== undefined ? (
                   <div
                     className="mx-auto max-w-xl rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-300"
@@ -482,27 +527,7 @@ export function TemplatesPage({
                     {error}
                   </div>
                 ) : (
-                  <EmailFrame
-                    /* A frame per template: its height is never the last one's. */
-                    key={activeId}
-                    title={`${active.key} preview`}
-                    html={emailDocument(html ?? '', scheme)}
-                    /*
-                     * Square corners — this box IS the email's viewport, not a
-                     * studio card. Border and fill follow the toolbar's
-                     * light/dark toggle with the stage, not the studio theme.
-                     */
-                    className="mx-auto border"
-                    style={{
-                      borderColor:
-                        scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-300)',
-                      backgroundColor: '#fff',
-                      width: device === 'mobile' ? 375 : '100%',
-                      maxWidth: device === 'mobile' ? 375 : 672,
-                      transform: `scale(${zoom})`,
-                      transformOrigin: 'top center',
-                    }}
-                  />
+                  <div className="text-center text-sm text-muted">{t('emails.rendering')}</div>
                 )}
               </div>
 
@@ -517,10 +542,7 @@ export function TemplatesPage({
                 ? chatReady
                 : isPush
                   ? push !== undefined
-                  : activeEmail !== undefined &&
-                    !loading &&
-                    error === undefined &&
-                    failure === undefined) && (
+                  : activeEmail !== undefined && shownHtml !== undefined) && (
                 <div className="pointer-events-none sticky bottom-0 z-10 flex justify-center pt-2 pb-4">
                   {/* Drawn like the design system's outline Button: a ring, a transparent border, shadow-xs. */}
                   <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-transparent bg-card p-1 shadow-xs ring-1 ring-edge">
