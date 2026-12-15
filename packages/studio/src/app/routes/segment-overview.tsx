@@ -1,20 +1,17 @@
-import { useQuery } from '@tanstack/react-query';
-import { createRoute } from '@tanstack/react-router';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Avatar } from '../../components/avatar';
 import { superellipse } from '../../components/corner-shape';
+import { PeopleList } from '../../components/people-list';
 import { ProfileDrawer } from '../../components/profile-drawer';
 import { SeriesChart } from '../../components/series-chart';
-import type { Profile } from '../../config';
+import type { PeoplePage, Profile } from '../../config';
 import { segmentDetailRoute } from './segments';
 
 const PAGE_SIZE = 25;
 
 const number = (value: number) => value.toLocaleString();
-
-/** ISO timestamp → a date; the clock time is noise in a list this dense. */
-const day = (iso: string | undefined) => (iso === undefined ? '—' : iso.slice(0, 10));
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -35,8 +32,13 @@ function SegmentOverview() {
   const { config } = segmentDetailRoute.useRouteContext();
   const { t } = useTranslation();
 
+  const navigate = useNavigate();
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Profile | undefined>(undefined);
+  const hasMembers = config.stats?.people !== undefined || config.stats?.profiles !== undefined;
+  /* A person's page needs a source that can look them up; without one, the drawer shows what the
+     list already has. */
+  const hasPage = config.stats?.person !== undefined || config.stats?.people !== undefined;
 
   const { data: reports } = useQuery({
     queryKey: ['segment-reports'],
@@ -45,14 +47,18 @@ function SegmentOverview() {
   });
   const report = reports?.find((row) => row.id === id);
 
-  const { data: profilePage, isPending } = useQuery({
-    queryKey: ['segment-profiles', id, page],
-    queryFn: async () =>
-      (await config.stats?.profiles?.(id, { limit: PAGE_SIZE, offset: page * PAGE_SIZE })) ?? {
-        profiles: [],
-        total: 0,
-      },
-    enabled: config.stats?.profiles !== undefined,
+  /* The same people, columns and all, as the People page narrowed to this segment. A source without
+     `people` still lists its members from `profiles`, with nothing in the columns it cannot fill. */
+  const { data: members, isPending } = useQuery({
+    queryKey: ['segment-members', id, page],
+    queryFn: async (): Promise<PeoplePage> => {
+      const query = { limit: PAGE_SIZE, offset: page * PAGE_SIZE };
+      if (config.stats?.people !== undefined) return config.stats.people({ ...query, segment: id });
+      const found = await config.stats?.profiles?.(id, query);
+      return { people: found?.profiles ?? [], total: found?.total ?? 0 };
+    },
+    enabled: hasMembers,
+    placeholderData: keepPreviousData,
   });
 
   const series = report?.series ?? [];
@@ -63,10 +69,9 @@ function SegmentOverview() {
       ? ((last - first) / first) * 100
       : undefined;
 
-  const total = profilePage?.total ?? 0;
-  const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+  const total = members?.total ?? 0;
 
-  if (config.stats?.segments === undefined && config.stats?.profiles === undefined) {
+  if (config.stats?.segments === undefined && !hasMembers) {
     return (
       <div className="flex flex-1 items-center justify-center p-8">
         <div
@@ -105,98 +110,23 @@ function SegmentOverview() {
           )}
         </section>
 
-        {/* No `overflow-hidden`: it would clip the corners for free, but any
-            overflow value turns a card into a scrollport, which is the habit
-            this layout is getting rid of. The last row re-cuts its own. */}
-        <section className="mt-6 rounded-2xl border border-border bg-card" style={superellipse}>
-          <div className="flex items-center justify-between border-b border-border px-5 py-3">
-            <h2 className="text-sm font-semibold">{t('segments.members')}</h2>
-            {total > PAGE_SIZE && (
-              <div className="flex items-center gap-2 text-xs text-muted">
-                <span className="tabular-nums">
-                  {number(page * PAGE_SIZE + 1)}–{number(Math.min((page + 1) * PAGE_SIZE, total))} /{' '}
-                  {number(total)}
-                </span>
-                <button
-                  type="button"
-                  disabled={page === 0}
-                  onClick={() => setPage((current) => current - 1)}
-                  className="rounded px-2 py-1 transition-colors hover:bg-hover disabled:opacity-40"
-                >
-                  {t('common.previous')}
-                </button>
-                <button
-                  type="button"
-                  disabled={page >= lastPage}
-                  onClick={() => setPage((current) => current + 1)}
-                  className="rounded px-2 py-1 transition-colors hover:bg-hover disabled:opacity-40"
-                >
-                  {t('common.next')}
-                </button>
-              </div>
-            )}
+        {hasMembers && (
+          <div className="mt-6">
+            <PeopleList
+              title={t('segments.members')}
+              people={members?.people}
+              total={total}
+              page={page}
+              pageSize={PAGE_SIZE}
+              empty={isPending ? t('common.loading') : t('segments.noProfiles')}
+              onPage={setPage}
+              onOpen={(person) => {
+                if (hasPage) void navigate({ to: '/people/$id', params: { id: person.id } });
+                else setSelected(person);
+              }}
+            />
           </div>
-
-          {isPending ? (
-            <p className="p-5 text-sm text-muted">{t('common.loading')}</p>
-          ) : profilePage === undefined || profilePage.profiles.length === 0 ? (
-            <p className="p-5 text-sm text-muted">{t('segments.noProfiles')}</p>
-          ) : (
-            <table className="w-full table-fixed border-separate border-spacing-0 text-sm">
-              <thead>
-                <tr className="text-left text-xs font-medium text-muted">
-                  <th className="border-b border-border px-5 py-2">{t('profiles.email')}</th>
-                  <th className="w-56 border-b border-border px-5 py-2">
-                    {t('profiles.utmSource')}
-                  </th>
-                  <th className="w-36 border-b border-border px-5 py-2 whitespace-nowrap">
-                    {t('profiles.createdAt')}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {profilePage.profiles.map((profile) => (
-                  <tr
-                    key={profile.id}
-                    onClick={() => setSelected(profile)}
-                    /* The section already draws a rounded edge; a row border on
-                       top of it reads as a doubled line. The hover fill sits on
-                       the cells so the last row's corners can follow the card's
-                       — a row box paints below any cell radius. */
-                    className="cursor-pointer [&>td]:transition-colors last:[&>td]:border-b-0 hover:[&>td]:bg-hover last:[&>td:first-child]:rounded-bl-2xl last:[&>td:last-child]:rounded-br-2xl"
-                    style={superellipse}
-                  >
-                    <td className="border-b border-border px-5 py-2.5" style={superellipse}>
-                      {/* The avatar is fixed-width, so the address does the
-                          truncating — `truncate` on the cell itself would be
-                          undone by the flex row inside it. */}
-                      <div className="flex items-center gap-2.5">
-                        <Avatar
-                          picture={profile.properties?.picture}
-                          label={profile.email ?? profile.id}
-                          size="sm"
-                        />
-                        <span className="truncate">{profile.email ?? '—'}</span>
-                      </div>
-                    </td>
-                    <td className="truncate border-b border-border px-5 py-2.5 font-mono text-sm text-muted">
-                      {/* Out of a dictionary of unknowns, so anything but a string reads as absent. */}
-                      {typeof profile.properties?.utm_source === 'string'
-                        ? profile.properties.utm_source
-                        : '—'}
-                    </td>
-                    <td
-                      className="border-b border-border px-5 py-2.5 whitespace-nowrap text-muted tabular-nums"
-                      style={superellipse}
-                    >
-                      {day(profile.createdAt)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
+        )}
       </div>
 
       <ProfileDrawer profile={selected} onClose={() => setSelected(undefined)} />

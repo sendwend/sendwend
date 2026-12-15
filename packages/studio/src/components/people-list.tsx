@@ -1,0 +1,107 @@
+import { useTranslation } from 'react-i18next';
+import type { Person } from '../config';
+import { Button } from './button';
+import { PersonItem, PersonRow } from './person-item';
+
+interface Props {
+  /** The page being shown; undefined until it is known. */
+  people: readonly Person[] | undefined;
+  /** How many there are over every page. */
+  total: number;
+  /** Zero-based. */
+  page: number;
+  pageSize: number;
+  /** A heading inside the card, where the page's own title does not name the list. */
+  title?: string;
+  /** Shown in place of the rows when there are none: loading, or nobody. */
+  empty: string;
+  onPage: (page: number) => void;
+  onOpen: (person: Person) => void;
+}
+
+/**
+ * A page of people on a card, after Sendwend's console: a table from `md` up, a compact list
+ * on a phone, and the pager under either. The People page and a segment's members are this list.
+ */
+export function PeopleList({
+  people = [],
+  total,
+  page,
+  pageSize,
+  title,
+  empty,
+  onPage,
+  onOpen,
+}: Props) {
+  const { t, i18n } = useTranslation();
+  const number = (value: number) => value.toLocaleString(i18n.language);
+  const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
+  return (
+    <div className="min-w-0 overflow-hidden rounded-2xl border border-transparent bg-card ring-1 ring-edge">
+      {title !== undefined && <h2 className="border-b px-5 py-3 text-sm font-semibold">{title}</h2>}
+      {people.length === 0 ? (
+        <div className="px-5 py-10 text-center text-sm text-secondary">{empty}</div>
+      ) : (
+        <>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-secondary">
+                <tr className="border-b">
+                  <th className="px-5 py-2 font-medium">{t('people.columns.person')}</th>
+                  <th className="px-3 py-2 font-medium">{t('people.columns.lastSeen')}</th>
+                  <th className="px-3 py-2 text-right font-medium">
+                    {t('people.columns.journeys')}
+                  </th>
+                  <th className="px-3 py-2 text-right font-medium">
+                    {t('people.columns.messages')}
+                  </th>
+                  <th className="px-3 py-2 font-medium">{t('people.columns.optedOut')}</th>
+                  <th className="px-5 py-2 font-medium">{t('people.columns.status')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {people.map((person) => (
+                  <PersonRow key={person.id} person={person} onOpen={() => onOpen(person)} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <ul className="divide-y md:hidden">
+            {people.map((person) => (
+              <PersonItem key={person.id} person={person} onOpen={() => onOpen(person)} />
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="flex items-center justify-between gap-3 border-t px-5 py-2.5 text-xs text-secondary">
+        <span className="tabular-nums">
+          {t('people.showing', {
+            from: number(total === 0 ? 0 : page * pageSize + 1),
+            to: number(Math.min((page + 1) * pageSize, total)),
+            total: number(total),
+          })}
+        </span>
+        {total > pageSize && (
+          <div className="flex gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={page === 0}
+              onClick={() => onPage(page - 1)}
+            >
+              {t('common.previous')}
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={page >= lastPage}
+              onClick={() => onPage(page + 1)}
+            >
+              {t('common.next')}
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

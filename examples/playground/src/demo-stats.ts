@@ -394,14 +394,16 @@ const reportFor = (name: string): WorkflowReport => {
 const segmentDates = daysIn(RECENT);
 
 const segmentReportFor = (name: string): SegmentReport => {
-  const base = 400 + pseudoRandom(name, 12_000);
+  /* As many as the demo's people say they are, so a segment's size and its members agree. */
+  const size = PEOPLE.filter((person) => person.segments.includes(name)).length;
   const drift = (pseudoRandom(`${name}:drift`, 60) - 25) / 100;
   const series = segmentDates.map((date, index) => {
-    const progress = index / Math.max(1, segmentDates.length - 1);
+    if (index === segmentDates.length - 1) return size;
+    const progress = index / (segmentDates.length - 1);
     const noise = 0.98 + pseudoRandom(`${name}:${date}`, 5) / 100;
-    return Math.round(base * (1 + drift * progress) * noise);
+    return Math.round(size * (1 - drift * (1 - progress)) * noise);
   });
-  return { id: name, size: series.at(-1) ?? base, series };
+  return { id: name, size, series };
 };
 
 /** A segment is named but has no builder's toIR. */

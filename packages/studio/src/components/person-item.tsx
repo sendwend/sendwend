@@ -200,6 +200,8 @@ function PersonIdentity({
 export function PersonStatus({ person }: { person: Person }) {
   const { t } = useTranslation();
   const messages = person.messages;
+  // A source that only knows their profile cannot say they are idle
+  if (messages === undefined && person.journeys === undefined) return null;
   if (messages !== undefined && messages.sent > 0 && messages.undelivered === messages.sent) {
     return <Badge tone="red">{t('people.status.unreachable')}</Badge>;
   }
