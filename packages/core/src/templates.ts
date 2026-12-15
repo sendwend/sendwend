@@ -85,7 +85,8 @@ export interface EmailTemplate<S extends PropsSchema = PropsSchema, T extends st
   extends TemplateBase<S>, EmailMetadata {
   readonly kind: 'email-template';
   readonly version: 1;
-  readonly subject: string;
+  /** The subject line: as written, or from the parsed props (see `EmailSubject`). */
+  readonly subject: EmailSubject<core.output<S>>;
   /** The subscription topic the email belongs to; null for a transactional email. */
   readonly topic: T | null;
   /** The email body: a component over the parsed props (rendered by `sendwend/react-email`). */
@@ -104,6 +105,13 @@ export interface PushTemplate<
   readonly content: (props: Readonly<core.output<S>>) => PushContent;
 }
 
+/**
+ * An email's subject: a fixed string, or a function of the parsed props — the same props the
+ * component renders with — so it can follow a `locale` prop (or any other) the way the body does.
+ * Synchronous and pure, like a push template's `content`; its result must be a non-empty string.
+ */
+export type EmailSubject<P = Record<string, unknown>> = string | ((props: Readonly<P>) => string);
+
 /** Strips a Promise return out of the accepted callback types: async content is rejected at the type level. */
 export type Sync<T> = T extends Promise<unknown> ? never : T;
 
@@ -114,7 +122,8 @@ export interface EmailTemplateBase<S extends PropsSchema> {
   from: EmailAddress;
   replyTo?: EmailAddress;
   props: S;
-  subject: string;
+  /** A string, or `(props) => string` over the parsed props (see `EmailSubject`). */
+  subject: string | ((props: NoInfer<Readonly<core.output<S>>>) => Sync<string>);
   preview: NoInfer<core.input<S>>;
   component: (props: NoInfer<Readonly<core.output<S>>>) => unknown;
   /** See `TemplateBase.redelivery`: `'resend'` opts the template into at-least-once. */
@@ -187,6 +196,7 @@ function declareEmail<S extends PropsSchema, T extends string>(
   assertDeclaredTopic(definition, where, contract);
   assertSupportedSchema(definition.props, definition.title);
   parsePreview(definition.props, definition.preview, 'email', definition.title);
+  assertEmailSubject(definition, where);
   const { topic, transactional, ...rest } = definition as EmailTemplateBase<S> & {
     topic?: T;
     transactional?: true;
@@ -337,6 +347,52 @@ export function renderPushContent(
     throw new TemplateValidationError('push', template.id, 'content', issuesOf(result.error));
   }
   return result.data;
+}
+
+/**
+ * The subject an email is sent with, from props already parsed against the template's schema:
+ * the string as written, or the function's result. A function that returns anything but a
+ * non-empty string throws `TemplateValidationError` (`phase: 'content'`).
+ */
+export function renderEmailSubject<P>(
+  template: { readonly id: string; readonly subject: EmailSubject<P> },
+  parsed: P
+): string {
+  const { subject } = template;
+  if (typeof subject === 'string') return subject;
+  const output: unknown = subject(parsed);
+  if (typeof output !== 'string' || output.trim() === '') {
+    throw new TemplateValidationError('email', template.id, 'content', [
+      {
+        path: 'subject',
+        message:
+          typeof output === 'string'
+            ? 'subject() returned an empty string'
+            : `subject() must return a string, got ${output instanceof Promise ? 'a Promise' : typeof output}`,
+      },
+    ]);
+  }
+  return output;
+}
+
+/** A declared subject is a non-empty string, or a function that gives one for the preview props. */
+function assertEmailSubject(
+  definition: { id: string; subject: unknown; props: PropsSchema; preview: unknown },
+  where: string
+): void {
+  const { subject } = definition;
+  if (typeof subject === 'string') {
+    if (subject.trim() === '')
+      throw new TypeError(`${where}: 'subject' must be a non-empty string`);
+    return;
+  }
+  if (typeof subject !== 'function') {
+    throw new TypeError(`${where}: 'subject' must be a string or a function of the props`);
+  }
+  renderEmailSubject(
+    definition as { id: string; subject: EmailSubject },
+    z.parse(definition.props, definition.preview) as Record<string, unknown>
+  );
 }
 
 export function parsePreview(

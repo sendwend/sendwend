@@ -9,6 +9,7 @@ import {
   indexTemplates,
   lookupTemplate,
   parseTemplateProps,
+  renderEmailSubject,
 } from './templates';
 
 /**
@@ -24,7 +25,8 @@ import {
  * and the copy's message id, when the sender has one), so hooks and context
  * work and a layout's `useEmailContext()` reads the unsubscribe and
  * preferences links the email is sent with; the render returns that metadata
- * with the subject and HTML, for the sender. Rendering
+ * with the subject (the template's string, or its `subject(props)` over the same parsed props)
+ * and HTML, for the sender. Rendering
  * streams and waits for every Suspense boundary (`allReady`) — react-email's
  * `<Tailwind>` suspends while it compiles the classes, which synchronous
  * static markup cannot wait for — then prepends the XHTML doctype react-email
@@ -43,13 +45,14 @@ export function registryRenderer(
   return async (id, props, options) => {
     const template = lookupTemplate(index, 'email', id);
     const parsed = parseTemplateProps(template, props);
+    const subject = renderEmailSubject(template, parsed);
     const email = resolveEmail(template, config, options);
     const element = createElement(
       EmailProvider,
       { email },
       createElement(template.component as ComponentType<object>, parsed)
     );
-    return { ...email, subject: template.subject, html: DOCTYPE + (await renderToHtml(element)) };
+    return { ...email, subject, html: DOCTYPE + (await renderToHtml(element)) };
   };
 }
 

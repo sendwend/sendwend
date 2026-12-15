@@ -319,13 +319,22 @@ export function TemplatesPage({
    * The email on the stage: this render, or under a failure the last good one of this template,
    * so that half-typed props neither empty the stage nor move the page.
    */
-  const [lastGood, setLastGood] = useState<{ for: string; html: string } | undefined>();
+  const [lastGood, setLastGood] = useState<
+    { for: string; html: string; subject: string | undefined } | undefined
+  >();
   const good = failure === undefined && error === undefined && !loading ? html : undefined;
-  if (good !== undefined && (lastGood?.for !== activeId || lastGood.html !== good)) {
-    setLastGood({ for: activeId, html: good });
+  if (
+    good !== undefined &&
+    (lastGood?.for !== activeId || lastGood.html !== good || lastGood.subject !== subject)
+  ) {
+    setLastGood({ for: activeId, html: good, subject });
   }
   const shownHtml =
     good ?? (error === undefined && lastGood?.for === activeId ? lastGood.html : undefined);
+  /* A subject made from the props has none to show until a render gives one. */
+  const fixedSubject = typeof activeEmail?.subject === 'string' ? activeEmail.subject : undefined;
+  const shownSubject =
+    subject ?? (lastGood?.for === activeId ? lastGood.subject : undefined) ?? fixedSubject ?? '—';
 
   /*
    * Every other channel's content is data, from the same checked path a send uses — the props
@@ -398,7 +407,7 @@ export function TemplatesPage({
                             {formatEmailAddress(resolved.replyTo)}
                           </Field>
                         )}
-                        <Field label={t('emails.subject')}>{subject ?? activeEmail.subject}</Field>
+                        <Field label={t('emails.subject')}>{shownSubject}</Field>
                         <Field label={t('emails.unsubscribeUrl')}>
                           {resolved.unsubscribeUrl ?? t('common.none')}
                         </Field>

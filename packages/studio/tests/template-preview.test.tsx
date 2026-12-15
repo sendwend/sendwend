@@ -296,3 +296,28 @@ describe('typing in the props editor', () => {
     expect(screen.getAllByText('Still there, Ada?').length).toBeGreaterThan(0);
   });
 });
+
+test('a template with a locale prop follows it: the subject and the body', async () => {
+  const localized = emailTemplate({
+    id: 'welcome',
+    transactional: true,
+    from: { email: 'hello@acme.io', name: 'Acme' },
+    title: 'Welcome',
+    props: z.strictObject({ name: z.string(), locale: z.enum(['en-US', 'zh-CN']) }),
+    subject: ({ name, locale }) => (locale === 'zh-CN' ? `${name}，欢迎加入` : `Welcome, ${name}`),
+    preview: { name: 'Ada', locale: 'en-US' },
+    component: ({ locale }) => <p>{locale === 'zh-CN' ? '开始使用' : 'Get started'}</p>,
+  });
+  renderHarness('email', { welcome: localized });
+  await waitFor(() => expect(frame()?.srcdoc).toContain('Get started'));
+  expect(screen.getByText('Welcome, Ada')).toBeDefined();
+
+  editProps('{ "name": "Ada", "locale": "zh-CN" }');
+  await waitFor(() => expect(frame()?.srcdoc).toContain('开始使用'));
+  expect(screen.getByText('Ada，欢迎加入')).toBeDefined();
+
+  // One it does not have is refused by name, over the last good render
+  editProps('{ "name": "Ada", "locale": "fr" }');
+  expect((await screen.findByRole('alert')).textContent).toContain('locale');
+  expect(screen.getByText('Ada，欢迎加入')).toBeDefined();
+});

@@ -11,6 +11,7 @@ import {
   TemplateValidationError,
   parseTemplateProps,
   renderDiscordContent,
+  renderEmailSubject,
   renderPushContent,
   renderSlackContent,
 } from 'sendwend';
@@ -128,7 +129,7 @@ export function prepareEmail(entry: EmailTemplate, props?: Props): EmailPreparat
       email: {
         component: entry.component as ComponentType<Props>,
         props: parsed,
-        subject: entry.subject,
+        subject: renderEmailSubject(entry, parsed),
       },
     };
   } catch (error) {

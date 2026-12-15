@@ -669,6 +669,31 @@ export default emailTemplate({
 });
 ```
 
+`subject` is a string, or a function of the parsed props — the same props the
+component renders with — for a subject that follows the recipient's language
+(or names them). Map the profile's locale into a prop in the workflow, and the
+subject and body read it alike:
+
+```ts
+export default emailTemplate({
+  id: 'welcome',
+  transactional: true,
+  from: 'noreply@acme.test',
+  title: 'Welcome',
+  props: strictObject({ name: string(), locale: _enum(['en-US', 'zh-CN']) }),
+  subject: ({ name, locale }) => (locale === 'zh-CN' ? `${name}，欢迎加入` : `Welcome, ${name}`),
+  preview: { name: 'John Doe', locale: 'en-US' },
+  component: ({ name, locale }) => <Welcome name={name} locale={locale} />,
+});
+
+// in the workflow: .email(welcome, { name: u.name, locale: u.locale })
+```
+
+Like a push template's `content`, it is synchronous and pure, runs where the
+email renders (never in the IR), and must return a non-empty string: the
+declaration checks it against `preview`, and a send whose props make it empty
+fails validation.
+
 Every template is one of two kinds, by type: a **topic** email names one of the
 contract's `subscriptions.topics`, and a **transactional** email says
 `transactional: true` (and takes no `unsubscribeUrl`). The kind decides what

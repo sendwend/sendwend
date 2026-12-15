@@ -1,6 +1,7 @@
 import { Bell, type LucideIcon, Mail, MessageCircle, MessagesSquare } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { EmailTemplate } from 'sendwend';
 import { Badge } from '../components/badge';
 import { superellipse } from '../components/corner-shape';
 import { DiscordPreview } from '../components/discord-preview';
@@ -16,6 +17,7 @@ import {
   type TemplateEntry,
   formatIssues,
   lookupTemplate,
+  prepareEmail,
   resolveDiscord,
   resolvePush,
   resolveSlack,
@@ -198,6 +200,12 @@ function Face({
   }
 }
 
+/** The subject its own `preview` props give it; one that refuses them says why in its window. */
+function previewSubject(template: EmailTemplate): string | undefined {
+  const prepared = prepareEmail(template);
+  return prepared.ok ? prepared.email.subject : undefined;
+}
+
 function TemplateCard({
   item,
   config,
@@ -213,7 +221,8 @@ function TemplateCard({
   const { ref, width, near } = useWindow();
   const Icon = TEMPLATE_TYPE_ICON[item.type];
   const { found } = item;
-  const detail = item.description ?? (found?.channel === 'email' ? found.entry.subject : undefined);
+  const detail =
+    item.description ?? (found?.channel === 'email' ? previewSubject(found.entry) : undefined);
   return (
     <div
       className={cn(
