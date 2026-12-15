@@ -2,7 +2,17 @@ import type { QueryClient } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import type { i18n as I18n } from 'i18next';
-import { Home, LayoutTemplate, Menu, Settings, Shapes, Users, Workflow } from 'lucide-react';
+import {
+  Home,
+  LayoutTemplate,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  Shapes,
+  Users,
+  Workflow,
+} from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { superellipse } from '../../components/corner-shape';
@@ -14,7 +24,7 @@ import { ToastProvider } from '../integrations/toast/toast-provider';
 import { PageChromeProvider, useBarSlotRef } from '../page-chrome';
 
 /**
- * Shell: one full-height sidebar down the left, carrying the brand and its own collapse button,
+ * Shell: one full-height sidebar down the left, carrying the brand, the pages and its own collapse button,
  * and the page to its right. No bar runs across the top: every page draws one title row
  * (PageHeader), so they all read the same way. Only a phone has a bar, for the menu button.
  *
@@ -176,15 +186,32 @@ function Shell() {
           collapsed ? 'w-16' : 'w-64'
         )}
       >
-        <Brand
-          collapsed={collapsed}
-          toggle={{ label: t(collapsed ? 'nav.expand' : 'nav.collapse'), onClick: toggle }}
-        />
+        <Brand collapsed={collapsed} />
 
         <nav className="flex flex-col gap-0.5 px-3">{NAV.map(railLink)}</nav>
 
-        {/* Pinned to the foot of the rail: the open-source repo, one click from a star. */}
+        {/* Pinned to the foot of the rail: its own collapse button, in one place and in sight in
+            both states (tucked behind the logo, a shut rail looked like it could not be opened),
+            then the open-source repo, one click from a star. */}
         <div className="mt-auto flex flex-col gap-0.5 px-3 pb-4">
+          <button
+            type="button"
+            onClick={toggle}
+            aria-expanded={!collapsed}
+            aria-label={t(collapsed ? 'nav.expand' : 'nav.collapse')}
+            title={collapsed ? t('nav.expand') : undefined}
+            className={clsx(
+              itemClass,
+              'outline-none focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30'
+            )}
+          >
+            {collapsed ? (
+              <PanelLeftOpen className="size-4 shrink-0" strokeWidth={2} />
+            ) : (
+              <PanelLeftClose className="size-4 shrink-0" strokeWidth={2} />
+            )}
+            {!collapsed && t('nav.collapse')}
+          </button>
           <GitHubStar collapsed={collapsed} />
         </div>
       </aside>
