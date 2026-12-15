@@ -1,15 +1,9 @@
 import { createRoute, useNavigate } from '@tanstack/react-router';
-import {
-  Bell,
-  LayoutTemplate,
-  type LucideIcon,
-  Mail,
-  MessageCircle,
-  MessagesSquare,
-} from 'lucide-react';
+import { LayoutGrid, LayoutTemplate, List, type LucideIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EmailList, type EmailListItem } from '../../components/email-list';
+import { EmailList } from '../../components/email-list';
+import { IconSwitch } from '../../components/icon-switch';
 import { SearchInput } from '../../components/input/search-input';
 import { Select } from '../../components/select';
 import { collectTemplates } from '../../components/template-refs';
@@ -19,6 +13,12 @@ import { type Props, lookupTemplate } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
+import {
+  TEMPLATE_TYPES,
+  TEMPLATE_TYPE_ICON,
+  TemplateCards,
+  templateItems,
+} from '../template-cards';
 import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
 
@@ -26,15 +26,15 @@ import { Route as rootRoute } from './__root';
 
 /** The type filter's value for "every type"; channels never start with a colon. */
 const ALL_TYPES = ':all';
-/** Template types in the filter's order; a reference without a channel is an email. */
-const TYPES = ['email', 'push', 'slack', 'discord'] as const;
-/** The same glyph per type as the list's rows. */
-const TYPE_ICON: Record<(typeof TYPES)[number], LucideIcon> = {
-  email: Mail,
-  push: Bell,
-  slack: MessagesSquare,
-  discord: MessageCircle,
-};
+/** The list by default: more templates at a glance. The grid shows what each one sends. */
+const VIEWS = ['list', 'grid'] as const;
+type View = (typeof VIEWS)[number];
+const VIEW_ICON: Record<View, LucideIcon> = { list: List, grid: LayoutGrid };
+const VIEW_KEY = 'sendwend-studio-templates-view';
+
+function storedView(): View {
+  return VIEWS.find((view) => view === localStorage.getItem(VIEW_KEY)) ?? 'list';
+}
 
 function EmailsIndex() {
   const { config } = emailsIndexRoute.useRouteContext();
@@ -42,34 +42,20 @@ function EmailsIndex() {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [type, setType] = useState(ALL_TYPES);
+  const { resolved } = useTheme();
+  const [view, setView] = useState(storedView);
 
-  const items = useMemo(() => {
-    const refs = collectTemplates(Object.values(config.workflows), config);
-    return refs.map((ref) => {
-      // Each channel reads its own registry — a push key is registered in `pushes`,
-      // a chat key in the registry named after its client
-      const found = lookupTemplate(config, ref.channel, ref.key);
-      const labels = { name: found?.entry.title, description: found?.entry.description };
-      const item: EmailListItem = {
-        key: ref.key,
-        channel: ref.channel,
-        registered: found !== undefined,
-      };
-      if (labels.name !== undefined) item.name = labels.name;
-      if (labels.description !== undefined) item.description = labels.description;
-      return item;
-    });
-  }, [config]);
+  const items = useMemo(() => templateItems(config), [config]);
 
   /* The channels this project's templates use, in a fixed order, for the type filter. */
   const typeOptions = useMemo(() => {
-    const present = new Set(items.map((item) => item.channel ?? 'email'));
+    const present = new Set(items.map((item) => item.type));
     return [
       { value: ALL_TYPES, label: t('emails.types.all'), icon: LayoutTemplate },
-      ...TYPES.filter((channel) => present.has(channel)).map((channel) => ({
+      ...TEMPLATE_TYPES.filter((channel) => present.has(channel)).map((channel) => ({
         value: channel,
         label: t(`emails.types.${channel}`),
-        icon: TYPE_ICON[channel],
+        icon: TEMPLATE_TYPE_ICON[channel],
       })),
     ];
   }, [items, t]);
@@ -78,9 +64,11 @@ function EmailsIndex() {
   const matches = useSearch(config.stats, 'templates', query);
   const filtered = items.filter(
     (item) =>
-      (type === ALL_TYPES || (item.channel ?? 'email') === type) &&
-      matches(item.key, item.name, item.description)
+      (type === ALL_TYPES || item.type === type) && matches(item.key, item.name, item.description)
   );
+
+  const open = (key: string, channel: string | undefined) =>
+    void navigate({ to: '/templates/$key', params: { key }, search: { channel } });
 
   if (items.length === 0) {
     return (
@@ -108,6 +96,21 @@ function EmailsIndex() {
           onChange={(event) => setQuery(event.target.value)}
         />
         <Select className="sm:w-56" options={typeOptions} value={type} onChange={setType} />
+        <IconSwitch
+          size="md"
+          className="max-sm:self-end"
+          label={t('emails.views.label')}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            localStorage.setItem(VIEW_KEY, next);
+          }}
+          options={VIEWS.map((value) => ({
+            value,
+            label: t(`emails.views.${value}`),
+            icon: VIEW_ICON[value],
+          }))}
+        />
       </PageHeader>
       <div className="px-6 pb-6">
         {filtered.length === 0 ? (
@@ -116,13 +119,15 @@ function EmailsIndex() {
               ? t('emails.noneOfType')
               : t('emails.noMatches', { query: query.trim() })}
           </div>
-        ) : (
-          <EmailList
+        ) : view === 'grid' ? (
+          <TemplateCards
             items={filtered}
-            onOpen={(key, channel) =>
-              void navigate({ to: '/templates/$key', params: { key }, search: { channel } })
-            }
+            config={config}
+            scheme={resolved}
+            onOpen={(item) => open(item.key, item.channel)}
           />
+        ) : (
+          <EmailList items={filtered} onOpen={open} />
         )}
       </div>
     </div>

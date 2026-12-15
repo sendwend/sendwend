@@ -26,6 +26,45 @@ export interface PushThumbnailProps {
   onOpen: () => void;
 }
 
+/** The banner on its wallpaper, filling the box it is given. */
+export function PushFace({
+  appName,
+  title,
+  body,
+  scheme,
+}: Pick<PushThumbnailProps, 'appName' | 'title' | 'body' | 'scheme'>) {
+  const dark = scheme === 'dark';
+  return (
+    <div
+      className="relative flex h-full items-center"
+      style={{ background: dark ? IOS_WALLPAPER.dark : IOS_WALLPAPER.light }}
+    >
+      {wallpaperDots('100% 0%', dark).map((layer, index) => (
+        <div
+          // oxlint-disable-next-line no-array-index-key -- fixed layers, never reordered
+          key={index}
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={layer}
+        />
+      ))}
+      {/* Light behind the glass, so the banner's blur has something to smear. */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background: dark
+            ? 'radial-gradient(circle at 20% 30%, rgba(190,242,100,0.34), transparent 45%), radial-gradient(circle at 85% 80%, rgba(74,222,128,0.22), transparent 45%)'
+            : 'radial-gradient(circle at 20% 30%, rgba(163,230,53,0.38), transparent 45%), radial-gradient(circle at 85% 80%, rgba(132,204,22,0.26), transparent 45%)',
+        }}
+      />
+      <div className="relative w-full px-[12px]" style={{ zoom: BANNER_ZOOM }}>
+        <IosBanner appName={appName} title={title} body={body} dark={dark} />
+      </div>
+    </div>
+  );
+}
+
 /**
  * A push at postage-stamp size: the iOS banner on its wallpaper, nothing else.
  * The full page draws both platforms' lock screens; at this size the phone
@@ -41,44 +80,16 @@ export function PushThumbnail({
   onOpen,
 }: PushThumbnailProps) {
   const { t } = useTranslation();
-  const dark = scheme === 'dark';
   /* A refused template draws no banner: there is no notification to show. */
   const drawn = registered && error === undefined;
   return (
-    <ThumbnailWindow
-      className={drawn ? 'relative flex items-center' : undefined}
-      style={drawn ? { background: dark ? IOS_WALLPAPER.dark : IOS_WALLPAPER.light } : {}}
-      onOpen={registered ? onOpen : undefined}
-    >
+    <ThumbnailWindow onOpen={registered ? onOpen : undefined}>
       {error !== undefined && registered ? (
         <ThumbnailStatus tone="error">
           <span className="whitespace-pre-line">{error}</span>
         </ThumbnailStatus>
       ) : drawn ? (
-        <>
-          {wallpaperDots('100% 0%', dark).map((layer, index) => (
-            <div
-              // oxlint-disable-next-line no-array-index-key -- fixed layers, never reordered
-              key={index}
-              aria-hidden
-              className="pointer-events-none absolute inset-0"
-              style={layer}
-            />
-          ))}
-          {/* Light behind the glass, so the banner's blur has something to smear. */}
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background: dark
-                ? 'radial-gradient(circle at 20% 30%, rgba(190,242,100,0.34), transparent 45%), radial-gradient(circle at 85% 80%, rgba(74,222,128,0.22), transparent 45%)'
-                : 'radial-gradient(circle at 20% 30%, rgba(163,230,53,0.38), transparent 45%), radial-gradient(circle at 85% 80%, rgba(132,204,22,0.26), transparent 45%)',
-            }}
-          />
-          <div className="relative w-full px-[12px]" style={{ zoom: BANNER_ZOOM }}>
-            <IosBanner appName={appName} title={title} body={body} dark={dark} />
-          </div>
-        </>
+        <PushFace appName={appName} title={title} body={body} scheme={scheme} />
       ) : (
         <ThumbnailStatus>{t('emails.pushNotRegistered')}</ThumbnailStatus>
       )}

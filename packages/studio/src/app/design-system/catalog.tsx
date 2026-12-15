@@ -6,7 +6,7 @@ import { Button, type Size } from '../../components/button';
 import { DateRangePicker, lastDays } from '../../components/date-range';
 import { DiscordPreview } from '../../components/discord-preview';
 import { Dropdown } from '../../components/dropdown';
-import { EmailList, type EmailListItem } from '../../components/email-list';
+import { EmailList } from '../../components/email-list';
 import { Flag } from '../../components/flag';
 import { Input } from '../../components/input';
 import { SearchInput } from '../../components/input/search-input';
@@ -22,13 +22,13 @@ import { SlackPreview } from '../../components/slack-preview';
 import { Sparkline } from '../../components/sparkline';
 import { Switch } from '../../components/switch';
 import { TabList } from '../../components/tabs/tab-list';
-import { collectTemplates } from '../../components/template-refs';
 import { Textarea } from '../../components/textarea';
 import { WorkflowCanvas } from '../../components/workflow-canvas';
 import { WorkflowList } from '../../components/workflow-list';
 import type { ResolvedStudioConfig, SegmentReport, WorkflowReport } from '../../config';
-import { lookupTemplate } from '../../utils/template-content';
+import { useTheme } from '../integrations/theme/root-provider';
 import { collectSegments } from '../routes/segments';
+import { TemplateCards, templateItems } from '../template-cards';
 import { CopyDark } from './state';
 
 /*
@@ -421,22 +421,15 @@ function Segments({ samples }: { samples: Samples }) {
   );
 }
 
-function Templates({ samples }: { samples: Samples }) {
-  const items = useMemo(() => {
-    const { config } = samples;
-    return collectTemplates(Object.values(config.workflows), config).map((ref) => {
-      const found = lookupTemplate(config, ref.channel, ref.key);
-      const item: EmailListItem = {
-        key: ref.key,
-        channel: ref.channel,
-        registered: found !== undefined,
-      };
-      if (found?.entry.title !== undefined) item.name = found.entry.title;
-      if (found?.entry.description !== undefined) item.description = found.entry.description;
-      return item;
-    });
-  }, [samples]);
+function Templates({ samples, cards = false }: { samples: Samples; cards?: boolean }) {
+  const { resolved } = useTheme();
+  const items = useMemo(() => templateItems(samples.config), [samples]);
   if (items.length === 0) return <Empty>This project has no templates.</Empty>;
+  if (cards) {
+    return (
+      <TemplateCards items={items} config={samples.config} scheme={resolved} onOpen={() => {}} />
+    );
+  }
   return <EmailList items={items} onOpen={() => {}} />;
 }
 
@@ -643,6 +636,16 @@ export const ENTRIES: Entry[] = [
     usedIn: '/templates',
     frame: 'page',
     render: (samples) => <Templates samples={samples} />,
+  },
+  {
+    slug: 'template-cards',
+    title: 'Template cards',
+    area: 'Lists',
+    summary: 'The same templates, each as the message it sends.',
+    files: ['packages/studio/src/app/template-cards.tsx'],
+    usedIn: '/templates, the grid view',
+    frame: 'page',
+    render: (samples) => <Templates samples={samples} cards />,
   },
   {
     slug: 'workflow-canvas',

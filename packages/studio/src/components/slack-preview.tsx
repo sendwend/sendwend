@@ -129,14 +129,14 @@ export function SlackPreview({ message, appName, scheme, zoom }: SlackPreviewPro
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex items-baseline gap-1.5">
-            <span className="font-black">{name}</span>
+            <span className="min-w-0 truncate font-black">{name}</span>
             <span
-              className="rounded-[3px] px-1 text-[10px] font-bold"
+              className="shrink-0 rounded-[3px] px-1 text-[10px] font-bold"
               style={{ background: colors.badge, color: colors.muted }}
             >
               APP
             </span>
-            <span className="text-xs" style={{ color: colors.muted }}>
+            <span className="shrink-0 text-xs" style={{ color: colors.muted }}>
               {t('emails.chatNow')}
             </span>
           </div>

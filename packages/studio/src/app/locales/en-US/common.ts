@@ -300,6 +300,7 @@ export default {
     noneOfType: 'No templates of this type.',
     types: { all: 'All types', email: 'Email', push: 'Push', slack: 'Slack', discord: 'Discord' },
     noMatches: 'No templates match “{{query}}”',
+    views: { label: 'View', list: 'List', grid: 'Grid' },
     ready: 'Ready',
     tabs: { preview: 'Preview' },
     previewLight: 'Light mode',

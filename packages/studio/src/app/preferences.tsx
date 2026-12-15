@@ -1,7 +1,7 @@
 import { ChevronsUpDown, Languages, Monitor, Moon, Sun, SunMoon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { IconSwitch } from '../components/icon-switch';
 import { Menu } from '../components/menu';
-import { cn } from '../utils/cn';
 import { languageNames, supportedLngs } from './integrations/i18n/root-provider';
 import { type Theme, themes, useTheme } from './integrations/theme/root-provider';
 
@@ -81,36 +81,16 @@ export function Preferences({ collapsed = false }: { collapsed?: boolean }) {
       <div className="flex h-9 items-center gap-2.5 pr-1 pl-2.5 text-sm font-medium text-secondary">
         <SunMoon className="size-4 shrink-0" strokeWidth={2} aria-hidden />
         <span className="min-w-0 flex-1 truncate">{t('preferences.theme')}</span>
-        <div
-          role="radiogroup"
-          aria-label={t('preferences.theme')}
-          className="flex shrink-0 gap-0.5 rounded-lg bg-selected p-0.5"
-        >
-          {themes.map((option) => {
-            const Icon = THEME_ICON[option];
-            const label = t(`preferences.themes.${option}`);
-            return (
-              <button
-                key={option}
-                type="button"
-                role="radio"
-                aria-checked={option === theme}
-                aria-label={label}
-                title={label}
-                onClick={() => setTheme(option)}
-                className={cn(
-                  'flex size-7 items-center justify-center rounded-md border border-transparent transition-colors',
-                  'outline-none focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30',
-                  option === theme
-                    ? 'bg-card text-primary shadow-xs ring-1 ring-edge'
-                    : 'text-secondary hover:text-primary'
-                )}
-              >
-                <Icon size={16} strokeWidth={2} aria-hidden />
-              </button>
-            );
-          })}
-        </div>
+        <IconSwitch
+          label={t('preferences.theme')}
+          value={theme}
+          onChange={setTheme}
+          options={themes.map((option) => ({
+            value: option,
+            label: t(`preferences.themes.${option}`),
+            icon: THEME_ICON[option],
+          }))}
+        />
       </div>
       {languageMenu}
     </>

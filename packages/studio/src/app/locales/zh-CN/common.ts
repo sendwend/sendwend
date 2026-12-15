@@ -294,6 +294,7 @@ export default {
     noneOfType: '没有这种类型的模板。',
     types: { all: '全部类型', email: '邮件', push: '推送', slack: 'Slack', discord: 'Discord' },
     noMatches: '没有匹配“{{query}}”的模板',
+    views: { label: '视图', list: '列表', grid: '网格' },
     ready: '已就绪',
     tabs: { preview: '预览' },
     previewLight: '浅色模式',
