@@ -163,8 +163,9 @@ function PersonPage() {
                 </div>
                 {timeline !== undefined && <Timeline items={timeline} />}
               </div>
-              {/* The profile in a side column: compact, collapsible groups, as in the drawer. */}
-              <Card className="px-4 pb-2 sm:px-5 [&>section:first-child]:border-t-0">
+              {/* The profile in a side column: compact, collapsible groups, as in the drawer, and
+                  only as tall as they are: the grid would stretch it along the whole timeline. */}
+              <Card className="self-start px-4 pb-2 sm:px-5 [&>section:first-child]:border-t-0">
                 <ProfileSections profile={person} />
               </Card>
             </div>
