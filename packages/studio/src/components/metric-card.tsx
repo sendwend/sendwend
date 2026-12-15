@@ -204,7 +204,7 @@ export function MetricCard({
         <h3 className="text-sm font-medium">{label}</h3>
       </div>
 
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 py-3">
         <span className="text-2xl font-semibold tracking-tight tabular-nums">{value}</span>
         {delta !== undefined && DeltaIcon !== undefined && (
           <span
@@ -219,8 +219,9 @@ export function MetricCard({
         )}
       </div>
 
+      {/* On the card's floor: a neighbour whose delta wraps makes the whole row taller. */}
       <div
-        className="relative mt-3"
+        className="relative mt-auto"
         onPointerMove={trackPointer}
         onPointerLeave={() => setActive(null)}
       >
