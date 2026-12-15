@@ -158,7 +158,7 @@ function PreviewPropsEditor({
   const [draft, setDraft] = useState<string | undefined>(undefined);
   const text = draft ?? JSON.stringify(initial, null, 2);
   return (
-    <div className="border-b border-border bg-card px-6 py-4">
+    <div className="min-w-0 flex-1 px-6 py-4">
       <div className="flex items-center justify-between">
         <label htmlFor="preview-props" className="text-sm text-muted">
           {t('emails.previewProps')}
@@ -338,55 +338,59 @@ export function TemplatesPage({
             {/*
               The envelope: one face, one size, roomy rows — a read-only
               summary reads better as a calm table. Every email goes out with
-              the project's envelope; a push's "envelope" is its content.
+              the project's envelope; a push's "envelope" is its content, and
+              its column stays while the props are invalid, so the editor beside
+              it keeps its width under the caret.
             */}
-            {((isEmail && activeEmail !== undefined) || push !== undefined) && (
-              <div className="border-b border-border bg-card px-6 py-4">
-                <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-2.5 text-sm">
-                  {isEmail && activeEmail !== undefined && resolved !== undefined && (
-                    <>
-                      <Field label={t('emails.from')}>{formatEmailAddress(resolved.from)}</Field>
-                      {resolved.replyTo !== undefined && (
-                        <Field label={t('emails.replyTo')}>
-                          {formatEmailAddress(resolved.replyTo)}
+            <div className="flex flex-col divide-y divide-border border-b border-border bg-card empty:hidden lg:flex-row lg:divide-x lg:divide-y-0">
+              {(activeEmail !== undefined || activePush !== undefined) && (
+                <div className="min-w-0 flex-1 px-6 py-4">
+                  <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-2.5 text-sm">
+                    {isEmail && activeEmail !== undefined && resolved !== undefined && (
+                      <>
+                        <Field label={t('emails.from')}>{formatEmailAddress(resolved.from)}</Field>
+                        {resolved.replyTo !== undefined && (
+                          <Field label={t('emails.replyTo')}>
+                            {formatEmailAddress(resolved.replyTo)}
+                          </Field>
+                        )}
+                        <Field label={t('emails.subject')}>{subject ?? activeEmail.subject}</Field>
+                        <Field label={t('emails.unsubscribeUrl')}>
+                          {resolved.unsubscribeUrl ?? t('common.none')}
                         </Field>
-                      )}
-                      <Field label={t('emails.subject')}>{subject ?? activeEmail.subject}</Field>
-                      <Field label={t('emails.unsubscribeUrl')}>
-                        {resolved.unsubscribeUrl ?? t('common.none')}
-                      </Field>
-                    </>
-                  )}
-                  {push !== undefined && (
-                    <>
-                      <Field label={t('emails.contentTitle')}>{push.title}</Field>
-                      <Field label={t('emails.contentBody')}>{push.body}</Field>
-                      {push.image !== undefined && (
-                        <Field label={t('emails.contentImage')}>{push.image}</Field>
-                      )}
-                    </>
-                  )}
-                </dl>
-              </div>
-            )}
+                      </>
+                    )}
+                    {push !== undefined && (
+                      <>
+                        <Field label={t('emails.contentTitle')}>{push.title}</Field>
+                        <Field label={t('emails.contentBody')}>{push.body}</Field>
+                        {push.image !== undefined && (
+                          <Field label={t('emails.contentImage')}>{push.image}</Field>
+                        )}
+                      </>
+                    )}
+                  </dl>
+                </div>
+              )}
 
-            {onPreviewPropsChange !== undefined && editedEntry !== undefined && (
-              <PreviewPropsEditor
-                /* A fresh editor per template only: the key must not change while someone types. */
-                key={activeId}
-                /* What the preview renders: the props handed in, else the template's own `preview`. */
-                initial={previewProps ?? previewPropsOf(editedEntry)}
-                onChange={(next) => {
-                  setJsonError(undefined);
-                  onPreviewPropsChange(next);
-                }}
-                onInvalid={(message) => setJsonError({ for: activeId, message })}
-                onReset={() => {
-                  setJsonError(undefined);
-                  onPreviewPropsChange(undefined);
-                }}
-              />
-            )}
+              {onPreviewPropsChange !== undefined && editedEntry !== undefined && (
+                <PreviewPropsEditor
+                  /* A fresh editor per template only: the key must not change while someone types. */
+                  key={activeId}
+                  /* What the preview renders: the props handed in, else the template's own `preview`. */
+                  initial={previewProps ?? previewPropsOf(editedEntry)}
+                  onChange={(next) => {
+                    setJsonError(undefined);
+                    onPreviewPropsChange(next);
+                  }}
+                  onInvalid={(message) => setJsonError({ for: activeId, message })}
+                  onReset={() => {
+                    setJsonError(undefined);
+                    onPreviewPropsChange(undefined);
+                  }}
+                />
+              )}
+            </div>
 
             {/*
               Dot grid with the workflow canvas's look (its two themes' exact
