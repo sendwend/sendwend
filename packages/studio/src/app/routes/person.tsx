@@ -100,7 +100,7 @@ function PersonPage() {
                   />
                 </div>
                 <div
-                  className={cn('grid gap-6', person.segments !== undefined && 'sm:grid-cols-2')}
+                  className={cn('grid gap-3', person.segments !== undefined && 'sm:grid-cols-2')}
                 >
                   {person.segments !== undefined && (
                     <Card>

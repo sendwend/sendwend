@@ -164,7 +164,7 @@ export default {
     sent: 'Messages sent',
     openedLabel: 'Opened',
     clickedLabel: 'Clicked',
-    optedOutHint: 'Topics and channels they asked not to hear about.',
+    optedOutHint: 'What they asked not to hear about.',
     segmentsHint: 'The ones they are in right now.',
     noSegments: 'Not in any segment.',
     joinedSegment: 'joined {{ago}}',
