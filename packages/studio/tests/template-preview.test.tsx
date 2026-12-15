@@ -246,14 +246,18 @@ describe('push preview validation', () => {
     expect(screen.queryByText('Welcome aboard')).toBeNull();
   });
 
-  test('invalid in-memory props show the field path and no notification', () => {
+  test('invalid in-memory props show the field path over the last good notification, dimmed', () => {
     renderHarness('push');
 
     editProps('{ "name": 5 }');
 
     expect(screen.getByRole('alert')).toBeDefined();
     expect(screen.getByText('name')).toBeDefined();
-    expect(screen.queryByText(/Still there/)).toBeNull();
+    const shown = screen
+      .getAllByText('Still there, Ada?')
+      .filter((node) => node.closest('dl') === null);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const node of shown) expect(node.closest('[inert]')).not.toBeNull();
   });
 });
 
