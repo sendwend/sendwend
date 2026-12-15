@@ -44,7 +44,7 @@ export interface PushPreviewProps {
 /** The keynote clock: every device mockup shows 9:41. */
 const CLOCK = '9:41';
 /** Rendered device width; the frames' aspect ratios set everything else. */
-const DEVICE_W = 300;
+const DEVICE_W = 280;
 
 /** One frame asset's geometry: canvas size and the screen window inside it. */
 interface FrameGeometry {
@@ -130,9 +130,10 @@ export function AppIcon({
 }
 
 /**
- * One device: platform label above, then the frame artwork with the software
- * screen composited into its window. Children render at the device's logical
- * resolution and are scaled to fit, so their styles use real pt / dp values.
+ * One device: the frame artwork with the software screen composited into its
+ * window. The hardware says which platform it is; `label` says it to a screen
+ * reader. Children render at the device's logical resolution and are scaled to
+ * fit, so their styles use real pt / dp values.
  */
 function Device({
   label,
@@ -178,13 +179,7 @@ function Device({
   const logicalScale = (geometry.screen.w * scale) / geometry.logicalW;
   const logicalH = (geometry.screen.h / geometry.screen.w) * geometry.logicalW;
   return (
-    <div className="shrink-0" style={{ width: DEVICE_W }}>
-      <div
-        className="mb-3 text-center text-[14px] font-semibold"
-        style={{ color: dark ? 'var(--color-gray-400)' : 'var(--color-gray-500)' }}
-      >
-        {label}
-      </div>
+    <div role="group" aria-label={label} className="shrink-0" style={{ width: DEVICE_W }}>
       <div
         className="relative"
         style={{
@@ -532,7 +527,7 @@ export function PushPreview({ appName, title, body, scheme, zoom }: PushPreviewP
   const dark = scheme === 'dark';
   return (
     <div
-      className="flex flex-wrap items-start justify-center gap-12 pt-2"
+      className="flex flex-wrap items-start justify-center gap-12"
       style={{ transform: `scale(${zoom})`, transformOrigin: 'top center' }}
     >
       <IosDevice appName={appName} title={title} body={body} dark={dark} />
