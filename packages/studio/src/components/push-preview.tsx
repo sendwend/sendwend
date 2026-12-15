@@ -26,9 +26,7 @@ import pixelMaskUrl from '../app/assets/devices/pixel-10-pro-mask.webp';
  * screen content renders at the device's logical resolution (402pt / 412dp)
  * and is scaled into the frame's window, so every measurement below is the
  * spec's own number. iOS notification metrics come from the iOS 26 Figma kit
- * and a real device's lock screen (card 386w r28, padding 14/12, centred icon
- * 38 r12, title SF 15/17 semibold −0.23,
- * body 15/18 regular, time 15/17 top-right); Android lock-screen metrics
+ * and a real device's notifications (see `IosBanner`); Android lock-screen metrics
  * follow Google's official Android UI Kit on Figma (leading 40dp app icon,
  * bold 14sp title with an inline "• now", 14sp content line, a circled
  * expander). Collapsed banners carry no rich image on either platform.
@@ -285,9 +283,10 @@ const IOS_FACE: CSSProperties = {
 };
 
 /**
- * The banner alone, to the iOS 26 kit: 8pt side margins (386 wide on a 402pt
- * screen), padding 14/12, a 10pt gap after the 38pt icon, and the time
- * top-right. The lock screen composes it; the inspector thumbnail shows it bare.
+ * The banner alone, measured off an iPhone's notification list (iOS 26, 3x):
+ * 14pt side margins, 14 before the 38pt icon, 11 after it and 17 at the right
+ * edge, every line 18 tall, the card never under 66. SF 15 at -0.23 gives each
+ * line of that list its real width, so copy wraps here where it does there. The lock screen composes it; the inspector thumbnail shows it bare.
  */
 export function IosBanner({
   title,
@@ -298,7 +297,7 @@ export function IosBanner({
   const secondary = dark ? 'rgba(235,235,245,0.6)' : '#4D4D4D';
   return (
     <div
-      className="relative mx-[8px] shrink-0 rounded-[40px] px-[14px] py-[12px]"
+      className="relative mx-[14px] shrink-0 rounded-[40px] py-[12px] pr-[17px] pl-[14px]"
       style={{
         ...IOS_FACE,
         /* Liquid glass: brighter than the wallpaper, heavy blur, a specular rim. */
@@ -312,28 +311,22 @@ export function IosBanner({
         ...squircle,
       }}
     >
-      <div className="flex gap-[10px]">
-        <AppIcon size={38} radius={12} shape={squircle} className="self-center" />
-        <div className="min-w-0 flex-1 self-center">
-          <div
-            className="truncate text-[15px] leading-[17px] font-semibold tracking-[-0.23px]"
-            style={{ color: primary }}
-          >
-            {title}
+      <div className="flex min-h-[42px] items-center gap-[11px]">
+        <AppIcon size={38} radius={12} shape={squircle} />
+        <div className="min-w-0 flex-1 text-[15px] leading-[18px] tracking-[-0.23px]">
+          {/* The time shares the title's line only: the body runs the card's full width under it. */}
+          <div className="flex items-baseline gap-[12px]">
+            <div className="min-w-0 flex-1 truncate font-semibold" style={{ color: primary }}>
+              {title}
+            </div>
+            <span className="shrink-0 text-[13px] tracking-normal" style={{ color: secondary }}>
+              now
+            </span>
           </div>
-          <div
-            className="line-clamp-4 text-[15px] leading-[18px] tracking-[-0.23px]"
-            style={{ color: primary }}
-          >
+          <div className="line-clamp-4" style={{ color: primary }}>
             {body}
           </div>
         </div>
-        <span
-          className="shrink-0 self-start text-[15px] leading-[17px]"
-          style={{ color: secondary }}
-        >
-          now
-        </span>
       </div>
     </div>
   );
