@@ -138,7 +138,7 @@ function PreviewPropsEditor({
   onReset,
 }: {
   initial: Props;
-  /** The prop the template takes its language from, offered as a choice beside the JSON. */
+  /** The template's `locale` prop, offered as a choice beside the JSON. */
   locale?: LocaleProp | undefined;
   onChange: (props: Props) => void;
   onInvalid: (message: string) => void;
@@ -152,7 +152,7 @@ function PreviewPropsEditor({
    */
   const [draft, setDraft] = useState<string | undefined>(undefined);
   const text = draft ?? JSON.stringify(initial, null, 2);
-  const chosen = locale === undefined ? undefined : initial[locale.name];
+  const chosen = initial.locale;
   return (
     <div className="min-w-0 flex-1 px-6 py-4">
       <div className="flex items-center justify-between">
@@ -174,7 +174,7 @@ function PreviewPropsEditor({
               ]}
               onChange={(value) => {
                 /* Over the last props that read as JSON: half-typed text gives way to the choice. */
-                const next = withLocale(initial, locale.name, value);
+                const next = withLocale(initial, value);
                 setDraft(JSON.stringify(next, null, 2));
                 onChange(next);
               }}

@@ -163,7 +163,7 @@ belongs in a command of its own.
   email and a push sharing an id stay two templates. Each renders
   from its `preview` props, validated against its schema exactly as a send
   would be; a props editor tries other values in memory, and a refusal lists
-  the failing fields. A template whose `locale` prop (or `language`, `lang`) is an enum
+  the failing fields. A template whose `locale` prop is an enum
   gets a menu of its languages there. Emails render through `@react-email/render`, pushes as
   iOS and Android notifications. Known difference: the
   studio renders with `@react-email/render`, while the Worker's

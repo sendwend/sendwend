@@ -53,7 +53,7 @@ const pick = async (name: string) => {
 };
 
 test('the schema says which languages a template has', () => {
-  expect(localePropOf(nudge)).toEqual({ name: 'locale', values: [...LOCALES], optional: true });
+  expect(localePropOf(nudge)).toEqual({ values: [...LOCALES], optional: true });
   // Any string will do: nothing to choose from
   expect(localePropOf(plain)).toBeUndefined();
 });
