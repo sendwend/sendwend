@@ -424,7 +424,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           from (
             select ${day('sent_at')} as day,
               delivered_at is null and undelivered_reason is not null as undelivered,
-              greatest(0, extract(epoch from delivered_at - sent_at) * 1000)::float as ms
+              -- greatest() skips nulls: unguarded, an undelivered copy measured 0 ms
+              case when delivered_at is not null then
+                greatest(0, extract(epoch from delivered_at - sent_at) * 1000)::float end as ms
             from ${t('message')} where id >= ${idFrom}::uuid and id < ${idTo}::uuid
           ) m group by grouping sets ((day), ())`,
         // From the claim, not from `ts`: that is the event's own time, which a producer may
