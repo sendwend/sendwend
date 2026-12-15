@@ -134,6 +134,7 @@ export default {
       title: 'Message Metrics',
       actionName: 'Action name',
       allMessages: 'All messages',
+      allToPeople: 'All messages to people',
       sent: 'Sent',
       delivered: 'Delivered',
       opened: 'Opened',

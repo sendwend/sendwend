@@ -217,6 +217,13 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
    */
   const converted = sql`(converted_at is not null or status = 'goal')`;
 
+  /**
+   * A copy sent to the person themselves. A Slack or Discord post is logged under the person whose
+   * journey made it but goes to a team channel, where nobody's open is ever known: counted in, it
+   * would be one more message to them and lower every open rate.
+   */
+  const toPerson = sql`(m.channel not in ('slack', 'discord'))`;
+
   const channelFilter = (channel: MetricChannel | undefined) =>
     channel === undefined ? sql`true` : sql`m.channel = ${channel}`;
 
@@ -313,7 +320,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           count(opened_at) filter (where ${reached} is not null)::int as opened,
           count(clicked_at) filter (where ${reached} is not null)::int as clicked,
           count(*) filter (where undelivered_reason is not null)::int as undelivered
-        from ${t('message')} m where m.user_id = p.user_id
+        from ${t('message')} m where m.user_id = p.user_id and ${toPerson}
       ) msg on true
       left join lateral (
         select array_agg(coalesce(topic, channel) order by ts) as opted_out
@@ -371,7 +378,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           count(${reached})::int as delivered,
           count(opened_at) filter (where ${reached} is not null)::int as opened,
           count(clicked_at) filter (where ${reached} is not null)::int as clicked
-        from ${t('message')} m group by workflow`;
+        from ${t('message')} m where ${toPerson} group by workflow`;
       const days = lastDays();
       const window = realRange({ from: days[0] ?? '', to: days.at(-1) ?? '' });
       const series = await sql<
@@ -382,7 +389,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           count(opened_at) filter (where ${reached} is not null)::int as opened,
           count(clicked_at) filter (where ${reached} is not null)::int as clicked
         from ${t('message')} m
-        where delivered_at >= ${window.from} and delivered_at < ${window.to}
+        where ${toPerson} and delivered_at >= ${window.from} and delivered_at < ${window.to}
         group by 1, 2`;
       const conversions = await sql<{ id: string; day: string; converted: number }[]>`
         select workflow as id,
@@ -542,7 +549,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       >`
         with m as (
           select * from ${t('message')} m
-          where m.workflow = ${workflow} and ${channelFilter(query.channel)}
+          where m.workflow = ${workflow}
+            and ${query.channel === undefined ? toPerson : channelFilter(query.channel)}
         ),
         events as (
           select ${bucket('sent_at')} as day, 'sent' as kind, false as human from m
@@ -731,7 +739,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           from (
             select to_char(${local('delivered_at')}, 'YYYY-MM-DD') as day, opened_at, clicked_at
             from ${t('message')} m
-            where user_id in (${member}) and ${reached} is not null
+            where user_id in (${member}) and ${toPerson} and ${reached} is not null
               and delivered_at >= ${from} and delivered_at < ${to}
           ) d group by day`,
         sql<{ day: string }[]>`

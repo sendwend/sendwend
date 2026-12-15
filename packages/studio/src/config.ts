@@ -95,7 +95,7 @@ export type Granularity = 'day' | 'week' | 'month';
 export interface StatsRange {
   from: string;
   to: string;
-  /** Absent means every channel summed. */
+  /** Absent means every channel that reaches the person, summed: not Slack or Discord posts. */
   channel?: MetricChannel;
 }
 

@@ -131,6 +131,7 @@ export default {
       title: '消息数据',
       actionName: '消息名称',
       allMessages: '全部消息',
+      allToPeople: '发给用户的全部消息',
       sent: '已发送',
       delivered: '已送达',
       opened: '已打开',
