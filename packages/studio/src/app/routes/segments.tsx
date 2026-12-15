@@ -7,6 +7,7 @@ import { SearchInput } from '../../components/input/search-input';
 import { SegmentList } from '../../components/segment-list';
 import { displayName } from '../../utils/label';
 import { PageHeader } from '../page-header';
+import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
 
 /**
@@ -114,16 +115,9 @@ function Segments() {
     });
   }, [refs, config]);
 
-  /* Substring match over everything a segment is known by: key, label, description. */
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (needle === '') return items;
-    return items.filter((item) =>
-      [item.id, item.label ?? '', item.description ?? ''].some((text) =>
-        text.toLowerCase().includes(needle)
-      )
-    );
-  }, [items, query]);
+  /* Everything a segment is known by: key, label, description. */
+  const matches = useSearch(config.stats, 'segments', query);
+  const filtered = items.filter((item) => matches(item.id, item.label, item.description));
 
   const { data: reports } = useQuery({
     queryKey: ['segment-reports'],

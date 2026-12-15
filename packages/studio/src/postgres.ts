@@ -6,6 +6,7 @@ import {
   type MetricChannel,
   type PerformanceTotals,
   type Person,
+  type SearchKind,
   type SegmentStats,
   type SegmentTotals,
   type StatsRange,
@@ -243,6 +244,25 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
             where sm.user_id = p.user_id and sm.segment = ${segment})`;
     return sql`${text} and ${member}`;
   };
+
+  /** The definitions live now: every workflow a trigger routes to, as its stored IR. */
+  const deployed = sql`(select ir.ir from ${t('ir')} ir where ir.content_hash in (
+    select hash from ${t('trigger')} union select hash from ${t('segment_trigger')}
+    union select hash from ${t('date_trigger')}))`;
+
+  /**
+   * Each kind's ids with the texts the database holds for it. A segment is stored without its
+   * display name and a template as the key its nodes send, so those two have only ids.
+   */
+  const searchable = {
+    workflows: sql`select ir->>'id' as id,
+      array_remove(array[ir->>'id', ir->'meta'->>'name', ir->'meta'->>'description'], null) as texts
+      from ${deployed} d`,
+    segments: sql`select id, array[id] as texts from ${t('segment')}`,
+    templates: sql`select distinct key #>> '{}' as id, array[key #>> '{}'] as texts
+      from ${deployed} d, jsonb_path_query(d.ir, 'strict $.**.template') key
+      where jsonb_typeof(key) = 'string'`,
+  } satisfies Record<SearchKind, postgres.PendingQuery<postgres.Row[]>>;
 
   /**
    * People as the list and the person page show them: the profile, the first and last event,
@@ -619,6 +639,17 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         where m.workflow = ${workflow} and ${channelFilter(query.channel)}
           and m.sent_at >= ${from} and m.sent_at < ${to}
         group by node_id, template, channel order by node_id, channel`;
+    },
+
+    async search(kind, text) {
+      const rows = await sql<{ id: string; texts: string[]; matched: boolean }[]>`
+        select id, texts, exists (
+          select 1 from unnest(texts) held where held ilike ${likeContains(text.trim())}) as matched
+        from (${searchable[kind]}) s`;
+      return {
+        matched: rows.filter((row) => row.matched).map((row) => row.id),
+        searched: Object.fromEntries(rows.map((row) => [row.id, row.texts])),
+      };
     },
 
     async segments() {

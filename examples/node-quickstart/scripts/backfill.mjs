@@ -7,6 +7,7 @@
 // not point a journey host at this database. Each run replaces the last one.
 import { randomBytes } from 'node:crypto';
 import postgres from 'postgres';
+import { compileConfig } from 'sendwend';
 import { renderPostgresDdl } from 'sendwend/store';
 import config from '../workflow.config.ts';
 
@@ -433,8 +434,25 @@ const sql = postgres(url, { max: 1, onnotice: () => {} });
 await sql.begin(async (tx) => {
   await tx`drop schema if exists workflow cascade`;
   await tx.unsafe(renderPostgresDdl());
-  for (const id of segments) {
-    await tx`insert into workflow.segment (id, condition, hash) values (${id}, '{}', 'backfill')`;
+  // The definitions as a deploy stores them: the Studio's search reads them
+  const bundle = compileConfig(config);
+  for (const { id, condition, contentHash } of bundle.segments) {
+    await tx`insert into workflow.segment (id, condition, hash)
+      values (${id}, ${tx.json(condition)}, ${contentHash})`;
+  }
+  for (const ir of bundle.workflows) {
+    const { id: workflow, contentHash: hash, trigger } = ir;
+    const reentry = tx.json(ir.reentry);
+    await tx`insert into workflow.ir (content_hash, ir) values (${hash}, ${tx.json(ir)})`;
+    if (trigger.type === 'event') {
+      await tx`insert into workflow.trigger (workflow, hash, event, visitors, reentry)
+        values (${workflow}, ${hash}, ${trigger.event}, false, ${reentry})`;
+    } else if (trigger.type === 'segment') {
+      await tx`insert into workflow.segment_trigger (workflow, hash, segment, reentry)
+        values (${workflow}, ${hash}, ${trigger.segment}, ${reentry})`;
+    } else {
+      throw new Error(`the backfill writes no ${trigger.type} trigger (${workflow})`);
+    }
   }
   for (const [table, records] of Object.entries(rows)) {
     for (let i = 0; i < records.length; i += 2000) {

@@ -18,6 +18,7 @@ import { useEmailPreview } from '../email-preview';
 import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
 import { studioGet } from '../studio';
+import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
 
 /* ---------------------------------- List ---------------------------------- */
@@ -33,16 +34,9 @@ function WorkflowsIndex() {
     [config]
   );
 
-  /* Substring match over everything a workflow is known by: key, name, description. */
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (needle === '') return items;
-    return items.filter(({ key, ir }) =>
-      [key, ir.meta?.name ?? '', ir.meta?.description ?? ''].some((text) =>
-        text.toLowerCase().includes(needle)
-      )
-    );
-  }, [items, query]);
+  /* Everything a workflow is known by: key, name, description. */
+  const matches = useSearch(config.stats, 'workflows', query);
+  const filtered = items.filter(({ key, ir }) => matches(key, ir.meta?.name, ir.meta?.description));
 
   const { data: reports } = useQuery({
     queryKey: ['reports'],

@@ -19,6 +19,7 @@ import { type Props, lookupTemplate } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
+import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
 
 /* ---------------------------------- List ---------------------------------- */
@@ -73,18 +74,13 @@ function EmailsIndex() {
     ];
   }, [items, t]);
 
-  /* The type, then a substring match over everything a template is known by: key, name, description. */
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return items.filter(
-      (item) =>
-        (type === ALL_TYPES || (item.channel ?? 'email') === type) &&
-        (needle === '' ||
-          [item.key, item.name ?? '', item.description ?? ''].some((text) =>
-            text.toLowerCase().includes(needle)
-          ))
-    );
-  }, [items, query, type]);
+  /* The type, then the search over everything a template is known by: key, name, description. */
+  const matches = useSearch(config.stats, 'templates', query);
+  const filtered = items.filter(
+    (item) =>
+      (type === ALL_TYPES || (item.channel ?? 'email') === type) &&
+      matches(item.key, item.name, item.description)
+  );
 
   if (items.length === 0) {
     return (

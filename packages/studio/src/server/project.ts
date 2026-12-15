@@ -220,6 +220,7 @@ export const STATS_METHODS = [
   'performance',
   'segments',
   'segment',
+  'search',
   'profiles',
   'people',
   'person',

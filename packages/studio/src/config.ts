@@ -359,6 +359,17 @@ export interface SegmentStats {
   days: (SegmentTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
 }
 
+/** What a list page searches: each has its definitions in the database once deployed. */
+export type SearchKind = 'workflows' | 'segments' | 'templates';
+
+/** A search over deployed definitions. */
+export interface SearchAnswer {
+  /** Ids whose text contains what was typed. */
+  matched: string[];
+  /** The texts searched, per id; the Studio matches any other text it shows itself. */
+  searched: Record<string, string[]>;
+}
+
 /**
  * Where runtime numbers come from. Without one the studio renders the reports
  * view in demo mode and says so — it never passes mock data off as real.
@@ -377,6 +388,8 @@ export interface StatsSource {
     id: string,
     range: Pick<StatsRange, 'from' | 'to'>
   ) => Promise<SegmentStats> | SegmentStats;
+  /** Search over the deployed definitions (the Workflows, Segments and Templates pages). */
+  search?: (kind: SearchKind, text: string) => Promise<SearchAnswer> | SearchAnswer;
   /** Everyone the engine knows, a page at a time (the People page). */
   people?: (query: PeopleQuery) => Promise<PeoplePage> | PeoplePage;
   /** One person by user id (a person's page); null when there is no such person. */
