@@ -237,13 +237,7 @@ export const TYPE_ROLES = [
     cls: 'text-sm font-semibold',
     file: 'app/routes/metrics.tsx, segment-overview.tsx',
   },
-  {
-    role: 'Settings section heading',
-    cls: 'text-sm font-medium',
-    file: 'app/routes/settings.tsx, components/email-defaults.tsx',
-  },
   { role: 'Metric value', cls: 'text-2xl font-semibold tabular-nums', file: 'metric-card.tsx' },
-  { role: 'Hint under a heading', cls: 'text-xs text-muted', file: 'app/routes/settings.tsx' },
 ] as const;
 
 /* -------------------------------- Grid --------------------------------- */
@@ -268,7 +262,7 @@ export const RADII = [
   { cls: 'rounded-md', px: 6, where: 'Button xs, segmented tabs, small chips' },
   { cls: 'rounded-lg', px: 8, where: 'Button sm, icon buttons, menu rows, the tab track' },
   { cls: 'rounded-xl', px: 12, where: 'Button and fields md / lg, popovers' },
-  { cls: 'rounded-2xl', px: 16, where: 'cards, list cards, metric cards, settings sections' },
+  { cls: 'rounded-2xl', px: 16, where: 'cards, list cards, metric cards' },
   { cls: 'rounded-3xl', px: 24, where: 'device frames in previews' },
   { cls: 'rounded-full', px: 9999, where: 'avatars, status dots, pills' },
 ] as const;
@@ -303,6 +297,6 @@ export const EASINGS = [
 export const ICON_SIZES = [
   { text: 'text-xs', px: 12, where: 'badges, footnotes' },
   { text: 'text-sm', px: 16, where: 'buttons, menu rows, nav items, list icons' },
-  { text: 'text-md', px: 18, where: 'list rows, settings rows' },
+  { text: 'text-md', px: 18, where: 'list rows' },
   { text: 'text-lg', px: 20, where: 'section headings, standalone icon buttons' },
 ] as const;

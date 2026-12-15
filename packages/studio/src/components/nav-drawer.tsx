@@ -21,9 +21,11 @@ export interface NavDrawerProps {
   onClose: () => void;
   /** The nav links. The caller wires each one to also close the drawer. */
   children: ReactNode;
+  /** At the panel's foot, as the rail has it. */
+  footer?: ReactNode;
 }
 
-export function NavDrawer({ open, onClose, children }: NavDrawerProps) {
+export function NavDrawer({ open, onClose, children, footer }: NavDrawerProps) {
   const { t } = useTranslation();
 
   /* Escape closes it: navigation is a detour, never a state to be trapped in. */
@@ -69,6 +71,9 @@ export function NavDrawer({ open, onClose, children }: NavDrawerProps) {
         <Brand />
 
         <nav className="flex flex-col gap-0.5 px-3">{children}</nav>
+        {footer !== undefined && (
+          <div className="mt-auto flex flex-col gap-0.5 px-3 pb-4">{footer}</div>
+        )}
       </aside>
     </>
   );

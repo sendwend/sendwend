@@ -172,8 +172,8 @@ belongs in a command of its own.
   unsubscribe link are shown above the preview.
 - **Segments** (`/segments`, `/segments/$name`) — the discovered segments, with
   size and membership when `stats` provides them.
-- **Settings** (`/settings`) — the config's `email`: the default unsubscribe
-  link and the quick-click window.
+
+The interface's language and theme are at the foot of the sidebar.
 
 ## Options
 

@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import type { i18n as I18n } from 'i18next';
-import { Home, LayoutTemplate, Menu, Settings, Shapes, Users, Workflow } from 'lucide-react';
+import { Home, LayoutTemplate, Menu, Shapes, Users, Workflow } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { superellipse } from '../../components/corner-shape';
@@ -14,6 +14,7 @@ import type { ResolvedStudioConfig, StudioError } from '../../config';
 import { ToastProvider } from '../integrations/toast/toast-provider';
 import { PageChromeProvider, useBarSlotRef } from '../page-chrome';
 import { PageHeader } from '../page-header';
+import { Preferences } from '../preferences';
 
 /**
  * Shell: one full-height sidebar down the left, carrying the brand and the pages, its collapse button on its edge,
@@ -33,7 +34,8 @@ export interface RouterContext {
 
 /*
  * The pages, in the order Sendwend's console lists them: the overview, then who (people,
- * segments), then what reaches them (workflows, templates), then settings.
+ * segments), then what reaches them (workflows, templates). The studio's own
+ * settings are at the rail's foot (Preferences).
  */
 const NAV = [
   { to: '/', label: 'nav.home', icon: Home, exact: true },
@@ -41,7 +43,6 @@ const NAV = [
   { to: '/segments', label: 'nav.segments', icon: Shapes, exact: false },
   { to: '/workflows', label: 'nav.workflows', icon: Workflow, exact: false },
   { to: '/templates', label: 'nav.templates', icon: LayoutTemplate, exact: false },
-  { to: '/settings', label: 'nav.settings', icon: Settings, exact: true },
 ] as const;
 
 const COLLAPSED_KEY = 'sendwend-studio-sidebar-collapsed';
@@ -183,8 +184,10 @@ function Shell() {
 
         <nav className="flex flex-col gap-0.5 px-3">{NAV.map(railLink)}</nav>
 
-        {/* Pinned to the foot of the rail: the open-source repo, one click from a star. */}
+        {/* Pinned to the foot of the rail: language and theme, then the open-source repo, one click
+            from a star. */}
         <div className="mt-auto flex flex-col gap-0.5 px-3 pb-4">
+          <Preferences collapsed={collapsed} />
           <GitHubStar collapsed={collapsed} />
         </div>
       </aside>
@@ -213,7 +216,16 @@ function Shell() {
 
       {/* After the content column, not before it: the scrim and the header
           are both z-20, so only tree order puts the scrim over the header. */}
-      <NavDrawer open={navOpen} onClose={closeNav}>
+      <NavDrawer
+        open={navOpen}
+        onClose={closeNav}
+        footer={
+          <>
+            <Preferences />
+            <GitHubStar />
+          </>
+        }
+      >
         {NAV.map((item) => (
           <Link
             key={item.to}

@@ -5,7 +5,6 @@ export default {
     people: 'People',
     segments: 'Segments',
     templates: 'Templates',
-    settings: 'Settings',
     collapse: 'Collapse',
     expand: 'Expand sidebar',
     menu: 'Menu',
@@ -345,21 +344,10 @@ export default {
     chatNow: 'Today at 9:41 AM',
     slackBlockUnsupported: 'A {{type}} block (not drawn in the preview)',
   },
-  settings: {
-    emailDefaults: 'Email',
-    emailDefaultsHint:
-      'Shared by every email template — email in workflow.config.ts. Each template names its own sender, and its own unsubscribe link overrides this one.',
-    quickClick: 'Quick click',
-    quickClickValue: 'Within {{ms}} ms of delivery: a weak machine signal',
-    title: 'Settings',
+  preferences: {
     language: 'Language',
-    languageHint: 'Applies to the studio interface only.',
     theme: 'Theme',
-    themeHint: 'System follows your OS setting.',
     themes: { light: 'Light', dark: 'Dark', system: 'System' },
-    project: 'Project',
-    statsSource: 'Stats source',
-    connected: 'Connected',
   },
   project: {
     error: {

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { createRoute } from '@tanstack/react-router';
+import { createRoute, redirect } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { Stat } from '../../components/stat';
 import { PageHeader } from '../page-header';
@@ -76,4 +76,14 @@ export const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   component: Home,
+});
+
+/** Settings was a page before it moved to the sidebar's foot; an old link still lands somewhere. */
+export const settingsRedirect = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings',
+  beforeLoad: () => {
+    // oxlint-disable-next-line typescript/only-throw-error -- how the router takes a redirect
+    throw redirect({ to: '/' });
+  },
 });

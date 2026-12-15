@@ -5,7 +5,6 @@ export default {
     people: '用户',
     segments: '用户分群',
     templates: '模板',
-    settings: '设置',
     collapse: '收起',
     expand: '展开侧边栏',
     menu: '菜单',
@@ -335,21 +334,10 @@ export default {
     chatNow: '今天 上午9:41',
     slackBlockUnsupported: '{{type}} 块（预览中不绘制）',
   },
-  settings: {
-    emailDefaults: '邮件',
-    emailDefaultsHint:
-      '所有邮件模板共用，对应 workflow.config.ts 的 email。发件人由每个模板自己声明，模板自己的退订链接会覆盖这里的默认值。',
-    quickClick: '快速点击',
-    quickClickValue: '送达后 {{ms}} 毫秒内：较弱的机器信号',
-    title: '设置',
+  preferences: {
     language: '语言',
-    languageHint: '仅影响 studio 界面文案。',
     theme: '主题',
-    themeHint: '跟随系统会使用操作系统的深浅色设置。',
     themes: { light: '浅色', dark: '深色', system: '跟随系统' },
-    project: '项目',
-    statsSource: '数据源',
-    connected: '已连接',
   },
   project: {
     error: {
