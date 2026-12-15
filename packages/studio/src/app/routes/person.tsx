@@ -56,20 +56,20 @@ function PersonPage() {
           </Card>
         ) : (
           <>
-            {/* Their name is the page's title, just above. */}
             <div className="mb-6 flex items-center gap-4">
               <PersonAvatar name={name} picture={person.properties?.picture} size="lg" />
-              <div className="min-w-0 flex-1 text-sm">
-                <p className="font-medium">
-                  {t('people.lastSeen', { ago: ago(person.lastSeenAt) })}
-                </p>
-                {person.createdAt !== undefined && (
-                  <p className="mt-0.5 text-secondary">
-                    {t('people.firstSeen', {
-                      date: new Date(person.createdAt).toLocaleDateString(i18n.language),
-                    })}
-                  </p>
-                )}
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-2xl font-semibold tracking-tight">{name}</h2>
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-sm text-secondary">
+                  {person.createdAt !== undefined && (
+                    <span>
+                      {t('people.firstSeen', {
+                        date: new Date(person.createdAt).toLocaleDateString(i18n.language),
+                      })}
+                    </span>
+                  )}
+                  <span>{t('people.lastSeen', { ago: ago(person.lastSeenAt) })}</span>
+                </div>
               </div>
               <PersonStatus person={person} />
             </div>
