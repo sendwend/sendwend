@@ -262,6 +262,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         clicked: number;
         undelivered: number;
         opted_out: string[] | null;
+        segments: { id: string; since: string }[] | null;
       }[]
     >`
       select p.user_id as id, p.props,
@@ -270,7 +271,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         coalesce(i.active, 0) as active, coalesce(i.total, 0) as total,
         coalesce(msg.sent, 0) as sent, coalesce(msg.opened, 0) as opened,
         coalesce(msg.clicked, 0) as clicked, coalesce(msg.undelivered, 0) as undelivered,
-        sup.opted_out
+        sup.opted_out, seg.segments
       from ${t('profile')} p
       left join lateral (
         select min(ts) as first_ts, max(ts) as last_ts from ${t('event')} e where e.user_id = p.user_id
@@ -290,6 +291,11 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         select array_agg(coalesce(topic, channel) order by ts) as opted_out
         from ${t('suppression')} s where s.user_id = p.user_id
       ) sup on true
+      left join lateral (
+        select json_agg(json_build_object('id', sm.segment, 'since', ${onJourneyClock(sql`sm.ts`)})
+          order by sm.ts desc, sm.segment) as segments
+        from ${t('segment_member')} sm where sm.user_id = p.user_id
+      ) seg on true
       where ${where}
       order by seen.last_ts desc nulls last, p.user_id
       limit ${limit} offset ${offset}`;
@@ -306,6 +312,10 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           undelivered: row.undelivered,
         },
         optedOut: row.opted_out ?? [],
+        segments: (row.segments ?? []).map(({ id, since }) => ({
+          id,
+          since: new Date(since).toISOString(),
+        })),
       };
       if (typeof email === 'string') person.email = email;
       if (row.first_seen !== null) person.createdAt = new Date(row.first_seen).toISOString();

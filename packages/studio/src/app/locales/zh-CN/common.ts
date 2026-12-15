@@ -161,6 +161,9 @@ export default {
     openedLabel: '已打开',
     clickedLabel: '已点击',
     optedOutHint: '他们退订的主题和渠道。',
+    segmentsHint: '目前所在的分群。',
+    noSegments: '不在任何分群中。',
+    joinedSegment: '{{ago}}加入',
     noOptOuts: '无。',
     columns: {
       person: '用户',

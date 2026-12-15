@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { createRoute } from '@tanstack/react-router';
+import { Link, createRoute } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '../../components/badge';
 import { Card, CardHeader } from '../../components/card';
@@ -8,13 +8,15 @@ import { ProfileSections } from '../../components/profile-drawer';
 import { Stat } from '../../components/stat';
 import { Timeline } from '../../components/timeline';
 import type { Person } from '../../config';
+import { cn } from '../../utils/cn';
+import { displayName } from '../../utils/label';
 import { PageHeader } from '../page-header';
 import { Route as rootRoute } from './__root';
 
 /**
  * One person, on a page of their own, after Sendwend's console person page: who they are
  * (avatar, name, first and last seen; email and id are in the profile beside), what the engine is doing with them (journeys,
- * messages, opt-outs, the timeline of what happened to them) and their full profile record.
+ * messages, segments, opt-outs, the timeline of what happened to them) and their full profile record.
  */
 function PersonPage() {
   const { id } = personRoute.useParams();
@@ -97,23 +99,68 @@ function PersonPage() {
                     value={person.messages ? number(person.messages.clicked) : '—'}
                   />
                 </div>
-                <Card>
-                  <CardHeader
-                    title={t('people.columns.optedOut')}
-                    description={t('people.optedOutHint')}
-                  />
-                  <div className="flex flex-wrap gap-1.5 px-4 py-3 sm:px-5">
-                    {(person.optedOut ?? []).length === 0 ? (
-                      <span className="text-sm text-secondary">{t('people.noOptOuts')}</span>
-                    ) : (
-                      (person.optedOut ?? []).map((topic) => (
-                        <Badge key={topic} tone="amber">
-                          {topic}
-                        </Badge>
-                      ))
-                    )}
-                  </div>
-                </Card>
+                <div
+                  className={cn('grid gap-6', person.segments !== undefined && 'sm:grid-cols-2')}
+                >
+                  {person.segments !== undefined && (
+                    <Card>
+                      <CardHeader
+                        title={t('nav.segments')}
+                        description={t('people.segmentsHint')}
+                      />
+                      {person.segments.length === 0 ? (
+                        <p className="px-4 py-3 text-sm text-secondary sm:px-5">
+                          {t('people.noSegments')}
+                        </p>
+                      ) : (
+                        <ul className="py-1.5">
+                          {person.segments.map((segment) => (
+                            <li key={segment.id}>
+                              <Link
+                                to="/segments/$id"
+                                params={{ id: segment.id }}
+                                className="flex items-baseline justify-between gap-3 px-4 py-1.5 text-sm transition-colors outline-none hover:bg-hover focus-visible:bg-hover sm:px-5"
+                              >
+                                <span className="min-w-0 truncate font-medium">
+                                  {displayName(
+                                    config.segments.find(({ id: key }) => key === segment.id)?.meta
+                                      ?.name,
+                                    segment.id
+                                  )}
+                                </span>
+                                {segment.since !== undefined && (
+                                  <span
+                                    className="shrink-0 text-xs text-secondary"
+                                    title={new Date(segment.since).toLocaleString(i18n.language)}
+                                  >
+                                    {t('people.joinedSegment', { ago: ago(segment.since) })}
+                                  </span>
+                                )}
+                              </Link>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </Card>
+                  )}
+                  <Card>
+                    <CardHeader
+                      title={t('people.columns.optedOut')}
+                      description={t('people.optedOutHint')}
+                    />
+                    <div className="flex flex-wrap gap-1.5 px-4 py-3 sm:px-5">
+                      {(person.optedOut ?? []).length === 0 ? (
+                        <span className="text-sm text-secondary">{t('people.noOptOuts')}</span>
+                      ) : (
+                        (person.optedOut ?? []).map((topic) => (
+                          <Badge key={topic} tone="amber">
+                            {topic}
+                          </Badge>
+                        ))
+                      )}
+                    </div>
+                  </Card>
+                </div>
                 {timeline !== undefined && <Timeline items={timeline} />}
               </div>
               {/* The profile in a side column: compact, collapsible groups, as in the drawer. */}

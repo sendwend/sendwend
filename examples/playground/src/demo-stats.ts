@@ -396,7 +396,7 @@ const segmentDates = daysIn(RECENT);
 
 const segmentReportFor = (name: string): SegmentReport => {
   /* As many as the demo's people say they are, so a segment's size and its members agree. */
-  const size = PEOPLE.filter((person) => person.segments.includes(name)).length;
+  const size = PEOPLE.filter((person) => isIn(person, name)).length;
   const drift = (pseudoRandom(`${name}:drift`, 60) - 25) / 100;
   const series = segmentDates.map((date, index) => {
     if (index === segmentDates.length - 1) return size;
@@ -409,7 +409,7 @@ const segmentReportFor = (name: string): SegmentReport => {
 
 /** One segment's page: the members the demo's people make up, and what they were sent. */
 const segmentFor = (name: string, range: Pick<StatsRange, 'from' | 'to'>): SegmentStats => {
-  const members = PEOPLE.filter((person) => person.segments.includes(name));
+  const members = PEOPLE.filter((person) => isIn(person, name));
   const size = members.length;
   const today = isoDay(new Date());
   const growth = (5 + pseudoRandom(`${name}:growth`, 30)) / 10_000;
@@ -544,7 +544,10 @@ const DOMAINS = ['fastmail.com', 'gmail.com', 'icloud.com', 'proton.me', 'outloo
  * The demo's people, most recently seen first: a profile each, journeys and messages drawn from
  * the seed, and segment memberships so the People page's filter has something to narrow.
  */
-const PEOPLE: (Person & { segments: string[] })[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
+const isIn = (person: Person, segment: string) =>
+  person.segments?.some(({ id }) => id === segment) === true;
+
+const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
   const seed = `person:${i}`;
   const first = PERSON_FIRST[pseudoRandom(`${seed}:f`, PERSON_FIRST.length)] ?? 'Finn';
   const last = PERSON_LAST[pseudoRandom(`${seed}:l`, PERSON_LAST.length)] ?? 'Larsen';
@@ -575,7 +578,14 @@ const PEOPLE: (Person & { segments: string[] })[] = Array.from({ length: PEOPLE_
       undelivered: unreachable ? sent : 0,
     },
     optedOut: pseudoRandom(`${seed}:opt`, 9) === 0 ? ['marketing'] : [],
-    segments: SEGMENT_NAMES.filter((name) => pseudoRandom(`${seed}:${name}`, 3) === 0),
+    segments: SEGMENT_NAMES.filter((name) => pseudoRandom(`${seed}:${name}`, 3) === 0)
+      .map((name) => ({
+        id: name,
+        since: new Date(
+          Date.now() - (30 + i * 17) * 60_000 - pseudoRandom(`${seed}:${name}:since`, 60) * DAY_MS
+        ).toISOString(),
+      }))
+      .sort((a, b) => b.since.localeCompare(a.since)),
   };
 });
 
@@ -583,7 +593,7 @@ const peopleFor = ({ limit, offset, search, segment }: PeopleQuery): PeoplePage 
   const needle = search?.trim().toLowerCase() ?? '';
   const matches = PEOPLE.filter(
     (person) =>
-      (segment === undefined || person.segments.includes(segment)) &&
+      (segment === undefined || isIn(person, segment)) &&
       (needle === '' ||
         [
           person.id,
@@ -593,7 +603,7 @@ const peopleFor = ({ limit, offset, search, segment }: PeopleQuery): PeoplePage 
   );
   return {
     total: matches.length,
-    people: matches.slice(offset, offset + limit).map(({ segments: _, ...person }) => person),
+    people: matches.slice(offset, offset + limit),
   };
 };
 
@@ -786,12 +796,7 @@ export const demoStats: StatsSource = {
   segment: segmentFor,
   people: peopleFor,
   timeline: timelineFor,
-  person: (id) => {
-    const found = PEOPLE.find((person) => person.id === id);
-    if (found === undefined) return null;
-    const { segments: _, ...person } = found;
-    return person;
-  },
+  person: (id) => PEOPLE.find((person) => person.id === id) ?? null,
   segments: (): SegmentReport[] => SEGMENT_NAMES.map(segmentReportFor),
   profiles: (segmentName, { limit, offset }): ProfilePage => {
     const total = segmentReportFor(segmentName).size;

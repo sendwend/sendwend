@@ -237,6 +237,8 @@ export interface Person extends Profile {
   messages?: { sent: number; opened: number; clicked: number; undelivered?: number };
   /** Topics or channels they opted out of. */
   optedOut?: string[];
+  /** Segments they are in right now, the latest joined first; `since` is an ISO timestamp. */
+  segments?: { id: string; since?: string }[];
 }
 
 /**
