@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import { text } from 'node:stream/consumers';
 import { journeyNode } from 'sendwend/node';
 import { postgresJsPool } from 'sendwend/postgres-js';
 import config from '../workflow.config';
@@ -6,10 +8,31 @@ const pool = postgresJsPool(
   process.env.DATABASE_URL ?? 'postgres://postgres:pw@localhost:54321/workflow'
 );
 
+// Nor a Slack or Discord webhook: without a real one, posts come here and are printed.
+const PRINTER = 'http://localhost:8788';
+const printer = createServer((request, response) => {
+  void text(request).then((body) => {
+    console.log(`\n💬 to ${request.url?.slice(1)}: ${body}`);
+    response.end('ok');
+  });
+});
+await new Promise<void>((resolve, reject) => {
+  printer.once('error', reject);
+  printer.listen(8788, 'localhost', resolve);
+});
+
+const env = {
+  ENVIRONMENT: 'development',
+  WEBHOOK_SLACK_TEAM: `${PRINTER}/slack`,
+  WEBHOOK_DISCORD_COMMUNITY: `${PRINTER}/discord`,
+  ...process.env,
+};
+
 const journeys = journeyNode({
   config,
   sql: pool,
-  env: { ENVIRONMENT: 'development', ...process.env },
+  // Pushes need a device (POST /devices) and Apple or Google credentials: with no device, none is sent
+  env,
   // No email provider needed to try it: print each email instead of sending it.
   // In production use sesEmailTransport (sendwend/transports/ses) or Cloudflare Email.
   email: () => ({
@@ -21,15 +44,17 @@ const journeys = journeyNode({
   sweepMs: 10_000,
 });
 
-await journeys.start({ port: 8787 });
+const port = Number(process.env.PORT ?? 8787);
+await journeys.start({ port });
 // Without `version`, a fresh bundle goes live through POST /bundle/deploy
 const deployed = await journeys.fetch(
   new Request('http://localhost/bundle/deploy', { method: 'POST' })
 );
-console.log(`Sendwend listening on http://localhost:8787 (deploy: ${deployed.status})`);
+console.log(`Sendwend listening on http://localhost:${port} (deploy: ${deployed.status})`);
 
 const shutdown = async () => {
   await journeys.stop();
+  printer.close();
   await pool.close();
   process.exit(0);
 };

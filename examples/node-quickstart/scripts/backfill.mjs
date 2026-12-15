@@ -67,7 +67,7 @@ const AGENTS = [
   'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 ];
-/** Each template's call to action (src/email), and whether unsubscribing covers it. */
+/** Each email's call to action (src/email), and whether unsubscribing covers it. */
 const SITE = 'https://sendwend.com';
 const TEMPLATES = {
   welcome: { url: `${SITE}/projects/new`, topic: null },
@@ -81,12 +81,23 @@ const TEMPLATES = {
   winback_offer: { url: `${SITE}/billing?offer=WINBACK30`, topic: 'tips' },
   review_request: { url: `${SITE}/feedback`, topic: 'tips' },
 };
+/** The other channels' templates: pushes go to the person's device, the rest to a team channel. */
+const CHANNELS = {
+  cart_expiring: 'push',
+  trial_last_day: 'push',
+  offer_ending: 'push',
+  team_trial_started: 'slack',
+  team_customer_cancelled: 'slack',
+  community_new_member: 'discord',
+  community_new_customer: 'discord',
+};
 /** One bad afternoon at the email provider, three weeks ago: slow, and refusing some messages. */
 const outage = { from: today - 21 * DAY + 13 * HOUR, to: today - 21 * DAY + 19 * HOUR };
 const inOutage = (at) => at >= outage.from && at < outage.to;
 
 const rows = {
   profile: [],
+  device: [],
   event: [],
   entry: [],
   instance: [],
@@ -105,6 +116,51 @@ const hashes = new Map(
     return [ir.id, ir.contentHash];
   })
 );
+
+/** Sends one push, Slack or Discord message as the engine records it; no push without a device. */
+function post(user, run, node, template, at) {
+  const push = CHANNELS[template] === 'push';
+  if (at > now || (push && user.device === undefined)) return;
+  const id = uuidv7(at);
+  const refused = push && chance(0.02);
+  const took = latency(push ? 140 : 260, 0.5);
+  const delivered = refused || at + took > now ? null : at + took;
+  // Apple says it took a push, not that the phone got it: the app reports that itself
+  const arrived = delivered !== null && push && chance(0.95) ? delivered + latency(900, 1) : null;
+  const tapped = arrived === null ? null : arrived + latency(40 * MINUTE, 1.2);
+  const opened = tapped !== null && tapped <= now && chance(0.12);
+  rows.message.push({
+    id,
+    idempotency_key: `${run.instance_id}:${node}${push ? `:${user.device.token}` : ''}`,
+    workflow: run.workflow,
+    instance_id: run.instance_id,
+    node_id: node,
+    template,
+    channel: push ? `push_${user.device.platform}` : CHANNELS[template],
+    user_id: user.id,
+    topic: push ? 'tips' : null,
+    sent_at: date(at),
+    claimed_at: date(at + 4),
+    delivered_at: date(delivered),
+    device_delivered_at: push && user.device.platform === 'ios' ? date(arrived) : null,
+    undelivered_reason: refused ? 'Unregistered' : null,
+    opened_at: opened ? date(tapped) : null,
+    human_opened_at: opened ? date(tapped) : null,
+    clicked_at: null,
+    human_clicked_at: null,
+    unsubscribed_at: null,
+  });
+  if (opened) {
+    rows.message_open.push({
+      id: uuidv7(tapped),
+      message_id: id,
+      opened_at: date(tapped),
+      machine: false,
+      user_agent: null,
+      country: null,
+    });
+  }
+}
 
 /** Sends one email as the engine records it; nothing for someone who opted out of its topic. */
 function send(user, run, node, template, at) {
@@ -128,6 +184,7 @@ function send(user, run, node, template, at) {
     sent_at: date(at),
     claimed_at: date(at + 4),
     delivered_at: date(delivered),
+    device_delivered_at: null,
     undelivered_reason: refused ? 'MessageRejected' : null,
     opened_at: null,
     human_opened_at: null,
@@ -206,7 +263,8 @@ function journey(user, workflow, occurrence, triggeredAt, steps, goalAt = Infini
       break;
     current = step;
     if (step.template !== undefined) {
-      send(user, run, step.node, step.template, Math.max(step.at, admitted + 5));
+      const deliver = step.template in CHANNELS ? post : send;
+      deliver(user, run, step.node, step.template, Math.max(step.at, admitted + 5));
     }
   }
   rows.entry.push({
@@ -257,6 +315,12 @@ for (const [index, user] of people.entries()) {
     prefetches: chance(0.35),
     optedOutAt: Infinity,
   });
+  // Two in three have the app, and with it a phone to push to
+  if (chance(0.66)) {
+    user.device = { platform: chance(0.6) ? 'ios' : 'android', token: `simulated-${user.id}` };
+    const at = date(Math.min(now, start + between(MINUTE, HOUR)));
+    rows.device.push({ ...user.device, user_id: user.id, created_at: at, updated_at: at });
+  }
   const event = (name, at, payload = {}) => {
     if (at > now) return;
     const id = uuidv7(at);
@@ -315,8 +379,9 @@ for (const [index, user] of people.entries()) {
     start,
     [
       { at: start, node: '0', template: 'welcome' },
-      { at: start + 1000, node: '1' },
-      { at: start + 3 * DAY, node: '2', template: 'nudge' },
+      { at: start + 500, node: '1', template: 'community_new_member' },
+      { at: start + 1000, node: '2' },
+      { at: start + 3 * DAY, node: '3', template: 'nudge' },
     ],
     activatedAt
   );
@@ -335,7 +400,9 @@ for (const [index, user] of people.entries()) {
           { at: checkoutAt, node: '0' },
           { at: reminded, node: '1.o.0', template: 'cart_reminder' },
           { at: reminded + 1000, node: '1.o.1' },
-          { at: reminded + DAY, node: '1.o.2', template: 'last_chance' },
+          { at: reminded + 20 * HOUR, node: '1.o.2', template: 'cart_expiring' },
+          { at: reminded + 20 * HOUR + 1000, node: '1.o.3' },
+          { at: reminded + DAY, node: '1.o.4', template: 'last_chance' },
         ],
     purchasedAt
   );
@@ -345,8 +412,11 @@ for (const [index, user] of people.entries()) {
     `trial_started-${user.id}`,
     trialAt,
     [
-      { at: trialAt, node: '0' },
-      { at: trialAt + 11 * DAY, node: '1', template: 'trial_ending' },
+      { at: trialAt, node: '0', template: 'team_trial_started' },
+      { at: trialAt + 1000, node: '1' },
+      { at: trialAt + 11 * DAY, node: '2', template: 'trial_ending' },
+      { at: trialAt + 11 * DAY + 1000, node: '3' },
+      { at: trialAt + 13 * DAY, node: '4', template: 'trial_last_day' },
     ],
     purchasedAt > trialAt ? purchasedAt : Infinity
   );
@@ -356,14 +426,18 @@ for (const [index, user] of people.entries()) {
     `subscription_cancelled-${user.id}`,
     cancelledAt,
     [
-      { at: cancelledAt, node: '0' },
-      { at: cancelledAt + 7 * DAY, node: '1', template: 'winback_offer' },
+      { at: cancelledAt, node: '0', template: 'team_customer_cancelled' },
+      { at: cancelledAt + 1000, node: '1' },
+      { at: cancelledAt + 7 * DAY, node: '2', template: 'winback_offer' },
+      { at: cancelledAt + 7 * DAY + 1000, node: '3' },
+      { at: cancelledAt + 12 * DAY, node: '4', template: 'offer_ending' },
     ],
     boughtAgainAt
   );
   journey(user, 'post_purchase', `purchased-${user.id}`, purchasedAt, [
-    { at: purchasedAt, node: '0' },
-    { at: purchasedAt + 2 * DAY, node: '1', template: 'review_request' },
+    { at: purchasedAt, node: '0', template: 'community_new_customer' },
+    { at: purchasedAt + 1000, node: '1' },
+    { at: purchasedAt + 2 * DAY, node: '2', template: 'review_request' },
   ]);
 
   // The stretches without a login for 7 days: the inactive segment, and what re-engagement follows

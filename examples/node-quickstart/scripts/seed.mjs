@@ -123,7 +123,7 @@ await sleep(45_000);
 const sql = postgres(url, { max: 1 });
 // Only copies nobody opened yet, so running the seed again does not open the same email twice
 const messages =
-  await sql`select id, user_id, topic from workflow.message where opened_at is null order by sent_at`;
+  await sql`select id, user_id, topic from workflow.message where channel = 'email' and opened_at is null order by sent_at`;
 let opened = 0;
 let unsubscribed = 0;
 for (const [i, message] of messages.entries()) {

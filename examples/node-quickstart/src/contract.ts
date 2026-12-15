@@ -21,4 +21,4 @@ export const e = contract.events;
 export const u = contract.user;
 
 /** Template factories whose `topic` is typed by the contract. */
-export const { emailTemplate } = templatesFor(contract);
+export const { emailTemplate, pushTemplate } = templatesFor(contract);

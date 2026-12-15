@@ -1,6 +1,9 @@
 import { eq, flow, not, performed, segment, trigger, workflow } from 'sendwend';
 import { e, u } from './contract';
+import { discord } from './discord';
 import { email } from './email';
+import { push } from './push';
+import { slack } from './slack';
 
 /** People who activated: created their first project. */
 export const activated = segment({
@@ -39,12 +42,13 @@ export const welcome = workflow({
   goal: performed(e.activated),
 })
   .email(email.welcome, { name: u.name })
+  .discord(discord.newMember)
   .delay('3 days')
   .email(email.nudge, { name: u.name });
 
 /**
  * Bring an abandoned checkout back. An hour after it starts, Pro users get one reminder of their
- * upgrade; everyone else a cart reminder, then a last call a day later. A purchase is the goal: it
+ * upgrade; everyone else a cart reminder, then a push and a last call within the day. A purchase is the goal: it
  * ends the journey wherever it is and counts as a conversion.
  */
 export const checkoutRecovery = workflow({
@@ -62,7 +66,9 @@ export const checkoutRecovery = workflow({
     flow((w) =>
       w
         .email(email.cartReminder, { name: u.name })
-        .delay('1 day')
+        .delay('20 hours')
+        .push(push.cartExpiring, { name: u.name })
+        .delay('4 hours')
         .email(email.lastChance, { name: u.name })
     )
   );
@@ -86,31 +92,46 @@ export const reengagement = workflow({
   .branch([cameBack, (w) => w.exit('came_back')])
   .email(email.stillThere, { name: u.name });
 
-/** A trial ends after 14 days: remind three days before, unless they already bought. */
+/**
+ * A trial ends after 14 days: tell the team it began, then remind three days before and again on
+ * the last day, unless they already bought.
+ */
 export const trialEnding = workflow({
   id: 'trial_ending',
   name: 'Trial Ending',
-  description: 'Eleven days into a trial, a reminder that it ends in three.',
+  description:
+    'Tells the team a trial began; reminds three days before it ends, and on the last day.',
   reentry: { mode: 'never' },
   trigger: trigger.event(e.trial_started),
   goal: performed(e.purchased),
 })
+  .slack(slack.trialStarted, { name: u.name })
   .delay('11 days')
-  .email(email.trialEnding, { name: u.name });
+  .email(email.trialEnding, { name: u.name })
+  .delay('2 days')
+  .push(push.trialLastDay, { name: u.name });
 
-/** Win back a cancelled subscription a week later, with an offer; buying again is the goal. */
+const cancelled = trigger.event(e.subscription_cancelled);
+
+/**
+ * Win back a cancelled subscription: the team hears why at once, the customer gets an offer a week
+ * later and a last reminder of it. Buying again is the goal.
+ */
 export const winback = workflow({
   id: 'winback',
   name: 'Winback',
-  description: 'A week after a cancellation, an offer to come back.',
+  description: 'Tells the team why someone left; a week later, an offer to come back.',
   reentry: { mode: 'never' },
-  trigger: trigger.event(e.subscription_cancelled),
+  trigger: cancelled,
   goal: performed(e.purchased),
 })
+  .slack(slack.customerCancelled, { name: u.name, reason: cancelled.payload.reason })
   .delay('7 days')
-  .email(email.winbackOffer, { name: u.name });
+  .email(email.winbackOffer, { name: u.name })
+  .delay('5 days')
+  .push(push.offerEnding, { name: u.name });
 
-/** After a purchase, ask how it is going once they have had a couple of days with it. */
+/** Celebrate a purchase with the community, then ask how it is going once they have had a couple of days with it. */
 export const postPurchase = workflow({
   id: 'post_purchase',
   name: 'Post-purchase Review',
@@ -118,5 +139,6 @@ export const postPurchase = workflow({
   reentry: { mode: 'never' },
   trigger: trigger.event(e.purchased),
 })
+  .discord(discord.newCustomer)
   .delay('2 days')
   .email(email.reviewRequest, { name: u.name });
