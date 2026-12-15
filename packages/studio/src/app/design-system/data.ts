@@ -81,7 +81,6 @@ export const ACCENT: Swatch[] = [
   { name: 'accent / 40%', probe: 'bg-accent/40', usage: 'focus-visible:ring-accent/40' },
   { name: '--color-accent-badge', probe: 'bg-accent-badge', usage: 'bg-accent-badge' },
   { name: '--color-accent-hover', probe: 'bg-accent-hover', usage: 'bg-accent-hover' },
-  { name: '--color-accent-ring', probe: 'bg-accent-ring', usage: 'ring-accent-ring' },
   { name: '--color-accent-dark', probe: 'bg-accent-dark', usage: 'ring-accent-dark' },
   { name: '--color-on-accent', probe: 'bg-on-accent', usage: 'text-on-accent' },
 ];

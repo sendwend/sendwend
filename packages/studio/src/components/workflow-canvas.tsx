@@ -230,15 +230,15 @@ type WfNode = Node<CanvasNodeData, 'wf'>;
 function WorkflowNode({ id, data }: NodeProps<WfNode>) {
   const Icon = ICONS[data.icon];
   /*
-   * Selection reads as a focused form control: the card's own border takes the
-   * accent and a translucent halo sits outside it. A solid ring on top of the
+   * Selection reads as a focused form control, on Input's own focus tokens: the card's
+   * border takes the accent text color and a translucent halo sits outside it. A solid ring on top of the
    * existing border instead looked like two borders stacked.
    */
   const selected =
     useContext(SelectedContext) === id
       ? {
-          borderColor: 'var(--color-accent)',
-          boxShadow: '0 0 0 3px var(--color-accent-ring)',
+          borderColor: 'var(--color-accent-text)',
+          boxShadow: '0 0 0 3px var(--color-accent-badge)',
         }
       : undefined;
 

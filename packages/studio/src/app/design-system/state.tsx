@@ -86,7 +86,6 @@ export function accentStyle(color: string, dark: boolean): CSSProperties {
     '--color-accent-stroke': dark ? color : `oklch(from ${color} min(l, 0.7) c h)`,
     '--color-link': 'var(--color-accent-text)',
     '--color-accent-hover': `oklch(from ${color} l c h / 0.1)`,
-    '--color-accent-ring': `oklch(from ${color} l c h / 0.25)`,
     '--default-ring-color': color,
   } as CSSProperties;
 }

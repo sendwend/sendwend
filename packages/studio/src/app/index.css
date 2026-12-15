@@ -182,10 +182,9 @@
   /* Text and icons in the accent's hue, held readable: no lighter than L 0.45 in light mode. */
   --color-accent-text: oklch(from var(--color-accent) min(l, 0.45) c h);
   --color-link: var(--color-accent-text);
-  /* The studio's additions: chart lines held to L 0.7, a hover tint and a selection halo. */
+  /* The studio's additions: chart lines held to L 0.7 and a hover tint. */
   --color-accent-stroke: oklch(from var(--color-accent) min(l, 0.7) c h);
   --color-accent-hover: oklch(from var(--color-accent) l c h / 0.1);
-  --color-accent-ring: oklch(from var(--color-accent) l c h / 0.25);
 
   /* Status */
   /* Errors and destructive actions: field errors, error text, an error toast. */
@@ -276,7 +275,6 @@
   --color-link: var(--color-accent-text);
   --color-accent-stroke: var(--color-accent);
   --color-accent-hover: oklch(from var(--color-accent) l c h / 0.1);
-  --color-accent-ring: oklch(from var(--color-accent) l c h / 0.25);
 
   /* Status */
   --color-destructive: var(--color-red-400);
