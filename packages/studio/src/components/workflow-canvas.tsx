@@ -120,7 +120,7 @@ const ICONS: Record<NodeIcon, LucideIcon> = {
 };
 
 /**
- * A 1px border and nothing else — no drop shadow. It takes --color-edge rather
+ * A 1px border and nothing else — no drop shadow. It takes --color-canvas-edge rather
  * than --color-border, so a card's outline and the connectors between cards are
  * the same weight: on a canvas the wiring is as much a first-class line as the
  * boxes, and one darker step is what replaces the lift the shadow used to give.
@@ -134,7 +134,7 @@ const baseCard: CSSProperties = {
   // and React warns when a rerender mixes a shorthand with its longhand.
   borderWidth: 1,
   borderStyle: 'solid',
-  borderColor: 'var(--color-edge)',
+  borderColor: 'var(--color-canvas-edge)',
   fontFamily: "'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif",
   overflow: 'hidden',
   ...superellipse,
@@ -230,15 +230,15 @@ type WfNode = Node<CanvasNodeData, 'wf'>;
 function WorkflowNode({ id, data }: NodeProps<WfNode>) {
   const Icon = ICONS[data.icon];
   /*
-   * Selection reads as a focused form control: the card's own border takes the
-   * accent and a translucent halo sits outside it. A solid ring on top of the
+   * Selection reads as a focused form control, on Input's own focus tokens: the card's
+   * border takes the accent text color and a translucent halo sits outside it. A solid ring on top of the
    * existing border instead looked like two borders stacked.
    */
   const selected =
     useContext(SelectedContext) === id
       ? {
-          borderColor: 'var(--color-accent)',
-          boxShadow: '0 0 0 3px var(--color-accent-ring)',
+          borderColor: 'var(--color-accent-text)',
+          boxShadow: '0 0 0 3px var(--color-accent-badge)',
         }
       : undefined;
 
@@ -283,7 +283,7 @@ const nodeTypes = { wf: WorkflowNode };
 
 /**
  * Edge label pill: 32px tall (8-grid), fully rounded, typography on tailwind's
- * text-xs (12px / 16px). Border on --color-edge like every other outline on the
+ * text-xs (12px / 16px). Border on --color-canvas-edge like every other outline on the
  * canvas — cards, the exit pill and the connectors all draw at one weight.
  */
 const edgeLabelStyle: CSSProperties = {
@@ -294,7 +294,7 @@ const edgeLabelStyle: CSSProperties = {
   padding: '0 12px',
   borderRadius: 16,
   background: 'var(--color-card)',
-  border: '1px solid var(--color-edge)',
+  border: '1px solid var(--color-canvas-edge)',
   fontFamily: "'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif",
   fontSize: 12,
   lineHeight: '16px',
@@ -337,7 +337,7 @@ const dotStyle: CSSProperties = {
   height: DOT_R * 2,
   borderRadius: '50%',
   background: 'var(--color-card)',
-  border: '1px solid var(--color-edge)',
+  border: '1px solid var(--color-canvas-edge)',
   pointerEvents: 'none',
 };
 /**
@@ -533,10 +533,11 @@ function CanvasSurface({
         elementsSelectable={false}
         defaultEdgeOptions={{
           type: 'wf',
-          style: { stroke: 'var(--color-edge)' },
+          style: { stroke: 'var(--color-canvas-edge)' },
         }}
       >
-        <Background gap={16} color="var(--color-grid)" />
+        {/* bgColor: in dark colorMode react-flow fills this layer #141414, over the canvas. */}
+        <Background gap={16} color="var(--color-grid)" bgColor="var(--color-canvas)" />
         <Controls showInteractive={false} />
       </ReactFlow>
     </div>

@@ -152,6 +152,15 @@ function FunnelCell({ rate, count }: { rate: string; count: number }) {
   );
 }
 
+/** A stage this channel does not have: a dash, not a rate of 0% that reads as a failure. */
+function NoStageCell() {
+  return (
+    <td className="border-b border-border px-4 py-3 align-top text-sm text-muted">
+      <div className="text-xs">&nbsp;</div>—
+    </td>
+  );
+}
+
 /* ------------------------------- Chart cards ------------------------------- */
 
 const CARD_KEYS = ['sent', 'opened', 'clicked', 'converted'] as const;
@@ -190,7 +199,7 @@ function sum(
 }
 
 /** The range just before `range`, of the same length: what the headline is compared against. */
-function previousRange(range: DateRange): DateRange {
+export function previousRange(range: DateRange): DateRange {
   const from = parseIsoDay(range.from);
   const days = Math.round((parseIsoDay(range.to).getTime() - from.getTime()) / 86_400_000) + 1;
   const to = new Date(from);
@@ -225,6 +234,9 @@ const SPLIT: Record<CardKey, readonly [SplitKey, SplitKey] | undefined> = {
 };
 
 /* ------------------------------- Message table ----------------------------- */
+
+/** A post to a team channel: nobody's open, click or opt-out is ever known for it. */
+const isTeamPost = (row: MessageStat) => row.channel === 'slack' || row.channel === 'discord';
 
 const MESSAGE_COLUMNS = ['sent', 'delivered', 'opened', 'clicked', 'unsubscribed'] as const;
 
@@ -423,7 +435,13 @@ function MetricsTab() {
   };
 
   const topLinks = [...(links ?? [])].sort((a, b) => b.clicks - a.clicks).slice(0, LINK_LIMIT);
-  const totals = totalsOf(rows.map((entry) => entry.row));
+  /*
+   * The total is of the messages people got, as the cards above count them: team posts beside
+   * them are listed, not added, or no open rate here would match its card.
+   */
+  const toPeople = rows.filter(({ row }) => !isTeamPost(row));
+  const onlyTeam = toPeople.length === 0;
+  const totals = totalsOf((onlyTeam ? rows : toPeople).map((entry) => entry.row));
 
   const cardsStatus = statsStatus(pointsQuery, buckets.length);
   const messagesStatus = statsStatus(messagesQuery, rows.length);
@@ -498,25 +516,39 @@ function MetricsTab() {
                 <>
                   <tr>
                     <td className="border-b border-border px-4 py-3 align-top font-semibold">
-                      {t('metrics.messages.allMessages')}
+                      {t(
+                        onlyTeam || toPeople.length === rows.length
+                          ? 'metrics.messages.allMessages'
+                          : 'metrics.messages.allToPeople'
+                      )}
                     </td>
                     <FunnelCell rate={SENT_SHARE} count={totals.sent} />
                     <FunnelCell
                       rate={share(totals.delivered, totals.sent)}
                       count={totals.delivered}
                     />
-                    <FunnelCell
-                      rate={share(totals.opened, totals.delivered)}
-                      count={totals.opened}
-                    />
-                    <FunnelCell
-                      rate={share(totals.clicked, totals.delivered)}
-                      count={totals.clicked}
-                    />
-                    <FunnelCell
-                      rate={share(totals.unsubscribed, totals.delivered)}
-                      count={totals.unsubscribed}
-                    />
+                    {onlyTeam ? (
+                      <>
+                        <NoStageCell />
+                        <NoStageCell />
+                        <NoStageCell />
+                      </>
+                    ) : (
+                      <>
+                        <FunnelCell
+                          rate={share(totals.opened, totals.delivered)}
+                          count={totals.opened}
+                        />
+                        <FunnelCell
+                          rate={share(totals.clicked, totals.delivered)}
+                          count={totals.clicked}
+                        />
+                        <FunnelCell
+                          rate={share(totals.unsubscribed, totals.delivered)}
+                          count={totals.unsubscribed}
+                        />
+                      </>
+                    )}
                   </tr>
                   {rows.map(({ row, label }) => {
                     const RowGlyph = channelIcon(row.channel);
@@ -540,7 +572,7 @@ function MetricsTab() {
                               search={{
                                 channel: row.channel.startsWith('push') ? 'push' : row.channel,
                               }}
-                              className="truncate text-accent hover:underline"
+                              className="truncate text-accent-text hover:underline"
                             >
                               {label}
                             </Link>
@@ -548,12 +580,28 @@ function MetricsTab() {
                         </td>
                         <FunnelCell rate={SENT_SHARE} count={row.sent} />
                         <FunnelCell rate={share(row.delivered, row.sent)} count={row.delivered} />
-                        <FunnelCell rate={share(row.opened, row.delivered)} count={row.opened} />
-                        <FunnelCell rate={share(row.clicked, row.delivered)} count={row.clicked} />
-                        <FunnelCell
-                          rate={share(row.unsubscribed, row.delivered)}
-                          count={row.unsubscribed}
-                        />
+                        {isTeamPost(row) ? (
+                          <>
+                            <NoStageCell />
+                            <NoStageCell />
+                            <NoStageCell />
+                          </>
+                        ) : (
+                          <>
+                            <FunnelCell
+                              rate={share(row.opened, row.delivered)}
+                              count={row.opened}
+                            />
+                            <FunnelCell
+                              rate={share(row.clicked, row.delivered)}
+                              count={row.clicked}
+                            />
+                            <FunnelCell
+                              rate={share(row.unsubscribed, row.delivered)}
+                              count={row.unsubscribed}
+                            />
+                          </>
+                        )}
                       </tr>
                     );
                   })}

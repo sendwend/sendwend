@@ -1,7 +1,9 @@
+import type { CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { SlackContent } from 'sendwend';
 import { ChatMarkup } from './chat-markup';
 import { superellipse } from './corner-shape';
+import { AppIcon } from './push-preview';
 
 /**
  * An incoming-webhook message as Slack draws it in a channel: the app's name and icon with the
@@ -17,10 +19,31 @@ export interface SlackPreviewProps {
   zoom: number;
 }
 
+/** Slack writes a name in the color of the text, set apart by weight alone. */
 const PALETTE = {
-  dark: { bg: '#1a1d21', text: '#d1d2d3', muted: '#ababad', name: '#ffffff', border: '#35373b' },
-  light: { bg: '#ffffff', text: '#1d1c1d', muted: '#616061', name: '#1d1c1d', border: '#dddddd' },
+  dark: {
+    bg: '#1a1d21',
+    text: '#d1d2d3',
+    muted: '#ababad',
+    border: '#35373b',
+    badge: '#35373b',
+    link: '#1d9bd1',
+  },
+  light: {
+    bg: '#ffffff',
+    text: '#1d1c1d',
+    muted: '#616061',
+    border: '#dddddd',
+    badge: '#e8e8e8',
+    link: '#1264a3',
+  },
 };
+
+/**
+ * Slack's own typeface. Its weights are Lato's: the black (900) it gives names and headers is far
+ * heavier in the Studio's Inter.
+ */
+const FONT = "Lato, 'Inter Variable', sans-serif";
 
 /** A Block Kit text object: plain text, or mrkdwn formatted. */
 interface TextObject {
@@ -36,7 +59,7 @@ const textOf = (value: unknown): TextObject | undefined => {
   return typeof object.text === 'string' ? (object as TextObject) : undefined;
 };
 
-const linkClass = 'text-[#1d9bd1] hover:underline';
+const linkClass = 'text-(--slack-link) hover:underline';
 const Text = ({ value, className }: { value: TextObject | undefined; className?: string }) =>
   value === undefined ? null : (
     <div className={`break-words whitespace-pre-wrap ${className ?? ''}`}>
@@ -57,7 +80,7 @@ const Button = ({ element, colors }: { element: Element; colors: (typeof PALETTE
           ? { background: '#007a5a', borderColor: '#007a5a', color: '#fff' }
           : style === 'danger'
             ? { background: '#e01e5a', borderColor: '#e01e5a', color: '#fff' }
-            : { borderColor: colors.border, color: colors.name }
+            : { borderColor: colors.border, color: colors.text }
       }
     >
       {textOf(element.text)?.text}
@@ -84,27 +107,36 @@ export function SlackPreview({ message, appName, scheme, zoom }: SlackPreviewPro
     >
       <div
         className="flex gap-2 px-5 py-4 text-[15px] leading-[1.46668]"
-        style={{ color: colors.text }}
+        style={
+          {
+            color: colors.text,
+            fontFamily: FONT,
+            '--slack-link': colors.link,
+          } as CSSProperties
+        }
       >
         {message.icon_url ? (
           <img src={message.icon_url} alt="" className="size-9 shrink-0 rounded-lg object-cover" />
+        ) : message.icon_emoji === undefined ? (
+          <AppIcon size={36} radius={8} />
         ) : (
-          <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#4a154b] text-sm font-bold text-white">
-            {message.icon_emoji === undefined ? name.slice(0, 1).toUpperCase() : '🙂'}
+          <div
+            className="flex size-9 shrink-0 items-center justify-center rounded-lg text-xl"
+            style={{ background: colors.badge }}
+          >
+            🙂
           </div>
         )}
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex items-baseline gap-1.5">
-            <span className="font-black" style={{ color: colors.name }}>
-              {name}
-            </span>
+            <span className="min-w-0 truncate font-black">{name}</span>
             <span
-              className="rounded-[3px] px-1 text-[10px] font-bold"
-              style={{ background: scheme === 'dark' ? '#35373b' : '#e8e8e8', color: colors.muted }}
+              className="shrink-0 rounded-[3px] px-1 text-[10px] font-bold"
+              style={{ background: colors.badge, color: colors.muted }}
             >
               APP
             </span>
-            <span className="text-xs" style={{ color: colors.muted }}>
+            <span className="shrink-0 text-xs" style={{ color: colors.muted }}>
               {t('emails.chatNow')}
             </span>
           </div>
@@ -122,11 +154,7 @@ export function SlackPreview({ message, appName, scheme, zoom }: SlackPreviewPro
               switch (block.type) {
                 case 'header':
                   return (
-                    <div
-                      key={key}
-                      className="mt-1 text-lg font-black"
-                      style={{ color: colors.name }}
-                    >
+                    <div key={key} className="mt-1 text-lg font-black">
                       {textOf(block.text)?.text}
                     </div>
                   );

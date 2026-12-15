@@ -4,10 +4,19 @@ import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
   type Granularity,
   type MetricChannel,
+  type PerformanceTotals,
+  type Person,
+  type SearchKind,
+  type SegmentStats,
+  type SegmentTotals,
   type StatsRange,
   type StatsSource,
+  type TimelineItem,
   defineStats,
 } from './config';
+
+/** The most rows of each kind a person's timeline reads. */
+const TIMELINE_LIMIT = 200;
 
 /**
  * `@sendwend/studio/postgres` — the Studio's numbers read straight from the reporting a
@@ -49,6 +58,22 @@ const addDays = (day: string, count: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + count * 86_400_000).toISOString().slice(0, 10);
 
 /**
+ * An `ilike` pattern for text containing `needle` as typed: `%` and `_` are wildcards there, and
+ * unescaped a search for "100%" found everyone with a "100".
+ */
+export const likeContains = (needle: string): string =>
+  `%${needle.replace(/[\\%_]/g, String.raw`\$&`)}%`;
+
+/**
+ * The smallest UUID v7 of an instant. Event and message ids carry their row's own time, so a time
+ * range reads as a range of the primary key, where `ts` and `sent_at` alone have no index.
+ */
+export const uuidFloor = (iso: string): string => {
+  const hex = Math.max(0, Date.parse(iso)).toString(16).padStart(12, '0');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-0000-0000-000000000000`;
+};
+
+/**
  * One pool per database across reloads: the dev server re-evaluates the stats module on every
  * config change, and a pool per evaluation kept its connections open until Postgres ran out.
  */
@@ -86,7 +111,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
    * The moment the journey clock reads "now": the latest activity in the data, so a
    * fast-forwarded run keeps reading as the history up to today however long ago it ran —
    * anchored on the real now instead, a run from last night had drifted hundreds of journey days
-   * out of every range by morning. Computed per call (never shared across concurrent requests).
+   * out of every range by morning. Segment snapshots are not activity: an idle engine keeps
+   * sweeping, and anchoring on its last sweep drifted the same way. Computed per call (never shared across concurrent requests).
    */
   async function readAnchor(now: number): Promise<number> {
     if (scale === 1) return now;
@@ -95,7 +121,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         (select max(sent_at) from ${t('message')}),
         (select max(node_at) from ${t('instance')}),
         (select max(finished_at) from ${t('instance')}),
-        (select max(taken_at) from ${t('segment_snapshot')})
+        (select max(ts) from ${t('event')}),
+        (select max(opened_at) from ${t('message_open')}),
+        (select max(clicked_at) from ${t('message_click')})
       ) as latest`;
     const row = rows.at(0);
     const latest =
@@ -189,8 +217,153 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
    */
   const converted = sql`(converted_at is not null or status = 'goal')`;
 
+  /**
+   * A copy sent to the person themselves. A Slack or Discord post is logged under the person whose
+   * journey made it but goes to a team channel, where nobody's open is ever known: counted in, it
+   * would be one more message to them and lower every open rate.
+   */
+  const toPerson = sql`(m.channel not in ('slack', 'discord'))`;
+
   const channelFilter = (channel: MetricChannel | undefined) =>
     channel === undefined ? sql`true` : sql`m.channel = ${channel}`;
+
+  /** Workflow id → display name, for the timeline's sentences. */
+  const workflowNames = new Map(
+    options.config.workflows.map((builder) => {
+      const ir = builder.toIR();
+      return [ir.id, ir.meta?.name ?? ir.id] as const;
+    })
+  );
+
+  /** The People filter: name, email or id containing the text, and membership of a segment. */
+  const peopleWhere = (search: string | undefined, segment: string | undefined) => {
+    const needle = search?.trim() ?? '';
+    const like = likeContains(needle);
+    const text =
+      needle === ''
+        ? sql`true`
+        : sql`(p.user_id ilike ${like} or p.props->>'email' ilike ${like}
+            or p.props->>'name' ilike ${like})`;
+    const member =
+      segment === undefined
+        ? sql`true`
+        : sql`exists (select 1 from ${t('segment_member')} sm
+            where sm.user_id = p.user_id and sm.segment = ${segment})`;
+    return sql`${text} and ${member}`;
+  };
+
+  /** The definitions live now: every workflow a trigger routes to, as its stored IR. */
+  const deployed = sql`(select ir.ir from ${t('ir')} ir where ir.content_hash in (
+    select hash from ${t('trigger')} union select hash from ${t('segment_trigger')}
+    union select hash from ${t('date_trigger')}))`;
+
+  /**
+   * Each kind's ids with the texts the database holds for it. A segment is stored without its
+   * display name and a template as the key its nodes send, so those two have only ids.
+   */
+  const searchable = {
+    workflows: sql`select ir->>'id' as id,
+      array_remove(array[ir->>'id', ir->'meta'->>'name', ir->'meta'->>'description'], null) as texts
+      from ${deployed} d`,
+    segments: sql`select id, array[id] as texts from ${t('segment')}`,
+    templates: sql`select distinct key #>> '{}' as id, array[key #>> '{}'] as texts
+      from ${deployed} d, jsonb_path_query(d.ir, 'strict $.**.template') key
+      where jsonb_typeof(key) = 'string'`,
+  } satisfies Record<SearchKind, postgres.PendingQuery<postgres.Row[]>>;
+
+  /**
+   * People as the list and the person page show them: the profile, the first and last event,
+   * their instances (running and all), their message copies and what became of them, and what
+   * they opted out of. Most recently seen first.
+   */
+  async function personRows(
+    onJourneyClock: (
+      instant: postgres.PendingQuery<postgres.Row[]>
+    ) => postgres.PendingQuery<postgres.Row[]>,
+    where: postgres.PendingQuery<postgres.Row[]>,
+    limit: number,
+    offset: number
+  ): Promise<Person[]> {
+    const rows = await sql<
+      {
+        id: string;
+        props: Record<string, unknown> | null;
+        first_seen: Date | null;
+        last_seen: Date | null;
+        active: number;
+        total: number;
+        sent: number;
+        opened: number;
+        clicked: number;
+        undelivered: number;
+        opted_out: string[] | null;
+        segments: { id: string; since: string }[] | null;
+      }[]
+    >`
+      select p.user_id as id, p.props,
+        ${onJourneyClock(sql`seen.first_ts`)} as first_seen,
+        ${onJourneyClock(sql`p.last_ts`)} as last_seen,
+        coalesce(i.active, 0) as active, coalesce(i.total, 0) as total,
+        coalesce(msg.sent, 0) as sent, coalesce(msg.opened, 0) as opened,
+        coalesce(msg.clicked, 0) as clicked, coalesce(msg.undelivered, 0) as undelivered,
+        sup.opted_out, seg.segments
+      from (
+        -- The page first, by the one thing it is ordered by: the rest is counted for its people only
+        select p.user_id, p.props,
+          (select max(ts) from ${t('event')} e where e.user_id = p.user_id) as last_ts
+        from ${t('profile')} p
+        where ${where}
+        order by last_ts desc nulls last, p.user_id
+        limit ${limit} offset ${offset}
+      ) p
+      left join lateral (
+        select min(ts) as first_ts from ${t('event')} e where e.user_id = p.user_id
+      ) seen on true
+      left join lateral (
+        select count(*) filter (where status = 'running')::int as active, count(*)::int as total
+        from ${t('instance')} i where i.user_id = p.user_id
+      ) i on true
+      left join lateral (
+        select count(*)::int as sent,
+          count(opened_at) filter (where ${reached} is not null)::int as opened,
+          count(clicked_at) filter (where ${reached} is not null)::int as clicked,
+          count(*) filter (where undelivered_reason is not null)::int as undelivered
+        from ${t('message')} m where m.user_id = p.user_id and ${toPerson}
+      ) msg on true
+      left join lateral (
+        select array_agg(coalesce(topic, channel) order by ts) as opted_out
+        from ${t('suppression')} s where s.user_id = p.user_id
+      ) sup on true
+      left join lateral (
+        select json_agg(json_build_object('id', sm.segment, 'since', ${onJourneyClock(sql`sm.ts`)})
+          order by sm.ts desc, sm.segment) as segments
+        from ${t('segment_member')} sm where sm.user_id = p.user_id
+      ) seg on true
+      order by p.last_ts desc nulls last, p.user_id`;
+    return rows.map((row) => {
+      const { email, ...properties } = row.props ?? {};
+      const person: Person = {
+        id: row.id,
+        properties,
+        journeys: { active: row.active, total: row.total },
+        messages: {
+          sent: row.sent,
+          opened: row.opened,
+          clicked: row.clicked,
+          undelivered: row.undelivered,
+        },
+        optedOut: row.opted_out ?? [],
+        segments: (row.segments ?? []).map(({ id, since }) => ({
+          id,
+          since: new Date(since).toISOString(),
+        })),
+      };
+      if (typeof email === 'string') person.email = email;
+      if (row.first_seen !== null) person.createdAt = new Date(row.first_seen).toISOString();
+      if (row.last_seen !== null) person.lastSeenAt = new Date(row.last_seen).toISOString();
+      return person;
+    });
+  }
 
   return defineStats({
     async reports() {
@@ -211,7 +384,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           count(${reached})::int as delivered,
           count(opened_at) filter (where ${reached} is not null)::int as opened,
           count(clicked_at) filter (where ${reached} is not null)::int as clicked
-        from ${t('message')} m group by workflow`;
+        from ${t('message')} m where ${toPerson} group by workflow`;
       const days = lastDays();
       const window = realRange({ from: days[0] ?? '', to: days.at(-1) ?? '' });
       const series = await sql<
@@ -222,7 +395,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           count(opened_at) filter (where ${reached} is not null)::int as opened,
           count(clicked_at) filter (where ${reached} is not null)::int as clicked
         from ${t('message')} m
-        where delivered_at >= ${window.from} and delivered_at < ${window.to}
+        where ${toPerson} and delivered_at >= ${window.from} and delivered_at < ${window.to}
         group by 1, 2`;
       const conversions = await sql<{ id: string; day: string; converted: number }[]>`
         select workflow as id,
@@ -233,6 +406,16 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           and coalesce(converted_at, finished_at) >= ${window.from}
           and coalesce(converted_at, finished_at) < ${window.to}
         group by 1, 2`;
+      const entries = await sql<{ id: string; day: string; entered: number }[]>`
+        select workflow as id, to_char(${local('entered_at')}, 'YYYY-MM-DD') as day,
+          count(*)::int as entered
+        from ${t('instance')}
+        where entered_at >= ${window.from} and entered_at < ${window.to}
+        group by 1, 2`;
+      // Failed entries: the run died (an outage, a bug), as the entry ledger records them
+      const failures = await sql<{ id: string; failed: number }[]>`
+        select workflow as id, count(*)::int as failed
+        from ${t('entry')} where status = 'failed' group by workflow`;
       const daily = (id: string, rows: { id: string; day: string }[], key: string) =>
         days.map(
           (day) =>
@@ -251,7 +434,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           delivered: e?.delivered ?? 0,
           opened: e?.opened ?? 0,
           clicked: e?.clicked ?? 0,
+          failed: failures.find((row) => row.id === total.id)?.failed ?? 0,
           series: {
+            entered: daily(total.id, entries, 'entered'),
             delivered: daily(total.id, series, 'delivered'),
             opened: daily(total.id, series, 'opened'),
             clicked: daily(total.id, series, 'clicked'),
@@ -259,6 +444,88 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           },
         };
       });
+    },
+
+    async performance(range) {
+      const { local, realRange } = await openClock();
+      const { from, to } = realRange(range);
+      const [idFrom, idTo] = [uuidFloor(from), uuidFloor(to)];
+      const day = (column: string) => sql`to_char(${local(column)}, 'YYYY-MM-DD')`;
+      // `grouping sets` answers each day and the whole range (day null) in one pass: a range's
+      // percentile cannot be put together from its days'
+      const [before, events, messages, starts, failures, calendar] = await Promise.all([
+        sql<{ count: number }[]>`
+          select count(*)::int as count from ${t('event')} where id < ${idFrom}::uuid`,
+        sql<{ day: string | null; events: number }[]>`
+          select day, count(*)::int as events from (
+            select ${day('ts')} as day from ${t('event')}
+            where id >= ${idFrom}::uuid and id < ${idTo}::uuid
+          ) e group by grouping sets ((day), ())`,
+        sql<
+          {
+            day: string | null;
+            messages: number;
+            undelivered: number;
+            p50: number | null;
+            p95: number | null;
+          }[]
+        >`
+          select day, count(*)::int as messages,
+            count(*) filter (where undelivered)::int as undelivered,
+            percentile_cont(0.5) within group (order by ms) as p50,
+            percentile_cont(0.95) within group (order by ms) as p95
+          from (
+            select ${day('sent_at')} as day,
+              delivered_at is null and undelivered_reason is not null as undelivered,
+              -- greatest() skips nulls: unguarded, an undelivered copy measured 0 ms
+              case when delivered_at is not null then
+                greatest(0, extract(epoch from delivered_at - sent_at) * 1000)::float end as ms
+            from ${t('message')} where id >= ${idFrom}::uuid and id < ${idTo}::uuid
+          ) m group by grouping sets ((day), ())`,
+        // From the claim, not from `ts`: that is the event's own time, which a producer may
+        // have set far in the past. Rows from before `claimed_at` existed measure nothing
+        sql<{ day: string | null; p50: number | null; p95: number | null }[]>`
+          select day, percentile_cont(0.5) within group (order by ms) as p50,
+            percentile_cont(0.95) within group (order by ms) as p95
+          from (
+            select ${day('admitted_at')} as day,
+              case when claimed_at is not null then
+                greatest(0, extract(epoch from admitted_at - claimed_at) * 1000)::float end as ms
+            from ${t('entry')} where admitted_at >= ${from} and admitted_at < ${to}
+          ) e group by grouping sets ((day), ())`,
+        // A run can die before it is admitted, so its claim stands in for the missing start
+        sql<{ day: string | null; failed: number }[]>`
+          select day, count(*)::int as failed from (
+            select ${day('at')} as day from (
+              select coalesce(admitted_at, claimed_at, ts) as at
+              from ${t('entry')} where status = 'failed'
+            ) f where at >= ${from} and at < ${to}
+          ) e group by grouping sets ((day), ())`,
+        sql<{ day: string }[]>`
+          select to_char(d, 'YYYY-MM-DD') as day
+          from generate_series(${range.from}::date, ${range.to}::date, '1 day'::interval) d`,
+      ]);
+      let eventsTotal = before.at(0)?.count ?? 0;
+      const read = (key: string | null): Omit<PerformanceTotals, 'eventsTotal'> => {
+        const sent = messages.find((row) => row.day === key);
+        const started = starts.find((row) => row.day === key);
+        return {
+          events: events.find((row) => row.day === key)?.events ?? 0,
+          messages: sent?.messages ?? 0,
+          undelivered: sent?.undelivered ?? 0,
+          failedRuns: failures.find((row) => row.day === key)?.failed ?? 0,
+          startP50: started?.p50 ?? null,
+          startP95: started?.p95 ?? null,
+          sendP50: sent?.p50 ?? null,
+          sendP95: sent?.p95 ?? null,
+        };
+      };
+      const days = calendar.map(({ day: date }) => {
+        const row = read(date);
+        eventsTotal += row.events;
+        return Object.assign(row, { date, eventsTotal });
+      });
+      return { totals: { ...read(null), eventsTotal }, days };
     },
 
     async nodeStats(workflow) {
@@ -288,7 +555,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       >`
         with m as (
           select * from ${t('message')} m
-          where m.workflow = ${workflow} and ${channelFilter(query.channel)}
+          where m.workflow = ${workflow}
+            and ${query.channel === undefined ? toPerson : channelFilter(query.channel)}
         ),
         events as (
           select ${bucket('sent_at')} as day, 'sent' as kind, false as human from m
@@ -387,6 +655,17 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         group by node_id, template, channel order by node_id, channel`;
     },
 
+    async search(kind, text) {
+      const rows = await sql<{ id: string; texts: string[]; matched: boolean }[]>`
+        select id, texts, exists (
+          select 1 from unnest(texts) held where held ilike ${likeContains(text.trim())}) as matched
+        from (${searchable[kind]}) s`;
+      return {
+        matched: rows.filter((row) => row.matched).map((row) => row.id),
+        searched: Object.fromEntries(rows.map((row) => [row.id, row.texts])),
+      };
+    },
+
     async segments() {
       const { local, realRange, lastDays } = await openClock();
       const sizes = await sql<{ id: string; size: number }[]>`
@@ -416,8 +695,253 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           last = snapshots.find((s) => s.id === id && s.day === day)?.size ?? last;
           return last;
         });
+        // Today is the size right now: a sweep since the last activity falls past the window
+        series[series.length - 1] = size;
         return { id, size, series };
       });
+    },
+
+    async segment(id, range) {
+      const { local, realRange } = await openClock();
+      const { from, to } = realRange(range);
+      const member = sql`select user_id from ${t('segment_member')} where segment = ${id}`;
+      /** Not switched off as a whole: opting out of one topic leaves the channel open. */
+      const open = (channel: string) => sql`not exists (
+        select 1 from ${t('suppression')} s
+        where s.user_id = m.user_id and s.channel = ${channel} and s.topic is null)`;
+      const [now, baseline, snapshots, joined, messages, calendar] = await Promise.all([
+        sql<SegmentStats['now'][]>`
+          select count(*)::int as size,
+            (select count(*)::int from ${t('profile')}) as everyone,
+            count(*) filter (where exists (select 1 from ${t('instance')} i
+              where i.user_id = m.user_id and i.status = 'running'))::int as active,
+            count(*) filter (where
+              (exists (select 1 from ${t('profile')} p
+                where p.user_id = m.user_id and coalesce(p.props->>'email', '') <> '')
+                and ${open('email')})
+              or (exists (select 1 from ${t('device')} d where d.user_id = m.user_id)
+                and ${open('push')}))::int as reachable,
+            count(*) filter (where exists (select 1 from ${t('suppression')} s
+              where s.user_id = m.user_id))::int as "optedOut"
+          from (${member}) m`,
+        sql<{ size: number }[]>`
+          select size from ${t('segment_snapshot')}
+          where segment = ${id} and taken_at < ${from} order by taken_at desc limit 1`,
+        sql<{ day: string; size: number }[]>`
+          select distinct on (day) day, size from (
+            select size, taken_at, to_char(${local('taken_at')}, 'YYYY-MM-DD') as day
+            from ${t('segment_snapshot')}
+            where segment = ${id} and taken_at >= ${from} and taken_at < ${to}
+          ) s order by day, taken_at desc`,
+        sql<{ day: string; joined: number }[]>`
+          select day, count(*)::int as joined from (
+            select to_char(${local('ts')}, 'YYYY-MM-DD') as day from ${t('segment_member')}
+            where segment = ${id} and ts >= ${from} and ts < ${to}
+          ) j group by day`,
+        // Opens and clicks count on the day of their delivery, as in `metrics`: a rate of one cohort
+        sql<{ day: string; delivered: number; opened: number; clicked: number }[]>`
+          select day, count(*)::int as delivered, count(opened_at)::int as opened,
+            count(clicked_at)::int as clicked
+          from (
+            select to_char(${local('delivered_at')}, 'YYYY-MM-DD') as day, opened_at, clicked_at
+            from ${t('message')} m
+            where user_id in (${member}) and ${toPerson} and ${reached} is not null
+              and delivered_at >= ${from} and delivered_at < ${to}
+          ) d group by day`,
+        sql<{ day: string }[]>`
+          select to_char(d, 'YYYY-MM-DD') as day
+          from generate_series(${range.from}::date, ${range.to}::date, '1 day'::interval) d`,
+      ]);
+      const current = now.at(0) ?? { size: 0, everyone: 0, active: 0, reachable: 0, optedOut: 0 };
+      const today = localDate(Date.now());
+      // Carried forward between snapshots; today is the size right now
+      let size: number | null = baseline.at(0)?.size ?? null;
+      const totals: SegmentTotals = { size, joined: 0, delivered: 0, opened: 0, clicked: 0 };
+      const days = calendar.map(({ day: date }) => {
+        size =
+          date === today ? current.size : (snapshots.find((s) => s.day === date)?.size ?? size);
+        const sent = messages.find((row) => row.day === date);
+        const row = {
+          date,
+          size,
+          joined: joined.find((j) => j.day === date)?.joined ?? 0,
+          delivered: sent?.delivered ?? 0,
+          opened: sent?.opened ?? 0,
+          clicked: sent?.clicked ?? 0,
+        };
+        totals.size = size;
+        totals.joined += row.joined;
+        totals.delivered += row.delivered;
+        totals.opened += row.opened;
+        totals.clicked += row.clicked;
+        return row;
+      });
+      return { now: current, totals, days };
+    },
+
+    async people({ limit, offset, search, segment }) {
+      const { onJourneyClock } = await openClock();
+      const where = peopleWhere(search, segment);
+      const counts = await sql<{ total: number }[]>`
+        select count(*)::int as total from ${t('profile')} p where ${where}`;
+      const rows = await personRows(onJourneyClock, where, limit, offset);
+      return { total: counts.at(0)?.total ?? 0, people: rows };
+    },
+
+    async person(id) {
+      const { onJourneyClock } = await openClock();
+      const rows = await personRows(onJourneyClock, sql`p.user_id = ${id}`, 1, 0);
+      return rows.at(0) ?? null;
+    },
+
+    async timeline(id) {
+      const { onJourneyClock } = await openClock();
+      const at = (column: postgres.PendingQuery<postgres.Row[]>) => onJourneyClock(column);
+      const iso = (value: Date | string) => new Date(value).toISOString();
+      const [events, instances, messages, opens, clicks, suppressions, devices] = await Promise.all(
+        [
+          sql<{ at: Date; name: string; payload: Record<string, unknown> | null }[]>`
+          select ${at(sql`ts`)} as at, name, payload from ${t('event')}
+          where user_id = ${id} order by ts desc limit ${TIMELINE_LIMIT}`,
+          sql<
+            {
+              instance_id: string;
+              workflow: string;
+              entered_at: Date;
+              converted_at: Date | null;
+              finished_at: Date | null;
+              status: string;
+              converted: boolean;
+            }[]
+          >`
+          select instance_id, workflow, ${at(sql`entered_at`)} as entered_at,
+            ${at(sql`converted_at`)} as converted_at, ${at(sql`finished_at`)} as finished_at, status,
+            ${converted} as converted
+          from ${t('instance')} where user_id = ${id}
+          order by entered_at desc limit ${TIMELINE_LIMIT}`,
+          sql<
+            {
+              at: Date;
+              workflow: string;
+              template: string;
+              channel: string;
+              node_id: string;
+              delivered: boolean;
+              reason: string | null;
+            }[]
+          >`
+          select ${at(sql`sent_at`)} as at, workflow, template, channel, node_id,
+            ${reached} is not null as delivered, undelivered_reason as reason
+          from ${t('message')} m where user_id = ${id}
+          order by sent_at desc limit ${TIMELINE_LIMIT}`,
+          sql<
+            {
+              at: Date;
+              template: string;
+              channel: string;
+              machine: boolean;
+              user_agent: string | null;
+              country: string | null;
+            }[]
+          >`
+          select ${at(sql`o.opened_at`)} as at, m.template, m.channel, o.machine,
+            o.user_agent, o.country
+          from ${t('message_open')} o join ${t('message')} m on m.id = o.message_id
+          where m.user_id = ${id} order by o.opened_at desc limit ${TIMELINE_LIMIT}`,
+          sql<{ at: Date; template: string; url: string; machine: boolean }[]>`
+          select ${at(sql`c.clicked_at`)} as at, m.template, c.url, c.machine
+          from ${t('message_click')} c join ${t('message')} m on m.id = c.message_id
+          where m.user_id = ${id} order by c.clicked_at desc limit ${TIMELINE_LIMIT}`,
+          sql<{ at: Date; channel: string; topic: string | null }[]>`
+          select ${at(sql`ts`)} as at, channel, topic from ${t('suppression')}
+          where user_id = ${id}`,
+          sql<{ at: Date; platform: string; token: string }[]>`
+          select ${at(sql`created_at`)} as at, platform, token from ${t('device')}
+          where user_id = ${id}`,
+        ]
+      );
+      const name = (workflow: string) => workflowNames.get(workflow) ?? workflow;
+      const items: TimelineItem[] = [
+        ...events.map((row): TimelineItem => ({
+          kind: 'event',
+          at: iso(row.at),
+          name: row.name,
+          payload: row.payload ?? {},
+        })),
+        ...instances.flatMap((row): TimelineItem[] => {
+          const entered: TimelineItem = {
+            kind: 'entered',
+            at: iso(row.entered_at),
+            workflow: row.workflow,
+            name: name(row.workflow),
+            instanceId: row.instance_id,
+          };
+          const run: TimelineItem[] = [entered];
+          if (row.converted_at !== null && row.status !== 'goal') {
+            run.push({
+              kind: 'converted',
+              at: iso(row.converted_at),
+              workflow: row.workflow,
+              name: name(row.workflow),
+            });
+          }
+          if (row.finished_at !== null && row.status !== 'running') {
+            run.push({
+              kind: 'finished',
+              at: iso(row.finished_at),
+              workflow: row.workflow,
+              name: name(row.workflow),
+              status: row.status,
+              converted: row.converted,
+            });
+          }
+          return run;
+        }),
+        ...messages.map((row): TimelineItem => ({
+          kind: 'message',
+          at: iso(row.at),
+          workflow: row.workflow,
+          template: row.template,
+          channel: row.channel,
+          nodeId: row.node_id,
+          status: row.delivered ? 'delivered' : row.reason === null ? 'sent' : 'undelivered',
+          reason: row.reason,
+        })),
+        ...opens.map((row): TimelineItem => ({
+          kind: 'opened',
+          at: iso(row.at),
+          template: row.template,
+          channel: row.channel,
+          machine: row.machine,
+          userAgent: row.user_agent,
+          country: row.country,
+        })),
+        ...clicks.map((row): TimelineItem => ({
+          kind: 'clicked',
+          at: iso(row.at),
+          template: row.template,
+          url: row.url,
+          machine: row.machine,
+        })),
+        ...suppressions.map((row): TimelineItem => ({
+          kind: 'unsubscribed',
+          at: iso(row.at),
+          template: row.channel,
+          topic: row.topic,
+        })),
+        ...devices.map((row): TimelineItem => ({
+          kind: 'device',
+          at: iso(row.at),
+          platform: row.platform,
+          token: row.token,
+        })),
+      ];
+      // Newest first; at the same instant the effect reads above its cause (a message above
+      // the entry that sent it), as a newest-first list should
+      return items
+        .map((item, index) => ({ item, index }))
+        .sort((a, b) => b.item.at.localeCompare(a.item.at) || b.index - a.index)
+        .map(({ item }) => item);
     },
 
     async profiles(segment, { limit, offset }) {

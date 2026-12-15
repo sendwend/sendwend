@@ -12,11 +12,9 @@ import {
   useListNavigation,
   useRole,
 } from '@floating-ui/react';
-import { Check, ChevronDown, type LucideIcon } from 'lucide-react';
+import { Check, ChevronsUpDown, type LucideIcon } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { cn } from '../../utils/cn';
-import { Button } from '../button';
-import { superellipse } from '../corner-shape';
 
 /**
  * Custom select for header switchers, built on floating-ui rather than a
@@ -54,7 +52,7 @@ export function Dropdown({ value, options, onChange, placeholder, className }: P
     placement: 'bottom-start',
     whileElementsMounted: autoUpdate,
     middleware: [
-      offset(4),
+      offset(6),
       flip({ padding: 8 }),
       size({
         padding: 8,
@@ -85,13 +83,14 @@ export function Dropdown({ value, options, onChange, placeholder, className }: P
 
   return (
     <>
-      <Button
+      {/* The trigger is the design system's Select trigger at `sm`, with the option's icon. */}
+      <button
+        type="button"
         ref={setReference}
-        size="sm"
-        variant="outline"
         className={cn(
-          /* `Button` is medium by default; a switcher reads as a value, not a command. */
-          'min-w-0 justify-between gap-1.5 font-normal',
+          'flex h-9 min-w-0 items-center justify-between gap-2 rounded-lg px-2 text-left text-sm transition-colors duration-100',
+          'border border-transparent bg-textfield shadow-xs ring-1 ring-edge hover:ring-edge-strong',
+          'focus-visible:border-accent-text focus-visible:ring-3 focus-visible:ring-accent-badge focus-visible:outline-hidden',
           selected === undefined && 'text-placeholder',
           className
         )}
@@ -109,16 +108,16 @@ export function Dropdown({ value, options, onChange, placeholder, className }: P
           )}
           <span className="truncate">{selected?.label ?? placeholder}</span>
         </span>
-        <ChevronDown size={16} strokeWidth={2} aria-hidden className="shrink-0 text-secondary" />
-      </Button>
+        <ChevronsUpDown size={16} aria-hidden className="shrink-0 text-tertiary" />
+      </button>
       {open && (
         <FloatingFocusManager context={context} modal={false}>
           <div
             ref={setFloating}
             style={floatingStyles}
             className={cn(
-              'z-50 max-w-96 min-w-64 overflow-y-auto rounded-xl border border-border bg-card p-1',
-              'shadow-lg shadow-card-shadow'
+              'z-50 max-w-96 min-w-64 overflow-y-auto rounded-xl border border-transparent bg-card p-1',
+              'shadow-lg ring-1 ring-edge outline-hidden'
             )}
             {...getFloatingProps()}
           >
@@ -136,10 +135,9 @@ export function Dropdown({ value, options, onChange, placeholder, className }: P
                   aria-selected={isSelected}
                   tabIndex={activeIndex === index ? 0 : -1}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left',
+                    'flex w-full items-center gap-2 rounded-lg py-1.5 pr-2 pl-2 text-left outline-hidden',
                     activeIndex === index && 'bg-selected'
                   )}
-                  style={superellipse}
                   {...getItemProps({
                     onClick() {
                       onChange?.(option.value);
@@ -167,7 +165,12 @@ export function Dropdown({ value, options, onChange, placeholder, className }: P
                     )}
                   </span>
                   {isSelected && (
-                    <Check size={16} strokeWidth={2} aria-hidden className="shrink-0 text-accent" />
+                    <Check
+                      size={16}
+                      strokeWidth={2}
+                      aria-hidden
+                      className="shrink-0 text-accent-text"
+                    />
                   )}
                 </button>
               );

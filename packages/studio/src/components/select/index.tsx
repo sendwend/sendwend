@@ -1,70 +1,126 @@
-import { ChevronDown } from 'lucide-react';
-import type { ComponentProps } from 'react';
+import { useMergeRefs } from '@floating-ui/react';
+import { ChevronsUpDownIcon } from 'lucide-react';
+import type { Ref } from 'react';
 import { cn } from '../../utils/cn';
+import type { Size } from '../input';
 
-/**
- * Native select on the same size ramp and field colours as `Input`, adapted
- * from the template project's design system (its floating-label variant is
- * marketing-page specific; the studio wants a plain field).
- */
-export type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+export type { Size } from '../input';
+import { type Option, useSelectMenu } from './menu';
 
-interface Props extends Omit<ComponentProps<'select'>, 'size' | 'onChange'> {
+interface Props {
+  /** The trigger's height, padding, text and radius, matching an `Input` of the same size. */
   size?: Size;
-  className?: string;
+  options: Option[];
+  value?: string;
   placeholder?: string;
+  invalid?: boolean;
+  disabled?: boolean;
+  id?: string;
+  /** Its name, when no visible label gives one. */
+  'aria-label'?: string;
+  /** Submitted with a native form through a hidden input. */
+  name?: string;
+  className?: string;
+  /** The button, which takes focus (react-hook-form focuses it on an error). */
+  ref?: Ref<HTMLButtonElement>;
+  /** Where the menu is portaled; see `useSelectMenu`. */
+  portalRoot?: HTMLElement | null;
   onChange?: (value: string) => void;
-  options?: { value: string; label: string }[];
+  onBlur?: () => void;
 }
 
 const SIZE_STYLE: Record<Size, string> = {
-  xs: 'h-7 pl-2 pr-7 text-xs rounded-md focus-visible:ring-2',
-  sm: 'h-9 pl-2 pr-8 text-sm rounded-lg focus-visible:ring-3',
-  md: 'h-10 pl-3 pr-8 text-sm rounded-xl focus-visible:ring-3',
-  lg: 'h-12 pl-4 pr-9 text-md rounded-xl focus-visible:ring-4',
-  xl: 'h-14 pl-4 pr-9 text-lg rounded-2xl focus-visible:ring-4',
+  xs: 'h-7 gap-1.5 px-2 text-xs rounded-md',
+  sm: 'h-9 gap-2 px-2 text-sm rounded-lg',
+  md: 'h-10 gap-2 px-3 text-sm rounded-xl',
+  lg: 'h-12 gap-2 px-4 text-md rounded-xl',
+  xl: 'h-14 gap-2 px-4 text-lg rounded-2xl',
 };
 
+const ICON_SIZE: Record<Size, number> = { xs: 14, sm: 16, md: 16, lg: 18, xl: 20 };
+
+// The menu's radius is the option's plus its 4px padding, so they nest.
+const MENU_STYLE: Record<Size, string> = {
+  xs: 'rounded-lg',
+  sm: 'rounded-xl',
+  md: 'rounded-xl',
+  lg: 'rounded-xl',
+  xl: 'rounded-2xl',
+};
+
+const OPTION_STYLE: Record<Size, string> = {
+  xs: 'py-1 pl-2 text-xs rounded-sm',
+  sm: 'py-1.5 pl-2 text-sm rounded-lg',
+  md: 'py-2 pl-3 text-sm rounded-lg',
+  lg: 'py-2 pl-3 text-md rounded-lg',
+  xl: 'py-2.5 pl-4 text-lg rounded-xl',
+};
+
+/**
+ * Ported from Sendwend's design system.
+ *
+ * A select styled and sized (`xs`–`xl`) like `Input`, with the menu from `useSelectMenu`. */
 export function Select({
   size = 'md',
-  value,
   options,
-  className,
+  value,
   placeholder,
+  invalid = false,
+  disabled,
+  id,
+  name,
+  className,
+  ref,
+  portalRoot,
   onChange,
-  ...props
+  onBlur,
+  'aria-label': ariaLabel,
 }: Props) {
+  const { selected, setReference, getReferenceProps, menu } = useSelectMenu({
+    options,
+    value,
+    disabled,
+    portalRoot,
+    menuClassName: MENU_STYLE[size],
+    optionClassName: OPTION_STYLE[size],
+    iconSize: ICON_SIZE[size],
+    onChange,
+  });
+  const buttonRef = useMergeRefs([setReference, ref]);
+
   return (
-    <div className={cn('relative', className)}>
-      <select
-        {...props}
-        value={value}
+    <>
+      <button
+        id={id}
+        type="button"
+        ref={buttonRef}
+        disabled={disabled}
+        aria-invalid={invalid}
+        aria-label={ariaLabel}
+        {...getReferenceProps({ onBlur })}
         className={cn(
-          'w-full cursor-pointer appearance-none truncate transition-colors duration-100',
-          'border bg-textfield focus:outline-none focus-visible:border-accent',
-          'focus-visible:ring-accent/40 dark:focus-visible:ring-accent/50',
-          value === '' || value === undefined ? 'text-placeholder' : 'text-primary',
-          SIZE_STYLE[size]
+          'flex w-full items-center text-left transition-colors duration-100',
+          'border border-transparent bg-textfield shadow-xs ring-1 ring-edge hover:ring-edge-strong',
+          // Keyboard focus only, as Catalyst and the native select: once open, the menu shows
+          // what is being picked.
+          'focus-visible:border-accent-text focus-visible:ring-3 focus-visible:ring-accent-badge focus-visible:outline-hidden',
+          'disabled:cursor-not-allowed disabled:opacity-60',
+          invalid &&
+            'border-destructive ring-3 ring-destructive/20 hover:ring-destructive/20 dark:ring-destructive/30 dark:hover:ring-destructive/30',
+          SIZE_STYLE[size],
+          className
         )}
-        onChange={(e) => onChange?.(e.target.value)}
       >
-        {placeholder !== undefined && (
-          <option value="" hidden>
-            {placeholder}
-          </option>
+        {selected?.icon !== undefined && (
+          <selected.icon size={ICON_SIZE[size]} aria-hidden className="shrink-0 text-secondary" />
         )}
-        {options?.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      <ChevronDown
-        size={16}
-        strokeWidth={2}
-        aria-hidden
-        className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-secondary"
-      />
-    </div>
+        <span className={cn('flex-1 truncate', !selected && 'text-placeholder')}>
+          {selected?.label ?? placeholder}
+        </span>
+        <ChevronsUpDownIcon size={ICON_SIZE[size]} className="shrink-0 text-tertiary" />
+      </button>
+      {name && <input type="hidden" name={name} value={value ?? ''} />}
+      {menu}
+    </>
   );
 }

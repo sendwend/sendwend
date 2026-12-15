@@ -54,13 +54,13 @@ export function DiscordPreview({ message, appName, scheme, zoom }: DiscordPrevie
         )}
         <div className="min-w-0 flex-1 text-[15px] leading-[1.375]">
           <div className="flex items-center gap-1.5">
-            <span className="font-medium" style={{ color: colors.name }}>
+            <span className="min-w-0 truncate font-medium" style={{ color: colors.name }}>
               {name}
             </span>
-            <span className="rounded-[3px] bg-[#5865f2] px-1 text-[10px] leading-4 font-semibold text-white">
+            <span className="shrink-0 rounded-[3px] bg-[#5865f2] px-1 text-[10px] leading-4 font-semibold text-white">
               APP
             </span>
-            <span className="text-xs" style={{ color: colors.muted }}>
+            <span className="shrink-0 text-xs" style={{ color: colors.muted }}>
               {t('emails.chatNow')}
             </span>
           </div>

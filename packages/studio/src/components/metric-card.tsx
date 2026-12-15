@@ -31,8 +31,11 @@ export type Trend = 'up' | 'down' | 'flat';
 export interface MetricSeries {
   /** Named in the hover readout, beside its colour swatch. */
   label: string;
-  /** One value per bucket, oldest first; as long as `dates`. */
-  values: readonly number[];
+  /**
+   * One value per bucket, oldest first; as long as `dates`. Null is a bucket with nothing to
+   * measure (a latency on an idle day): the line breaks there rather than dropping to zero.
+   */
+  values: readonly (number | null)[];
 }
 
 export interface MetricCardProps {
@@ -40,7 +43,8 @@ export interface MetricCardProps {
   /** The current bucket, already formatted ('9,280', '26.2%'). */
   value: string;
   /** Period-over-period change, already formatted and signed. */
-  delta?: { text: string; trend: Trend };
+  /** `lowerIsBetter` swaps the colours, for a latency or a failure count. */
+  delta?: { text: string; trend: Trend; lowerIsBetter?: boolean };
   /**
    * Bucket dates, oldest first, already formatted: the card has no business
    * knowing the locale, and the hover readout is the only place they are read.
@@ -54,6 +58,8 @@ export interface MetricCardProps {
   series: readonly MetricSeries[];
   /** Formats the extremes in the plot's corners, and the values under the cursor. */
   format: (value: number) => string;
+  /** Starts the y axis at zero instead of the lowest value, so a dip keeps its true size. */
+  fromZero?: boolean;
 }
 
 /**
@@ -80,11 +86,21 @@ const TOP_PAD = 22;
  * table: accent is the only colour in the studio.
  */
 const seriesColor = (index: number): string =>
-  `color-mix(in oklab, var(--color-accent) ${Math.round(100 * 0.7 ** index)}%, var(--color-card))`;
+  `color-mix(in oklab, var(--color-accent-stroke) ${Math.round(100 * 0.7 ** index)}%, var(--color-card))`;
 
 interface Point {
   x: number;
   y: number;
+}
+
+/** The unbroken stretches of a series: a null bucket ends one. */
+function stretches(points: readonly (Point | null)[]): Point[][] {
+  const runs: Point[][] = [[]];
+  for (const point of points) {
+    if (point === null) runs.push([]);
+    else runs.at(-1)?.push(point);
+  }
+  return runs.filter((run) => run.length > 0);
 }
 
 /**
@@ -96,6 +112,8 @@ function splinePath(points: readonly Point[]): string {
   if (points.length === 0) return '';
   const first = points[0];
   let d = `M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`;
+  /* A lone point between gaps: a hair of a line, which the round cap draws as a dot. */
+  if (points.length === 1) return `${d} h 0.01`;
   for (let i = 0; i < points.length - 1; i++) {
     /* Clamped neighbours, so the end segments bend the same way as the middle. */
     const p0 = points[Math.max(0, i - 1)];
@@ -117,32 +135,46 @@ const TREND_STYLE: Record<Trend, string> = {
   flat: 'text-secondary',
 };
 
+const OPPOSITE: Record<Trend, Trend> = { up: 'down', down: 'up', flat: 'flat' };
+
 const TREND_ICON: Record<Trend, LucideIcon> = { up: ArrowUp, down: ArrowDown, flat: Minus };
 
-export function MetricCard({ label, value, delta, dates, series, format }: MetricCardProps) {
+export function MetricCard({
+  label,
+  value,
+  delta,
+  dates,
+  series,
+  format,
+  fromZero = false,
+}: MetricCardProps) {
   const gradientId = useId();
   /** Which bucket the cursor is over; null once it leaves the plot. */
   const [active, setActive] = useState<number | null>(null);
 
   /* One scale for every line on the card: the components sum to the head
      series, and a shared axis is the only way that addition is visible. */
-  const all = series.flatMap((one) => [...one.values]);
+  const all = series.flatMap((one) => one.values.filter((value) => value !== null));
   const max = Math.max(...all, 0);
-  const min = Math.min(...all, max);
+  const min = fromZero ? 0 : Math.min(...all, max);
   /* A flat series has no range to scale against; park it on the baseline. */
   const span = max - min || 1;
   const stepX = dates.length > 1 ? VIEW_WIDTH / (dates.length - 1) : 0;
   const yOf = (point: number) => TOP_PAD + (1 - (point - min) / span) * (VIEW_HEIGHT - TOP_PAD);
   const plotted = series.map((one) =>
-    one.values.map((point, index) => ({ x: index * stepX, y: yOf(point) }))
+    one.values.map((point, index) => (point === null ? null : { x: index * stepX, y: yOf(point) }))
   );
 
   const head = plotted.length > 0 ? plotted[0] : [];
-  const line = splinePath(head);
   /* The fill closes the curve to the bottom edge and back to where it started.
      Only the head series gets one: three stacked washes would muddy the plot
      and the components are read as lines against the total, not as volumes. */
-  const area = line === '' ? '' : `${line} L ${VIEW_WIDTH} ${VIEW_HEIGHT} L 0 ${VIEW_HEIGHT} Z`;
+  const area = stretches(head)
+    .map(
+      (run) =>
+        `${splinePath(run)} L ${run[run.length - 1].x.toFixed(1)} ${VIEW_HEIGHT} L ${run[0].x.toFixed(1)} ${VIEW_HEIGHT} Z`
+    )
+    .join(' ');
 
   const DeltaIcon = delta ? TREND_ICON[delta.trend] : undefined;
 
@@ -172,18 +204,24 @@ export function MetricCard({ label, value, delta, dates, series, format }: Metri
         <h3 className="text-sm font-medium">{label}</h3>
       </div>
 
-      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 pt-3">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 px-4 py-3">
         <span className="text-2xl font-semibold tracking-tight tabular-nums">{value}</span>
         {delta !== undefined && DeltaIcon !== undefined && (
-          <span className={cn('inline-flex items-center gap-1 text-xs', TREND_STYLE[delta.trend])}>
+          <span
+            className={cn(
+              'inline-flex items-center gap-1 text-xs',
+              TREND_STYLE[delta.lowerIsBetter === true ? OPPOSITE[delta.trend] : delta.trend]
+            )}
+          >
             <DeltaIcon size={12} strokeWidth={2.5} aria-hidden />
             {delta.text}
           </span>
         )}
       </div>
 
+      {/* On the card's floor: a neighbour whose delta wraps makes the whole row taller. */}
       <div
-        className="relative mt-3"
+        className="relative mt-auto"
         onPointerMove={trackPointer}
         onPointerLeave={() => setActive(null)}
       >
@@ -205,7 +243,7 @@ export function MetricCard({ label, value, delta, dates, series, format }: Metri
           {/* Components first, head last: where they cross, the total is the
               line you want on top. */}
           {plotted
-            .map((points, index) => ({ d: splinePath(points), index }))
+            .map((points, index) => ({ d: stretches(points).map(splinePath).join(' '), index }))
             .filter((entry) => entry.d !== '')
             .reverse()
             .map((entry) => (
@@ -236,12 +274,15 @@ export function MetricCard({ label, value, delta, dates, series, format }: Metri
           <HoverReadout
             x={dates.length > 1 ? hovered / (dates.length - 1) : 0}
             date={dates[hovered]}
-            rows={series.map((one, index) => ({
-              color: seriesColor(index),
-              label: one.label,
-              value: format(one.values[hovered]),
-              y: plotted[index][hovered].y,
-            }))}
+            rows={series.map((one, index) => {
+              const value = one.values[hovered];
+              return {
+                color: seriesColor(index),
+                label: one.label,
+                value: value === null ? '—' : format(value),
+                y: plotted[index][hovered]?.y,
+              };
+            })}
           />
         )}
       </div>
@@ -254,8 +295,8 @@ interface ReadoutRow {
   color: string;
   label: string;
   value: string;
-  /** Plot pixels from the top — the viewBox height is the rendered height. */
-  y: number;
+  /** Plot pixels from the top (the viewBox height is the rendered height); absent in a gap. */
+  y: number | undefined;
 }
 
 /**
@@ -276,13 +317,15 @@ function HoverReadout({ x, date, rows }: { x: number; date: string; rows: readon
   return (
     <div aria-hidden className="pointer-events-none">
       <div className="absolute inset-y-0 w-px bg-border" style={{ left }} />
-      {rows.map((row) => (
-        <div
-          key={row.label}
-          className="absolute size-2.5 rounded-full border-2 border-card"
-          style={{ left, top: row.y, background: row.color, transform: 'translate(-50%, -50%)' }}
-        />
-      ))}
+      {rows
+        .filter((row) => row.y !== undefined)
+        .map((row) => (
+          <div
+            key={row.label}
+            className="absolute size-2.5 rounded-full border-2 border-card"
+            style={{ left, top: row.y, background: row.color, transform: 'translate(-50%, -50%)' }}
+          />
+        ))}
       {/*
         Anchored by the same fraction it sits at: the panel hugs the left edge
         at the start of the series and the right edge at the end, so the card
@@ -296,7 +339,7 @@ function HoverReadout({ x, date, rows }: { x: number; date: string; rows: readon
         the label, which keeps the value flush right.
       */}
       <div
-        className="absolute top-0 grid w-max items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-2.5 py-2 text-xs shadow-md shadow-card-shadow"
+        className="absolute top-0 grid w-max items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-2.5 py-2 text-xs"
         style={{
           ...superellipse,
           left,

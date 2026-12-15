@@ -3,7 +3,6 @@ import { Link, Outlet, createRoute, useLocation, useNavigate } from '@tanstack/r
 import { clsx } from 'clsx';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Breadcrumb } from '../../components/breadcrumb';
 import { EmailThumbnail } from '../../components/email-thumbnail';
 import { SearchInput } from '../../components/input/search-input';
 import { NodeInspector, type NodeSource } from '../../components/node-inspector';
@@ -17,8 +16,9 @@ import { lookup } from '../../utils/lookup';
 import { formatIssues, resolvePush } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { useTheme } from '../integrations/theme/root-provider';
-import { PageChrome } from '../page-chrome';
+import { PageHeader } from '../page-header';
 import { studioGet } from '../studio';
+import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
 
 /* ---------------------------------- List ---------------------------------- */
@@ -34,16 +34,9 @@ function WorkflowsIndex() {
     [config]
   );
 
-  /* Substring match over everything a workflow is known by: key, name, description. */
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (needle === '') return items;
-    return items.filter(({ key, ir }) =>
-      [key, ir.meta?.name ?? '', ir.meta?.description ?? ''].some((text) =>
-        text.toLowerCase().includes(needle)
-      )
-    );
-  }, [items, query]);
+  /* Everything a workflow is known by: key, name, description. */
+  const matches = useSearch(config.stats, 'workflows', query);
+  const filtered = items.filter(({ key, ir }) => matches(key, ir.meta?.name, ir.meta?.description));
 
   const { data: reports } = useQuery({
     queryKey: ['reports'],
@@ -53,29 +46,30 @@ function WorkflowsIndex() {
 
   if (items.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center text-sm text-muted">
-        {t('workflows.empty')}
-      </div>
+      <>
+        <PageHeader title={t('workflows.title')} />
+        <div className="flex flex-1 items-center justify-center text-sm text-muted">
+          {t('workflows.empty')}
+        </div>
+      </>
     );
   }
 
   return (
     /* Nothing here scrolls: the shell's content column is the one scrollport. */
     <div className="flex-1">
-      <PageChrome breadcrumb={<Breadcrumb items={[{ label: t('nav.workflows') }]} />} />
-      {/*
-        The search field belongs with what it filters, not up in the chrome.
-        It scrolls away with the list: only the app header pins, and a stack
-        of three fixed bars over a short list was more chrome than content.
-      */}
-      <div className="px-6 pt-4 pb-3">
+      <PageHeader
+        title={t('workflows.title')}
+        description={t('workflows.listDescription', { count: items.length })}
+      >
         <SearchInput
-          className="w-72"
+          size="md"
+          className="sm:flex-1"
           placeholder={t('workflows.searchPlaceholder')}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(event) => setQuery(event.target.value)}
         />
-      </div>
+      </PageHeader>
       <div className="px-6 pb-6">
         {filtered.length === 0 ? (
           <div className="flex items-center justify-center py-24 text-sm text-muted">
@@ -117,56 +111,33 @@ function WorkflowDetail() {
 
   const ir = lookup(config.workflows, id);
 
-  /* Switcher options: every workflow in the project, labelled by its meta name. */
-  const options = useMemo(
-    () =>
-      Object.entries(config.workflows).map(([key, ir]) => ({
-        value: key,
-        label: displayName(ir.meta?.name, t('common.untitled')),
-      })),
-    [config, t]
-  );
-
   if (ir === undefined) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
-        <p>{t('workflows.notFound', { id })}</p>
-        <Link to="/workflows" className="text-primary underline">
-          {t('common.back')}
-        </Link>
-      </div>
+      <>
+        <PageHeader parent={{ label: t('nav.workflows'), to: '/workflows' }} title={id} />
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
+          <p>{t('workflows.notFound', { id })}</p>
+          <Link to="/workflows" className="text-primary underline">
+            {t('common.back')}
+          </Link>
+        </div>
+      </>
     );
   }
 
-  /*
-   * The header is the root's. This view contributes a breadcrumb whose leaf is
-   * the workflow switcher; the view tabs sit at the top-left of the content,
-   * where switching a view belongs.
-   */
+  /* One title row: back to the list, which workflow, and its views. */
   return (
     <div className="flex flex-1 flex-col">
-      <PageChrome
-        breadcrumb={
-          <Breadcrumb
-            items={[
-              { label: t('nav.workflows'), to: '/workflows' },
-              {
-                label: options.find((option) => option.value === id)?.label ?? id,
-                to: '/workflows/$id',
-                params: { id },
-              },
-              { label: t(activeTab.label) },
-            ]}
-          />
-        }
-      />
-      <div className="px-6 py-3">
+      <PageHeader
+        parent={{ label: t('nav.workflows'), to: '/workflows' }}
+        title={displayName(ir.meta?.name, id)}
+      >
         <Tabs
           className="w-fit"
           items={TABS.map((tab) => ({ to: tab.to, label: t(tab.label), exact: tab.exact }))}
           params={{ id }}
         />
-      </div>
+      </PageHeader>
 
       {/*
         `min-h-0` only for the canvas. Every other tab is a document that

@@ -217,8 +217,14 @@ export async function loadSnapshot(options: {
 /** The `StatsSource` methods, the only names the stats endpoint answers. */
 export const STATS_METHODS = [
   'reports',
+  'performance',
   'segments',
+  'segment',
+  'search',
   'profiles',
+  'people',
+  'person',
+  'timeline',
   'nodeStats',
   'metrics',
   'links',

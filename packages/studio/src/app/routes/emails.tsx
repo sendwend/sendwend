@@ -1,92 +1,133 @@
 import { createRoute, useNavigate } from '@tanstack/react-router';
+import { LayoutGrid, LayoutTemplate, List, type LucideIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Breadcrumb } from '../../components/breadcrumb';
-import { EmailList, type EmailListItem } from '../../components/email-list';
+import { EmailList } from '../../components/email-list';
+import { IconSwitch } from '../../components/icon-switch';
 import { SearchInput } from '../../components/input/search-input';
+import { Select } from '../../components/select';
 import { collectTemplates } from '../../components/template-refs';
 import { TemplatesPage } from '../../components/templates-page';
 import { displayName } from '../../utils/label';
 import { type Props, lookupTemplate } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { useTheme } from '../integrations/theme/root-provider';
-import { PageChrome } from '../page-chrome';
+import { PageHeader } from '../page-header';
+import {
+  TEMPLATE_TYPES,
+  TEMPLATE_TYPE_ICON,
+  TemplateCards,
+  templateItems,
+} from '../template-cards';
+import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
 
 /* ---------------------------------- List ---------------------------------- */
+
+/** The type filter's value for "every type"; channels never start with a colon. */
+const ALL_TYPES = ':all';
+/** The list by default: more templates at a glance. The grid shows what each one sends. */
+const VIEWS = ['list', 'grid'] as const;
+type View = (typeof VIEWS)[number];
+const VIEW_ICON: Record<View, LucideIcon> = { list: List, grid: LayoutGrid };
+const VIEW_KEY = 'sendwend-studio-templates-view';
+
+function storedView(): View {
+  return VIEWS.find((view) => view === localStorage.getItem(VIEW_KEY)) ?? 'list';
+}
 
 function EmailsIndex() {
   const { config } = emailsIndexRoute.useRouteContext();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
+  const [type, setType] = useState(ALL_TYPES);
+  const { resolved } = useTheme();
+  const [view, setView] = useState(storedView);
 
-  const items = useMemo(() => {
-    const refs = collectTemplates(Object.values(config.workflows), config);
-    return refs.map((ref) => {
-      // Each channel reads its own registry — a push key is registered in `pushes`,
-      // a chat key in the registry named after its client
-      const found = lookupTemplate(config, ref.channel, ref.key);
-      const labels = { name: found?.entry.title, description: found?.entry.description };
-      const item: EmailListItem = {
-        key: ref.key,
-        channel: ref.channel,
-        registered: found !== undefined,
-      };
-      if (labels.name !== undefined) item.name = labels.name;
-      if (labels.description !== undefined) item.description = labels.description;
-      return item;
-    });
-  }, [config]);
+  const items = useMemo(() => templateItems(config), [config]);
 
-  /* Substring match over everything a template is known by: key, name, description. */
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    if (needle === '') return items;
-    return items.filter((item) =>
-      [item.key, item.name ?? '', item.description ?? ''].some((text) =>
-        text.toLowerCase().includes(needle)
-      )
-    );
-  }, [items, query]);
+  /* The channels this project's templates use, in a fixed order, for the type filter. */
+  const typeOptions = useMemo(() => {
+    const present = new Set(items.map((item) => item.type));
+    return [
+      { value: ALL_TYPES, label: t('emails.types.all'), icon: LayoutTemplate },
+      ...TEMPLATE_TYPES.filter((channel) => present.has(channel)).map((channel) => ({
+        value: channel,
+        label: t(`emails.types.${channel}`),
+        icon: TEMPLATE_TYPE_ICON[channel],
+      })),
+    ];
+  }, [items, t]);
+
+  /* The type, then the search over everything a template is known by: key, name, description. */
+  const matches = useSearch(config.stats, 'templates', query);
+  const filtered = items.filter(
+    (item) =>
+      (type === ALL_TYPES || item.type === type) && matches(item.key, item.name, item.description)
+  );
+
+  const open = (key: string, channel: string | undefined) =>
+    void navigate({ to: '/templates/$key', params: { key }, search: { channel } });
 
   if (items.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center text-sm text-muted">
-        {t('emails.empty')}
-      </div>
+      <>
+        <PageHeader title={t('emails.title')} />
+        <div className="flex flex-1 items-center justify-center text-sm text-muted">
+          {t('emails.empty')}
+        </div>
+      </>
     );
   }
 
   return (
     /* Nothing here scrolls: the shell's content column is the one scrollport. */
     <div className="flex-1">
-      <PageChrome breadcrumb={<Breadcrumb items={[{ label: t('nav.templates') }]} />} />
-      {/*
-        The search field belongs with what it filters, not up in the chrome.
-        It scrolls away with the list: the app header is the only sticky
-        chrome, so nothing here needs an opaque fill or a stacking context.
-      */}
-      <div className="px-6 pt-4 pb-3">
+      <PageHeader
+        title={t('emails.title')}
+        description={t('emails.listDescription', { count: items.length })}
+      >
         <SearchInput
-          className="w-72"
+          size="md"
+          className="sm:flex-1"
           placeholder={t('emails.searchPlaceholder')}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(event) => setQuery(event.target.value)}
         />
-      </div>
+        <Select className="sm:w-56" options={typeOptions} value={type} onChange={setType} />
+        <IconSwitch
+          size="md"
+          className="max-sm:self-end"
+          label={t('emails.views.label')}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            localStorage.setItem(VIEW_KEY, next);
+          }}
+          options={VIEWS.map((value) => ({
+            value,
+            label: t(`emails.views.${value}`),
+            icon: VIEW_ICON[value],
+          }))}
+        />
+      </PageHeader>
       <div className="px-6 pb-6">
         {filtered.length === 0 ? (
           <div className="flex items-center justify-center py-24 text-sm text-muted">
-            {t('emails.noMatches', { query: query.trim() })}
+            {query.trim() === ''
+              ? t('emails.noneOfType')
+              : t('emails.noMatches', { query: query.trim() })}
           </div>
-        ) : (
-          <EmailList
+        ) : view === 'grid' ? (
+          <TemplateCards
             items={filtered}
-            onOpen={(key, channel) =>
-              void navigate({ to: '/templates/$key', params: { key }, search: { channel } })
-            }
+            config={config}
+            scheme={resolved}
+            onOpen={(item) => open(item.key, item.channel)}
           />
+        ) : (
+          <EmailList items={filtered} onOpen={open} />
         )}
       </div>
     </div>
@@ -134,29 +175,10 @@ function EmailView() {
 
   return (
     <div className="flex flex-1 flex-col">
-      {/* The header is the root's: breadcrumb with the template switcher as its leaf. */}
-      <PageChrome
-        breadcrumb={
-          <Breadcrumb
-            items={[
-              { label: t('nav.templates'), to: '/templates' },
-              {
-                /* The display name of exactly this template: its channel's registry, not the first key match. */
-                label: displayName(found?.entry.title, key),
-                to: '/templates/$key',
-                params: { key },
-                search: { channel: activeChannel },
-              },
-              /*
-                The leaf is the page name, still "Preview" now that the
-                single-item tab strip is gone: the workflow detail page keeps
-                real tabs and ends its breadcrumb on one, so dropping it here
-                would leave the three detail pages shaped differently.
-              */
-              { label: t('emails.tabs.preview') },
-            ]}
-          />
-        }
+      <PageHeader
+        parent={{ label: t('nav.templates'), to: '/templates' }}
+        /* The display name of exactly this template: its channel's registry, not the first key match. */
+        title={displayName(found?.entry.title, key)}
       />
       <div className="flex flex-1 flex-col">
         <TemplatesPage
@@ -176,9 +198,7 @@ function EmailView() {
           }
           preview={{
             ...(data?.status === 'ok' ? { html: data.html } : {}),
-            ...(data?.status === 'ok' && data.subject !== undefined
-              ? { subject: data.subject }
-              : {}),
+            ...(data?.subject !== undefined ? { subject: data.subject } : {}),
             ...(data?.status === 'invalid' ? { failure: data.failure } : {}),
             ...(error ? { error: error.message } : {}),
             loading: isPending && selected !== undefined,

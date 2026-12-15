@@ -25,15 +25,7 @@ export interface ProfileDrawerProps {
 }
 
 /** Property keys per section, in display order. Labels come from i18n by the same key. */
-const SOURCE_FIELDS = [
-  'country',
-  'region',
-  'city',
-  'platform',
-  'language',
-  'time_zone',
-  'release',
-] as const;
+const SOURCE_FIELDS = ['country', 'region', 'city', 'platform', 'time_zone', 'release'] as const;
 const DEVICE_FIELDS = [
   'device',
   'os',
@@ -42,7 +34,7 @@ const DEVICE_FIELDS = [
   'device_pixel_ratio',
 ] as const;
 /* Identity keys consumed by the User Data section rather than listed in Others. */
-const USER_FIELDS = ['name', 'first_name', 'last_name', 'email', 'company'];
+const USER_FIELDS = ['name', 'first_name', 'last_name', 'email', 'locale', 'company'];
 
 /** Values come from the user's own store, so render them without assuming a shape. */
 function formatValue(value: unknown): string {
@@ -173,13 +165,117 @@ function CopyButton({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function ProfileDrawer({ profile, onClose }: ProfileDrawerProps) {
+/** A profile's name and email, with the fallbacks the drawer and the person page share. */
+export function identityOf(profile: Profile | undefined) {
+  const properties = profile?.properties ?? {};
+  const nameProp = properties.name;
+  const name =
+    typeof nameProp === 'string' && nameProp !== ''
+      ? nameProp
+      : [properties.first_name, properties.last_name]
+          .filter((part): part is string => typeof part === 'string')
+          .join(' ') || undefined;
+  const emailProp = properties.email;
+  const email = profile?.email ?? (typeof emailProp === 'string' ? emailProp : undefined);
+  return { name, email };
+}
+
+/**
+ * A profile's record as grouped sections (user data, source, device, utm, others): the body of
+ * the profile drawer, and the Profile column on a person's page.
+ */
+export function ProfileSections({ profile }: { profile: Profile | undefined }) {
   const { t } = useTranslation();
-  const open = profile !== undefined;
   /* Closed sections by title key; everything starts expanded, like the reference. */
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   const toggle = (key: string) => setClosed((state) => ({ ...state, [key]: !state[key] }));
 
+  const properties = profile?.properties ?? {};
+  const prop = (key: string) => properties[key];
+  const { name, email } = identityOf(profile);
+
+  const utmKeys = Object.keys(properties).filter((key) => key.startsWith('utm_'));
+  const consumed = new Set([...USER_FIELDS, ...SOURCE_FIELDS, ...DEVICE_FIELDS, ...utmKeys]);
+  const others = Object.entries(properties).filter(([key]) => !consumed.has(key));
+
+  /* Copy only rows that hold a real value; a dash is nothing to copy. */
+  const copyAction = (value: unknown) =>
+    typeof value === 'string' && value !== '' ? (
+      <CopyButton label={t('profiles.copy')} value={value} />
+    ) : undefined;
+
+  return (
+    <>
+      <Section
+        title={t('profiles.sections.user')}
+        open={!closed.user}
+        onToggle={() => toggle('user')}
+      >
+        <Row label={t('profiles.id')} value={profile?.id} action={copyAction(profile?.id)} />
+        <Row label={t('profiles.fields.name')} value={name} action={copyAction(name)} />
+        <Row label={t('profiles.email')} value={email} action={copyAction(email)} />
+        {/* The language they chose to be written to in, not the one of the device they came from. */}
+        <Row label={t('profiles.fields.locale')} value={prop('locale')} />
+        <Row
+          label={t('profiles.fields.company')}
+          value={prop('company')}
+          action={copyAction(prop('company'))}
+        />
+      </Section>
+
+      <Section
+        title={t('profiles.sections.source')}
+        open={!closed.source}
+        onToggle={() => toggle('source')}
+      >
+        {SOURCE_FIELDS.map((key) => {
+          const value = prop(key);
+          const flag =
+            key === 'country' && typeof value === 'string' && value.length === 2 ? (
+              /* 3:2 like the SVGs, so the flag's hairline sits on its edge. */
+              <Flag code={value} className="h-3 w-[18px] rounded-[2px]" />
+            ) : undefined;
+          return <Row key={key} label={t(`profiles.fields.${key}`)} value={value} leading={flag} />;
+        })}
+      </Section>
+
+      <Section
+        title={t('profiles.sections.device')}
+        open={!closed.device}
+        onToggle={() => toggle('device')}
+      >
+        {DEVICE_FIELDS.map((key) => (
+          <Row key={key} label={t(`profiles.fields.${key}`)} value={prop(key)} />
+        ))}
+      </Section>
+
+      <Section title={t('profiles.sections.utm')} open={!closed.utm} onToggle={() => toggle('utm')}>
+        {(utmKeys.length > 0
+          ? utmKeys
+          : ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content']
+        ).map((key) => (
+          <Row key={key} label={key} value={prop(key)} />
+        ))}
+      </Section>
+
+      {others.length > 0 && (
+        <Section
+          title={t('profiles.sections.others')}
+          open={!closed.others}
+          onToggle={() => toggle('others')}
+        >
+          {others.map(([key, value]) => (
+            <Row key={key} label={key} value={value} />
+          ))}
+        </Section>
+      )}
+    </>
+  );
+}
+
+export function ProfileDrawer({ profile, onClose }: ProfileDrawerProps) {
+  const { t } = useTranslation();
+  const open = profile !== undefined;
   /* Escape closes it: the panel is a detail view, not a decision the user is trapped in. */
   useEffect(() => {
     if (!open) return;
@@ -191,28 +287,7 @@ export function ProfileDrawer({ profile, onClose }: ProfileDrawerProps) {
   }, [open, onClose]);
 
   const properties = profile?.properties ?? {};
-  const prop = (key: string) => properties[key];
-
-  /* Identity, assembled with fallbacks: `name`, else first + last. Strings only. */
-  const nameProp = prop('name');
-  const name =
-    typeof nameProp === 'string' && nameProp !== ''
-      ? nameProp
-      : [prop('first_name'), prop('last_name')]
-          .filter((part): part is string => typeof part === 'string')
-          .join(' ') || undefined;
-  const emailProp = prop('email');
-  const email = profile?.email ?? (typeof emailProp === 'string' ? emailProp : undefined);
-
-  const utmKeys = Object.keys(properties).filter((key) => key.startsWith('utm_'));
-  const consumed = new Set([...USER_FIELDS, ...SOURCE_FIELDS, ...DEVICE_FIELDS, ...utmKeys]);
-  const others = Object.entries(properties).filter(([key]) => !consumed.has(key));
-
-  /* Copy only rows that hold a real value; a dash is nothing to copy. */
-  const copyAction = (value: unknown) =>
-    typeof value === 'string' && value !== '' ? (
-      <CopyButton label={t('profiles.copy')} value={value} />
-    ) : undefined;
+  const { name, email } = identityOf(profile);
 
   return (
     <>
@@ -237,7 +312,7 @@ export function ProfileDrawer({ profile, onClose }: ProfileDrawerProps) {
           {/* Keyed by profile so a stale image error never sticks to the next person. */}
           <Avatar
             key={profile?.id}
-            picture={prop('picture')}
+            picture={properties.picture}
             label={name ?? email ?? profile?.id ?? '?'}
           />
           <div className="min-w-0 flex-1">
@@ -262,81 +337,7 @@ export function ProfileDrawer({ profile, onClose }: ProfileDrawerProps) {
         <div className="min-h-0 flex-1 overflow-auto px-5">
           {/* No top padding: the first section's border should sit right under the header. */}
           <div className="pb-4">
-            <Section
-              title={t('profiles.sections.user')}
-              open={!closed.user}
-              onToggle={() => toggle('user')}
-            >
-              <Row label={t('profiles.id')} value={profile?.id} action={copyAction(profile?.id)} />
-              <Row label={t('profiles.fields.name')} value={name} action={copyAction(name)} />
-              <Row label={t('profiles.email')} value={email} action={copyAction(email)} />
-              <Row
-                label={t('profiles.fields.company')}
-                value={prop('company')}
-                action={copyAction(prop('company'))}
-              />
-            </Section>
-
-            <Section
-              title={t('profiles.sections.source')}
-              open={!closed.source}
-              onToggle={() => toggle('source')}
-            >
-              {SOURCE_FIELDS.map((key) => {
-                const value = prop(key);
-                const flag =
-                  key === 'country' && typeof value === 'string' && value.length === 2 ? (
-                    /*
-                     * Inset hairline: all-white flags (JP, …) need an edge on a
-                     * light card. The box is exactly 3:2 like the SVGs, so the
-                     * flag fills it and the ring sits flush on the flag's edge
-                     * — a mismatched ratio letterboxes and detaches the ring.
-                     */
-                    <Flag
-                      code={value}
-                      className="h-3 w-[18px] shrink-0 rounded-[2px] ring-1 ring-gray-950/20 ring-inset dark:ring-white/20"
-                    />
-                  ) : undefined;
-                return (
-                  <Row key={key} label={t(`profiles.fields.${key}`)} value={value} leading={flag} />
-                );
-              })}
-            </Section>
-
-            <Section
-              title={t('profiles.sections.device')}
-              open={!closed.device}
-              onToggle={() => toggle('device')}
-            >
-              {DEVICE_FIELDS.map((key) => (
-                <Row key={key} label={t(`profiles.fields.${key}`)} value={prop(key)} />
-              ))}
-            </Section>
-
-            <Section
-              title={t('profiles.sections.utm')}
-              open={!closed.utm}
-              onToggle={() => toggle('utm')}
-            >
-              {(utmKeys.length > 0
-                ? utmKeys
-                : ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content']
-              ).map((key) => (
-                <Row key={key} label={key} value={prop(key)} />
-              ))}
-            </Section>
-
-            {others.length > 0 && (
-              <Section
-                title={t('profiles.sections.others')}
-                open={!closed.others}
-                onToggle={() => toggle('others')}
-              >
-                {others.map(([key, value]) => (
-                  <Row key={key} label={key} value={value} />
-                ))}
-              </Section>
-            )}
+            <ProfileSections profile={profile} />
           </div>
         </div>
       </aside>

@@ -184,6 +184,8 @@ function editProps(text: string) {
 }
 
 const frame = () => document.querySelector<HTMLIFrameElement>('iframe');
+/** Whether the email on the stage is dimmed and out of reach, as it is under a failure. */
+const isSetBack = () => frame()?.closest('[inert]') !== null;
 
 describe('email preview validation', () => {
   test("a valid preview renders inside the email's context, with the template's sender", async () => {
@@ -196,7 +198,7 @@ describe('email preview validation', () => {
     expect(screen.getByText('Welcome aboard')).toBeDefined();
   });
 
-  test('invalid in-memory props show the field path and drop the last good render', async () => {
+  test('invalid in-memory props show the field path over the last good render, dimmed', async () => {
     renderHarness('email');
     await waitFor(() => expect(frame()).not.toBeNull());
 
@@ -204,21 +206,33 @@ describe('email preview validation', () => {
 
     expect(await screen.findByRole('alert')).toBeDefined();
     expect(screen.getByText('name')).toBeDefined();
-    expect(frame()).toBeNull();
+    expect(isSetBack()).toBe(true);
 
     editProps('{ "name": "Grace" }');
     await waitFor(() => expect(frame()?.srcdoc).toContain('Hello <!-- -->Grace'));
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(isSetBack()).toBe(false);
   });
 
-  test('text that is not JSON is a failure too, never the previous render', async () => {
+  test('other props keep the same frame on the page', async () => {
+    renderHarness('email');
+    await waitFor(() => expect(frame()).not.toBeNull());
+    const before = frame();
+
+    editProps('{ "name": "Grace" }');
+    expect(frame()).toBe(before);
+    await waitFor(() => expect(frame()?.srcdoc).toContain('Hello <!-- -->Grace'));
+    expect(frame()).toBe(before);
+  });
+
+  test('text that is not JSON is a failure too, never the previous render as if it were this one', async () => {
     renderHarness('email');
     await waitFor(() => expect(frame()).not.toBeNull());
 
     editProps('{ "name": ');
 
     expect((await screen.findByRole('alert')).textContent).toContain('Not valid JSON');
-    expect(frame()).toBeNull();
+    expect(isSetBack()).toBe(true);
   });
 });
 
@@ -232,14 +246,18 @@ describe('push preview validation', () => {
     expect(screen.queryByText('Welcome aboard')).toBeNull();
   });
 
-  test('invalid in-memory props show the field path and no notification', () => {
+  test('invalid in-memory props show the field path over the last good notification, dimmed', () => {
     renderHarness('push');
 
     editProps('{ "name": 5 }');
 
     expect(screen.getByRole('alert')).toBeDefined();
     expect(screen.getByText('name')).toBeDefined();
-    expect(screen.queryByText(/Still there/)).toBeNull();
+    const shown = screen
+      .getAllByText('Still there, Ada?')
+      .filter((node) => node.closest('dl') === null);
+    expect(shown.length).toBeGreaterThan(0);
+    for (const node of shown) expect(node.closest('[inert]')).not.toBeNull();
   });
 });
 
@@ -277,4 +295,29 @@ describe('typing in the props editor', () => {
     );
     expect(screen.getAllByText('Still there, Ada?').length).toBeGreaterThan(0);
   });
+});
+
+test('a template with a locale prop follows it: the subject and the body', async () => {
+  const localized = emailTemplate({
+    id: 'welcome',
+    transactional: true,
+    from: { email: 'hello@acme.io', name: 'Acme' },
+    title: 'Welcome',
+    props: z.strictObject({ name: z.string(), locale: z.enum(['en-US', 'zh-CN']) }),
+    subject: ({ name, locale }) => (locale === 'zh-CN' ? `${name}，欢迎加入` : `Welcome, ${name}`),
+    preview: { name: 'Ada', locale: 'en-US' },
+    component: ({ locale }) => <p>{locale === 'zh-CN' ? '开始使用' : 'Get started'}</p>,
+  });
+  renderHarness('email', { welcome: localized });
+  await waitFor(() => expect(frame()?.srcdoc).toContain('Get started'));
+  expect(screen.getByText('Welcome, Ada')).toBeDefined();
+
+  editProps('{ "name": "Ada", "locale": "zh-CN" }');
+  await waitFor(() => expect(frame()?.srcdoc).toContain('开始使用'));
+  expect(screen.getByText('Ada，欢迎加入')).toBeDefined();
+
+  // One it does not have is refused by name, over the last good render
+  editProps('{ "name": "Ada", "locale": "fr" }');
+  expect((await screen.findByRole('alert')).textContent).toContain('locale');
+  expect(screen.getByText('Ada，欢迎加入')).toBeDefined();
 });

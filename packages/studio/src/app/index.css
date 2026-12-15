@@ -1,4 +1,11 @@
 @import '@fontsource-variable/inter';
+/* Slack's typeface, for its message preview only: a browser fetches a face when text uses it. */
+@import '@fontsource/lato/latin-400.css';
+@import '@fontsource/lato/latin-700.css';
+@import '@fontsource/lato/latin-900.css';
+@import '@fontsource/lato/latin-ext-400.css';
+@import '@fontsource/lato/latin-ext-700.css';
+@import '@fontsource/lato/latin-ext-900.css';
 @import 'tailwindcss';
 @import '@xyflow/react/dist/style.css';
 
@@ -17,13 +24,77 @@
  */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * The design tokens, in the form Sendwend's design system writes them:
+ * elevation, type, the gray ramp, then semantic
+ * colors in groups (surfaces, text, lines, accent, status), each group
+ * redefined under `.dark` below in the same order. After those come
+ * the studio's own: the workflow canvas and charts.
+ */
 @theme {
+  /*
+   * Elevation, replacing Tailwind's two-layer shadows, tinted with the gray scale's hue (gray-900)
+   * in light mode. One shape at every step: concentric low-opacity layers whose offset and blur
+   * double, so the shadow fades out gradually instead of stopping a few pixels under the element.
+   * xs and sm controls, lg menus, popovers and toasts, xl drawers and dialogs, 2xl above them;
+   * cards carry none, only the edge.
+   *
+   * One scale for both themes: each layer's color is --elevation-ink at its opacity times
+   * --elevation-strength (below). Light mode draws gray-900 at 1×; dark mode draws black at 3×.
+   * Leave the color alone: `shadow-<color>` replaces every layer's color at full opacity.
+   */
+  --shadow-2xs: 0 1px 0
+    oklch(from var(--elevation-ink) l c h / calc(0.05 * var(--elevation-strength)));
+  --shadow-xs:
+    0 1px 1px oklch(from var(--elevation-ink) l c h / calc(0.06 * var(--elevation-strength))),
+    0 2px 2px oklch(from var(--elevation-ink) l c h / calc(0.04 * var(--elevation-strength)));
+  --shadow-sm:
+    0 1px 1px oklch(from var(--elevation-ink) l c h / calc(0.05 * var(--elevation-strength))),
+    0 2px 2px oklch(from var(--elevation-ink) l c h / calc(0.04 * var(--elevation-strength))),
+    0 4px 4px oklch(from var(--elevation-ink) l c h / calc(0.035 * var(--elevation-strength))),
+    0 8px 8px oklch(from var(--elevation-ink) l c h / calc(0.025 * var(--elevation-strength)));
+  --shadow-md:
+    0 1px 1px oklch(from var(--elevation-ink) l c h / calc(0.05 * var(--elevation-strength))),
+    0 2px 2px oklch(from var(--elevation-ink) l c h / calc(0.045 * var(--elevation-strength))),
+    0 4px 4px oklch(from var(--elevation-ink) l c h / calc(0.04 * var(--elevation-strength))),
+    0 8px 8px oklch(from var(--elevation-ink) l c h / calc(0.035 * var(--elevation-strength))),
+    0 16px 16px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength)));
+  --shadow-lg:
+    0 1px 1px oklch(from var(--elevation-ink) l c h / calc(0.04 * var(--elevation-strength))),
+    0 2px 2px oklch(from var(--elevation-ink) l c h / calc(0.04 * var(--elevation-strength))),
+    0 4px 4px oklch(from var(--elevation-ink) l c h / calc(0.035 * var(--elevation-strength))),
+    0 8px 8px oklch(from var(--elevation-ink) l c h / calc(0.035 * var(--elevation-strength))),
+    0 16px 16px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 32px 32px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength)));
+  --shadow-xl:
+    0 1px 1px oklch(from var(--elevation-ink) l c h / calc(0.04 * var(--elevation-strength))),
+    0 2px 2px oklch(from var(--elevation-ink) l c h / calc(0.035 * var(--elevation-strength))),
+    0 4px 4px oklch(from var(--elevation-ink) l c h / calc(0.035 * var(--elevation-strength))),
+    0 8px 8px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 16px 16px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 32px 32px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 64px 64px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength)));
+  --shadow-2xl:
+    0 1px 1px oklch(from var(--elevation-ink) l c h / calc(0.035 * var(--elevation-strength))),
+    0 2px 2px oklch(from var(--elevation-ink) l c h / calc(0.035 * var(--elevation-strength))),
+    0 4px 4px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 8px 8px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 16px 16px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 32px 32px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 64px 64px oklch(from var(--elevation-ink) l c h / calc(0.03 * var(--elevation-strength))),
+    0 128px 128px oklch(from var(--elevation-ink) l c h / calc(0.025 * var(--elevation-strength)));
+
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono:
+    'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
+    'Courier New', monospace;
 
   /*
-   * Type scale, shared with the template app so every product speaks one ramp.
-   * Components only use these steps — never arbitrary values like text-[13px].
+   * Type scale, shared with Sendwend. Components only use these steps, never arbitrary
+   * values like text-[13px]. `text-md` instead of `text-base`: unset, so `text-base` generates
+   * nothing.
    */
+  --text-base: initial;
   --text-xs: 0.75rem;
   --text-xs--line-height: 1rem;
   --text-sm: 0.875rem;
@@ -42,10 +113,8 @@
   --text-4xl--line-height: 2.75rem;
 
   /*
-   * The studio's grey scale. Everything addresses it as `gray-*` and nothing
-   * addresses a Tailwind palette by name; these eleven values are the single
-   * place a ramp is chosen. Swap them for another and the whole app follows,
-   * SVG fills included — they read the same variables.
+   * The gray scale (Tailwind's zinc, as in Sendwend). Everything addresses it as `gray-*`;
+   * these eleven values are the single place a ramp is chosen, SVG fills included.
    */
   --color-gray-50: oklch(0.985 0 0);
   --color-gray-100: oklch(0.967 0.001 286.375);
@@ -60,104 +129,175 @@
   --color-gray-950: oklch(0.141 0.005 285.823);
 
   /*
-   * Semantic aliases — the only colours components should name. The ramp above
-   * is a palette; these are roles, and they are what flips between themes. The
-   * studio is monochrome, so `accent` stays reserved for the one-per-view call
-   * to action — currently Tailwind's sky.
+   * Semantic colors. Components use these, not palette steps: each is redefined under `.dark`
+   * below, in the same groups and order.
    */
-  --color-accent: var(--color-sky-600);
-  --color-accent-hover: oklch(from var(--color-accent) l c h / 0.1);
-  /* Focus/selection halo. Derived, so it follows the accent into dark mode. */
-  --color-accent-ring: oklch(from var(--color-accent) l c h / 0.25);
-  --color-primary: var(--color-gray-900);
-  --color-secondary: var(--color-gray-600);
-  --color-muted: var(--color-gray-500);
-  --color-border: var(--color-gray-200);
-  --color-hover: var(--color-gray-50);
-  --color-selected: var(--color-gray-100);
-  /*
-   * Surfaces: the page is the backdrop, cards are what sits on it. The chrome
-   * (rail, header) is `card`, so the content area reads as inset. Dark mode
-   * makes the same split the other way round — a black page under grey cards.
-   */
+
+  /* Surfaces */
+  /* The page is the backdrop, cards sit on it; the chrome (rail, header) is a card. */
   --color-page: var(--color-gray-50);
-  --color-card: #fff;
-  /*
-   * Form controls, same roles as the template app so ported fields just work.
-   * A field is the top of the surface stack, so it is white: it lifts off the
-   * grey page, and on a white card its border is what draws the box.
-   */
-  --color-textfield: #fff;
+  --color-card: white;
+  --color-img: var(--color-gray-200);
+  --color-hover: var(--color-gray-50);
+  /* The current item: a nav row, a popup's highlighted option. */
+  --color-selected: var(--color-gray-100);
+  /* Fields: the top of the surface stack, so white in light mode. */
+  --color-textfield: white;
+
+  /* Text */
+  --color-primary: var(--color-gray-900);
+  --color-primary-reverse: var(--color-gray-100);
+  --color-secondary: var(--color-gray-600);
+  /* A step below secondary in both themes: icons inside fields. Not redefined in dark. */
+  --color-tertiary: var(--color-gray-500);
+  /* Hints and table heads, the same step under the studio's name. Not redefined in dark. */
+  --color-muted: var(--color-gray-500);
   --color-placeholder: var(--color-gray-400);
+
+  /* Lines */
+  --color-border: var(--color-gray-200);
   /*
-   * The canvas surface, set explicitly because react-flow's dark colorMode
-   * otherwise paints its own `--xy-background-color-default` (#141414), which
-   * lands right next to the card colour and flattens the cards into it.
+   * The edge of a control or surface: a 1px transparent border plus `ring-1 ring-edge` outside
+   * it. The ring is translucent, so it reads the same on any background; the transparent border
+   * keeps the 1px in the layout and carries the state colors. `--color-border` stays for
+   * divider lines.
+   */
+  --color-edge: oklch(0.21 0.006 285.885 / 0.08);
+  /* A field's edge under the pointer: twice as strong. */
+  --color-edge-strong: oklch(0.21 0.006 285.885 / 0.16);
+
+  /* Accent: set --color-accent; everything else in the group derives from it. */
+  /* lime-300 in both themes, as Sendwend. Light, so text on it is --color-on-accent. */
+  --color-accent: var(--color-lime-300);
+  /*
+   * The accent tint (badges, the soft button, a field's focus ring), its opacity chosen from the
+   * accent's lightness so every accent shows about as strongly against the page.
+   */
+  --color-accent-badge: oklch(
+    from var(--color-accent) l c h / clamp(0.15, 0.16 / (1 - pow(l, 3)), 0.6)
+  );
+  /* A darker accent shade for lines drawn on an accent background. */
+  --color-accent-dark: oklch(from var(--color-accent) calc(l - 0.1) c h);
+  /*
+   * Text on an accent fill: white on a dark accent; on a light one (lightness above 0.71), a dark
+   * shade of the accent's own hue, like Tailwind's 950.
+   */
+  --color-on-accent: oklch(
+    from var(--color-accent) clamp(0.25, (0.71 - l) * 1000, 1)
+      calc(c * clamp(0, (l - 0.71) * 1000, 0.35)) h
+  );
+  /* Text and icons in the accent's hue, held readable: no lighter than L 0.45 in light mode. */
+  --color-accent-text: oklch(from var(--color-accent) min(l, 0.45) c h);
+  --color-link: var(--color-accent-text);
+  /* The studio's additions: chart lines held to L 0.7 and a hover tint. */
+  --color-accent-stroke: oklch(from var(--color-accent) min(l, 0.7) c h);
+  --color-accent-hover: oklch(from var(--color-accent) l c h / 0.1);
+
+  /* Status */
+  /* Errors and destructive actions: field errors, error text, an error toast. */
+  --color-destructive: var(--color-red-500);
+  /* The destructive button's fill, under white text; pressed, a step deeper. */
+  --color-destructive-fill: var(--color-red-700);
+  --color-destructive-fill-pressed: var(--color-red-800);
+  /* Done and passed. */
+  --color-success: var(--color-emerald-600);
+
+  /* Workflow canvas (studio) */
+  /*
+   * The canvas surface, set explicitly because react-flow's dark colorMode otherwise paints its
+   * own `--xy-background-color-default` (#141414), next to the card color.
    */
   --color-canvas: var(--color-gray-50);
-  --color-edge: var(--color-gray-300);
+  /* Connectors and node borders, apart from --color-edge (an outline). */
+  --color-canvas-edge: var(--color-gray-300);
   /* react-flow's default dot is #91919a, outside the ramp; this replaces it. */
   --color-grid: var(--color-gray-400);
   /*
-   * Node icons, one hue per NodeCategory rather than per icon: the point is to
-   * tell a message from a wait from a branch at a glance, and six colours do
-   * that where fifteen would just be noise. Exit stays grey — it is an ending,
-   * not a kind of work.
+   * Node icons. Only the trigger, where a journey starts, keeps a hue; every other kind takes the
+   * secondary text color, and exit drops to muted: an ending, not a kind of work.
    */
   --color-icon-trigger: var(--color-amber-500);
-  --color-icon-message: var(--color-sky-500);
-  --color-icon-delay: var(--color-violet-500);
-  --color-icon-control: var(--color-pink-500);
-  --color-icon-data: var(--color-emerald-500);
+  --color-icon-message: var(--color-secondary);
+  --color-icon-delay: var(--color-secondary);
+  --color-icon-control: var(--color-secondary);
+  --color-icon-data: var(--color-secondary);
   --color-icon-exit: var(--color-muted);
   --color-card-shadow: oklch(from var(--color-gray-900) l c h / 0.08);
-  /*
-   * Chart series, deepening as the funnel narrows. The ramp has to invert
-   * between themes: `gray-900` is the strongest line on a white page and an
-   * invisible one on a black page.
-   */
+
+  /* Charts (studio) */
+  /* Series deepening as the funnel narrows; the ramp inverts between themes. */
   --color-chart-1: var(--color-gray-400);
   --color-chart-2: var(--color-gray-500);
   --color-chart-3: var(--color-gray-700);
   --color-chart-4: var(--color-gray-900);
+
+  --default-ring-width: 3px;
+  --default-ring-color: var(--color-accent);
+}
+
+/* What the shadow scale (--shadow-*) is drawn with: see the @theme comment. */
+:root {
+  --elevation-ink: oklch(0.21 0.006 285.885);
+  --elevation-strength: 1;
 }
 
 .dark {
+  --elevation-ink: black;
+  --elevation-strength: 3;
   color-scheme: dark;
-  --color-accent: var(--color-sky-400);
-  --color-primary: var(--color-gray-100);
-  --color-secondary: var(--color-gray-400);
-  --color-muted: var(--color-gray-500);
-  --color-border: var(--color-gray-800);
-  /*
-   * Same as the sidebar's card colour: row hovers on the black page match the
-   * rail. Popups sit on `card` (also gray-900), so their item highlight uses
-   * `selected`, one step brighter, or it would vanish.
-   */
-  --color-hover: var(--color-gray-900);
-  --color-selected: var(--color-gray-800);
+
+  /* Surfaces */
+  /* Pure black under gray-900 cards: dark mode makes the page / card split the other way round. */
   --color-page: #000;
   --color-card: var(--color-gray-900);
-  /*
-   * Same rule as light — the field sits above every surface it can land on.
-   * Here that means clearing both the black page and a `card`, which rules out
-   * `gray-900`; `gray-800` is the one step that reads against both.
-   */
+  --color-img: var(--color-gray-800);
+  /* The rail's card color: row hovers on the black page match it. */
+  --color-hover: var(--color-gray-900);
+  /* One step brighter than a card, so a popup's highlight shows on it. */
+  --color-selected: var(--color-gray-800);
+  /* Clears both the black page and a card. */
   --color-textfield: var(--color-gray-800);
+
+  /* Text */
+  --color-primary: var(--color-gray-100);
+  --color-primary-reverse: var(--color-gray-900);
+  --color-secondary: var(--color-gray-400);
   /* Lifted with the field it sits in: gray-600 on gray-800 reads as disabled. */
   --color-placeholder: var(--color-gray-500);
-  /* Pure black under the grid, so the cards above it have the most room to lift. */
+
+  /* Lines */
+  --color-border: var(--color-gray-800);
+  --color-edge: oklch(1 0 0 / 0.17);
+  --color-edge-strong: oklch(1 0 0 / 0.3);
+
+  /* Accent: the derived tokens are declared again, so they read this theme's accent. */
+  --color-accent: var(--color-lime-300);
+  --color-accent-badge: oklch(from var(--color-accent) l c h / clamp(0.2, 1 - l, 0.45));
+  --color-accent-dark: oklch(from var(--color-accent) calc(l - 0.1) c h);
+  --color-on-accent: oklch(
+    from var(--color-accent) clamp(0.25, (0.71 - l) * 1000, 1)
+      calc(c * clamp(0, (l - 0.71) * 1000, 0.35)) h
+  );
+  --color-accent-text: oklch(from var(--color-accent) max(l, 0.8) c h);
+  --color-link: var(--color-accent-text);
+  --color-accent-stroke: var(--color-accent);
+  --color-accent-hover: oklch(from var(--color-accent) l c h / 0.1);
+
+  /* Status */
+  --color-destructive: var(--color-red-400);
+  --color-destructive-fill: oklch(from var(--color-red-400) l c h / 0.7);
+  --color-destructive-fill-pressed: oklch(from var(--color-red-400) l c h / 0.9);
+  --color-success: var(--color-emerald-400);
+
+  /* Workflow canvas (studio) */
   --color-canvas: #000;
-  --color-edge: var(--color-gray-700);
+  --color-canvas-edge: var(--color-gray-700);
   --color-grid: var(--color-gray-700);
-  /* One step brighter, so the hues keep their bite against a dark card. */
+  /* One step brighter, so the trigger's hue keeps its bite against a dark card. */
   --color-icon-trigger: var(--color-amber-400);
-  --color-icon-message: var(--color-sky-400);
-  --color-icon-delay: var(--color-violet-400);
-  --color-icon-control: var(--color-pink-400);
-  --color-icon-data: var(--color-emerald-400);
-  --color-icon-exit: var(--color-muted);
   --color-card-shadow: oklch(from var(--color-gray-950) l c h / 0.6);
+
+  /* Charts (studio) */
   --color-chart-1: var(--color-gray-600);
   --color-chart-2: var(--color-gray-500);
   --color-chart-3: var(--color-gray-300);
@@ -178,6 +318,19 @@
   --xy-controls-button-color: var(--color-secondary);
   --xy-controls-button-color-hover: var(--color-primary);
   --xy-controls-button-border-color: var(--color-border);
+  /* Stock is a black 8% glow, square-cornered: the same ring as the nodes and a radius instead. */
+  --xy-controls-box-shadow: 0 0 0 1px var(--color-canvas-edge);
+  /* Stock paints a gray 25% tile with full-contrast text; on the canvas it reads as a stray chip. */
+  --xy-attribution-background-color: transparent;
+}
+
+.react-flow__controls {
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.react-flow__attribution a {
+  color: var(--color-muted);
 }
 
 /*
@@ -186,12 +339,6 @@
  * `mt-*` / `ml-*` utility in the app.
  */
 @layer base {
-  html,
-  body,
-  #root {
-    height: 100%;
-  }
-
   /* So a bare `border` picks up the themed colour rather than currentColor. */
   *,
   ::after,
@@ -199,5 +346,81 @@
   ::backdrop,
   ::file-selector-button {
     border-color: var(--color-border, currentColor);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html,
+  body {
+    text-autospace: normal;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* No outline for a mouse or touch focus; the keyboard (:focus-visible) keeps the browser's ring
+     on everything that does not draw its own. */
+  input:focus:not(:focus-visible),
+  button:focus:not(:focus-visible),
+  textarea:focus:not(:focus-visible),
+  div[contenteditable]:focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-placeholder);
+  }
+
+  /* The pointer on everything clickable, as Tailwind v3 had it: checkboxes and switches (native
+     checkboxes) and the label wrapped around one, not only buttons. */
+  button:not(:disabled),
+  [role='button']:not(:disabled),
+  input[type='checkbox']:not(:disabled),
+  label:has(input[type='checkbox']:not(:disabled)) {
+    cursor: pointer;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/*
+ * The sticky header has no fill or line of its own at the top: it sits on the page. Once the
+ * content scrolls under it, it turns to frosted glass: the page color at 70% over a strong blur,
+ * driven by the scroll position of the column it pins in (a scroll-driven animation, so
+ * scrolling runs no script). A browser without scroll-driven animations shows it filled from the
+ * start, which costs only the see-through look at the top.
+ */
+@property --header-fill {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
+@keyframes header-fill {
+  to {
+    --header-fill: 70%;
+  }
+}
+
+@utility header-fill {
+  background-color: color-mix(in oklab, var(--color-page) var(--header-fill), transparent);
+  /* Frosted glass: what scrolls under it is blurred out rather than read through. */
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  animation: header-fill linear both;
+  animation-timeline: scroll(nearest);
+  animation-range: 0 40px;
+}
+
+@supports not (animation-timeline: scroll()) {
+  .header-fill,
+  .md\:header-fill {
+    --header-fill: 70%;
   }
 }

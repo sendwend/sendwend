@@ -11,6 +11,8 @@ import {
   resolveEmail,
 } from 'sendwend';
 import { cn } from '../utils/cn';
+import { emailDocument } from '../utils/email-document';
+import { type LocaleProp, localeName, localePropOf, withLocale } from '../utils/locale-prop';
 import {
   type Props,
   type TemplateFailure,
@@ -19,10 +21,12 @@ import {
   resolvePush,
   resolveSlack,
 } from '../utils/template-content';
+import { Button } from './button';
 import { superellipse } from './corner-shape';
 import { DiscordPreview } from './discord-preview';
-import { DARK_SIMULATION } from './email-thumbnail';
+import { EmailFrame } from './email-frame';
 import { PushPreview } from './push-preview';
+import { Select } from './select';
 import { SlackPreview } from './slack-preview';
 import type { TemplateRefInfo } from './template-refs';
 import { Textarea } from './textarea';
@@ -99,26 +103,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/*
- * The frame is sized to its document and never scrolls itself — the page is
- * the one scroller. Without this a document whose real height has a
- * fractional part overflows the integer height we set by a fraction of a
- * pixel, which is nothing at all with overlay scrollbars and a permanent bar
- * for anyone whose OS always shows them. The thumbnail carries the same line
- * for the same reason.
- */
-const NO_SCROLL = '<style>html,body{overflow:hidden}</style>';
-
-/*
- * Rough dark-mode simulation, the invert-and-rotate trick: emails carry their
- * own fixed colours, so this approximates what Gmail-style forced dark does to
- * them. Images are re-inverted to keep their real colours.
- */
-/*
- * The explicit white background matters: email bodies are often transparent,
- * and the white behind them is the iframe element's own — outside the
- * document, where the filter cannot reach. Painting it inside makes it flip.
- */
 /** A refused render: which phase, then every failing field path with its message. */
 export function TemplateFailurePanel({ failure }: { failure: TemplateFailure }) {
   const { t } = useTranslation();
@@ -148,11 +132,14 @@ export function TemplateFailurePanel({ failure }: { failure: TemplateFailure }) 
  */
 function PreviewPropsEditor({
   initial,
+  locale,
   onChange,
   onInvalid,
   onReset,
 }: {
   initial: Props;
+  /** The template's `locale` prop, offered as a choice beside the JSON. */
+  locale?: LocaleProp | undefined;
   onChange: (props: Props) => void;
   onInvalid: (message: string) => void;
   onReset: () => void;
@@ -165,22 +152,46 @@ function PreviewPropsEditor({
    */
   const [draft, setDraft] = useState<string | undefined>(undefined);
   const text = draft ?? JSON.stringify(initial, null, 2);
+  const chosen = initial.locale;
   return (
-    <div className="border-b border-border bg-card px-6 py-4">
+    <div className="min-w-0 flex-1 px-6 py-4">
       <div className="flex items-center justify-between">
         <label htmlFor="preview-props" className="text-sm text-muted">
           {t('emails.previewProps')}
         </label>
-        <button
-          type="button"
-          onClick={() => {
-            setDraft(undefined);
-            onReset();
-          }}
-          className="text-xs text-muted transition-colors hover:text-primary"
-        >
-          {t('emails.previewPropsReset')}
-        </button>
+        <div className="flex items-center gap-3">
+          {locale !== undefined && (
+            <Select
+              size="xs"
+              /* Taller than the line it is on: the row keeps the height it has without one. */
+              className="-my-1 w-40"
+              aria-label={t('emails.previewLocale')}
+              /* One the template does not have is named, not passed off as none. */
+              placeholder={typeof chosen === 'string' ? chosen : t('emails.previewLocaleUnset')}
+              value={typeof chosen === 'string' ? chosen : ''}
+              options={[
+                ...(locale.optional ? [{ value: '', label: t('emails.previewLocaleUnset') }] : []),
+                ...locale.values.map((value) => ({ value, label: localeName(value) })),
+              ]}
+              onChange={(value) => {
+                /* Over the last props that read as JSON: half-typed text gives way to the choice. */
+                const next = withLocale(initial, value);
+                setDraft(JSON.stringify(next, null, 2));
+                onChange(next);
+              }}
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(undefined);
+              onReset();
+            }}
+            className="text-xs text-muted transition-colors hover:text-primary"
+          >
+            {t('emails.previewPropsReset')}
+          </button>
+        </div>
       </div>
       <Textarea
         id="preview-props"
@@ -224,19 +235,55 @@ function ToolButton({
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="text"
+      size="xs"
       title={label}
       aria-label={label}
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'flex size-8 items-center justify-center rounded-full transition-colors',
-        active ? 'bg-selected text-primary' : 'text-muted hover:bg-hover hover:text-primary'
+        'size-7 justify-center px-0',
+        active ? 'bg-selected text-primary hover:bg-selected' : 'text-muted hover:text-primary'
       )}
     >
       {children}
-    </button>
+    </Button>
+  );
+}
+
+/**
+ * A preview, and over it why the props being typed have none. The preview stays under a failure,
+ * dimmed and out of reach: it is the last good one, plainly not this one, and leaving it keeps
+ * half-typed props from emptying the stage and moving the page.
+ */
+function Stage({
+  failure,
+  short = false,
+  children,
+}: {
+  failure: TemplateFailure | undefined;
+  /** A chat message is no taller than the failure: it goes below, not over. */
+  short?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="relative">
+      <div
+        inert={failure !== undefined}
+        className={cn('transition-opacity', failure !== undefined && 'opacity-30')}
+      >
+        {children}
+      </div>
+      {failure !== undefined && (
+        /* A solid ground: the panel's own is translucent in dark. */
+        <div className={cn('absolute inset-x-4', short ? 'top-full mt-3' : 'top-4')}>
+          <div className="mx-auto max-w-xl rounded-2xl bg-card" style={superellipse}>
+            <TemplateFailurePanel failure={failure} />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -298,31 +345,59 @@ export function TemplatesPage({
   const failure = propsFailure ?? preview.failure;
 
   /*
-   * The notification, from the same validated content a send uses — the props
-   * override when there is one, the template's `preview` otherwise.
+   * The email on the stage: this render, or under a failure the last good one of this template,
+   * so that half-typed props neither empty the stage nor move the page.
    */
-  const pushResolution =
-    active !== undefined && activePush !== undefined
-      ? resolvePush(activePush, previewProps)
-      : undefined;
-  const push =
-    propsFailure === undefined && pushResolution?.ok === true ? pushResolution.push : undefined;
-  const pushFailure =
-    propsFailure ?? (pushResolution?.ok === false ? pushResolution.failure : undefined);
+  const [lastGood, setLastGood] = useState<
+    { for: string; html: string; subject: string | undefined } | undefined
+  >();
+  const good = failure === undefined && error === undefined && !loading ? html : undefined;
+  if (
+    good !== undefined &&
+    (lastGood?.for !== activeId || lastGood.html !== good || lastGood.subject !== subject)
+  ) {
+    setLastGood({ for: activeId, html: good, subject });
+  }
+  const shownHtml =
+    good ?? (error === undefined && lastGood?.for === activeId ? lastGood.html : undefined);
+  /* A subject made from the props has none to show until a render gives one. */
+  const fixedSubject = typeof activeEmail?.subject === 'string' ? activeEmail.subject : undefined;
+  const shownSubject =
+    subject ?? fixedSubject ?? (lastGood?.for === activeId ? lastGood.subject : undefined) ?? '—';
 
-  /* A chat message, from the same checked content a send posts. */
-  const discordResolution =
-    active !== undefined && activeDiscord !== undefined
-      ? resolveDiscord(activeDiscord, previewProps)
-      : undefined;
-  const slackResolution =
-    active !== undefined && activeSlack !== undefined
-      ? resolveSlack(activeSlack, previewProps)
-      : undefined;
-  const chatResolution = discordResolution ?? slackResolution;
-  const chatFailure =
-    propsFailure ?? (chatResolution?.ok === false ? chatResolution.failure : undefined);
-  const chatReady = propsFailure === undefined && chatResolution?.ok === true;
+  /*
+   * Every other channel's content is data, from the same checked path a send uses — the props
+   * override when there is one, the template's `preview` otherwise. Under a failure the last
+   * props that resolved are shown, for the email's reason above.
+   */
+  const contentResolution =
+    activePush !== undefined
+      ? resolvePush(activePush, previewProps)
+      : activeDiscord !== undefined
+        ? resolveDiscord(activeDiscord, previewProps)
+        : activeSlack !== undefined
+          ? resolveSlack(activeSlack, previewProps)
+          : undefined;
+  const contentFailure =
+    propsFailure ?? (contentResolution?.ok === false ? contentResolution.failure : undefined);
+  const [lastProps, setLastProps] = useState<
+    { for: string; props: Props | undefined } | undefined
+  >();
+  if (
+    contentResolution?.ok === true &&
+    (lastProps?.for !== activeId || lastProps.props !== previewProps)
+  ) {
+    setLastProps({ for: activeId, props: previewProps });
+  }
+  const shownProps =
+    contentResolution?.ok === false && lastProps?.for === activeId ? lastProps.props : previewProps;
+  const pushShown = activePush === undefined ? undefined : resolvePush(activePush, shownProps);
+  const push = pushShown?.ok === true ? pushShown.push : undefined;
+  const discordShown =
+    activeDiscord === undefined ? undefined : resolveDiscord(activeDiscord, shownProps);
+  const discord = discordShown?.ok === true ? discordShown.message : undefined;
+  const slackShown = activeSlack === undefined ? undefined : resolveSlack(activeSlack, shownProps);
+  const slack = slackShown?.ok === true ? slackShown.message : undefined;
 
   const editedEntry = isPush
     ? activePush
@@ -345,58 +420,60 @@ export function TemplatesPage({
             {/*
               The envelope: one face, one size, roomy rows — a read-only
               summary reads better as a calm table. Every email goes out with
-              the project's envelope; a push's "envelope" is its content.
+              the project's envelope; a push's "envelope" is its content, and
+              its last good one stays while the props are invalid, so the editor
+              beside it keeps its place under the caret.
             */}
-            {((isEmail && activeEmail !== undefined) || push !== undefined) && (
-              <div className="border-b border-border bg-card px-6 py-4">
-                <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-2.5 text-sm">
-                  {isEmail && activeEmail !== undefined && resolved !== undefined && (
-                    <>
-                      <Field label={t('emails.from')}>{formatEmailAddress(resolved.from)}</Field>
-                      {resolved.replyTo !== undefined && (
-                        <Field label={t('emails.replyTo')}>
-                          {formatEmailAddress(resolved.replyTo)}
+            <div className="flex flex-col divide-y divide-border border-y border-border empty:hidden lg:flex-row lg:divide-x lg:divide-y-0">
+              {(activeEmail !== undefined || activePush !== undefined) && (
+                <div className="min-w-0 flex-1 px-6 py-4">
+                  <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-2.5 text-sm">
+                    {isEmail && activeEmail !== undefined && resolved !== undefined && (
+                      <>
+                        <Field label={t('emails.from')}>{formatEmailAddress(resolved.from)}</Field>
+                        {resolved.replyTo !== undefined && (
+                          <Field label={t('emails.replyTo')}>
+                            {formatEmailAddress(resolved.replyTo)}
+                          </Field>
+                        )}
+                        <Field label={t('emails.subject')}>{shownSubject}</Field>
+                        <Field label={t('emails.unsubscribeUrl')}>
+                          {resolved.unsubscribeUrl ?? t('common.none')}
                         </Field>
-                      )}
-                      <Field label={t('emails.subject')}>
-                        {subject ??
-                          (typeof activeEmail.subject === 'string' ? activeEmail.subject : '—')}
-                      </Field>
-                      <Field label={t('emails.unsubscribeUrl')}>
-                        {resolved.unsubscribeUrl ?? t('common.none')}
-                      </Field>
-                    </>
-                  )}
-                  {push !== undefined && (
-                    <>
-                      <Field label={t('emails.contentTitle')}>{push.title}</Field>
-                      <Field label={t('emails.contentBody')}>{push.body}</Field>
-                      {push.image !== undefined && (
-                        <Field label={t('emails.contentImage')}>{push.image}</Field>
-                      )}
-                    </>
-                  )}
-                </dl>
-              </div>
-            )}
+                      </>
+                    )}
+                    {push !== undefined && (
+                      <>
+                        <Field label={t('emails.contentTitle')}>{push.title}</Field>
+                        <Field label={t('emails.contentBody')}>{push.body}</Field>
+                        {push.image !== undefined && (
+                          <Field label={t('emails.contentImage')}>{push.image}</Field>
+                        )}
+                      </>
+                    )}
+                  </dl>
+                </div>
+              )}
 
-            {onPreviewPropsChange !== undefined && editedEntry !== undefined && (
-              <PreviewPropsEditor
-                /* A fresh editor per template only: the key must not change while someone types. */
-                key={activeId}
-                /* What the preview renders: the props handed in, else the template's own `preview`. */
-                initial={previewProps ?? previewPropsOf(editedEntry)}
-                onChange={(next) => {
-                  setJsonError(undefined);
-                  onPreviewPropsChange(next);
-                }}
-                onInvalid={(message) => setJsonError({ for: activeId, message })}
-                onReset={() => {
-                  setJsonError(undefined);
-                  onPreviewPropsChange(undefined);
-                }}
-              />
-            )}
+              {onPreviewPropsChange !== undefined && editedEntry !== undefined && (
+                <PreviewPropsEditor
+                  /* A fresh editor per template only: the key must not change while someone types. */
+                  key={activeId}
+                  /* What the preview renders: the props handed in, else the template's own `preview`. */
+                  initial={previewProps ?? previewPropsOf(editedEntry)}
+                  locale={localePropOf(editedEntry)}
+                  onChange={(next) => {
+                    setJsonError(undefined);
+                    onPreviewPropsChange(next);
+                  }}
+                  onInvalid={(message) => setJsonError({ for: activeId, message })}
+                  onReset={() => {
+                    setJsonError(undefined);
+                    onPreviewPropsChange(undefined);
+                  }}
+                />
+              )}
+            </div>
 
             {/*
               Dot grid with the workflow canvas's look (its two themes' exact
@@ -435,22 +512,26 @@ export function TemplatesPage({
                         })}
                       </p>
                     </div>
-                  ) : chatFailure !== undefined ? (
-                    <TemplateFailurePanel failure={chatFailure} />
-                  ) : discordResolution?.ok === true ? (
-                    <DiscordPreview
-                      message={discordResolution.message}
-                      appName={appName ?? 'App'}
-                      scheme={scheme}
-                      zoom={zoom}
-                    />
-                  ) : slackResolution?.ok === true ? (
-                    <SlackPreview
-                      message={slackResolution.message}
-                      appName={appName ?? 'App'}
-                      scheme={scheme}
-                      zoom={zoom}
-                    />
+                  ) : discord !== undefined ? (
+                    <Stage failure={contentFailure} short>
+                      <DiscordPreview
+                        message={discord}
+                        appName={appName ?? 'App'}
+                        scheme={scheme}
+                        zoom={zoom}
+                      />
+                    </Stage>
+                  ) : slack !== undefined ? (
+                    <Stage failure={contentFailure} short>
+                      <SlackPreview
+                        message={slack}
+                        appName={appName ?? 'App'}
+                        scheme={scheme}
+                        zoom={zoom}
+                      />
+                    </Stage>
+                  ) : contentFailure !== undefined ? (
+                    <TemplateFailurePanel failure={contentFailure} />
                   ) : null
                 ) : isPush ? (
                   activePush === undefined ? (
@@ -465,17 +546,21 @@ export function TemplatesPage({
                         {t('emails.pushNotRegisteredHint', { key: active.key })}
                       </p>
                     </div>
-                  ) : pushFailure !== undefined ? (
-                    <TemplateFailurePanel failure={pushFailure} />
-                  ) : (
-                    <PushPreview
-                      appName={appName ?? 'App'}
-                      title={push?.title ?? ''}
-                      body={push?.body ?? ''}
-                      scheme={scheme}
-                      zoom={zoom}
-                    />
-                  )
+                  ) : push !== undefined ? (
+                    <Stage failure={contentFailure}>
+                      <PushPreview
+                        /* Expanded or not is this template's, not the next one's. */
+                        key={activeId}
+                        appName={appName ?? 'App'}
+                        title={push.title}
+                        body={push.body}
+                        scheme={scheme}
+                        zoom={zoom}
+                      />
+                    </Stage>
+                  ) : contentFailure !== undefined ? (
+                    <TemplateFailurePanel failure={contentFailure} />
+                  ) : null
                 ) : activeEmail === undefined ? (
                   <div
                     className="mx-auto max-w-xl rounded-2xl border border-dashed border-border bg-card p-8 text-center"
@@ -486,10 +571,32 @@ export function TemplatesPage({
                       {t('emails.notRegisteredHint', { key: active.key })}
                     </p>
                   </div>
+                ) : shownHtml !== undefined ? (
+                  <Stage failure={failure}>
+                    <EmailFrame
+                      /* A frame per template: its height is never the last one's. */
+                      key={activeId}
+                      title={`${active.key} preview`}
+                      html={emailDocument(shownHtml, scheme)}
+                      /*
+                       * Square corners — this box IS the email's viewport, not a
+                       * studio card. Border and fill follow the toolbar's
+                       * light/dark toggle with the stage, not the studio theme.
+                       */
+                      className="mx-auto border"
+                      style={{
+                        borderColor:
+                          scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-300)',
+                        backgroundColor: '#fff',
+                        width: device === 'mobile' ? 375 : '100%',
+                        maxWidth: device === 'mobile' ? 375 : 672,
+                        transform: `scale(${zoom})`,
+                        transformOrigin: 'top center',
+                      }}
+                    />
+                  </Stage>
                 ) : failure !== undefined ? (
                   <TemplateFailurePanel failure={failure} />
-                ) : loading ? (
-                  <div className="text-center text-sm text-muted">{t('emails.rendering')}</div>
                 ) : error !== undefined ? (
                   <div
                     className="mx-auto max-w-xl rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-300"
@@ -498,45 +605,7 @@ export function TemplatesPage({
                     {error}
                   </div>
                 ) : (
-                  <iframe
-                    title={`${active.key} preview`}
-                    srcDoc={`${html ?? ''}${NO_SCROLL}${scheme === 'dark' ? DARK_SIMULATION : ''}`}
-                    /*
-                     * Same-origin so the document's height is readable below;
-                     * no allow-scripts, so nothing in the email runs — a script
-                     * in a template would otherwise run as the studio page and
-                     * could read /__studio/stats. Same as the thumbnail.
-                     */
-                    sandbox="allow-same-origin"
-                    /*
-                     * Sized to its document rather than the pane, so long emails
-                     * scroll in the outer container — which can pad past the
-                     * floating toolbar; an iframe scrolling internally cannot.
-                     */
-                    onLoad={(event) => {
-                      const frame = event.currentTarget;
-                      const root = frame.contentDocument?.documentElement ?? undefined;
-                      if (root === undefined) return;
-                      /* getBoundingClientRect keeps the fraction scrollHeight rounds off; ceil it. */
-                      const height = Math.ceil(root.getBoundingClientRect().height);
-                      if (height > 0) frame.style.height = `${height}px`;
-                    }}
-                    /*
-                     * Square corners — this box IS the email's viewport, not a
-                     * studio card. Border and fill follow the toolbar's
-                     * light/dark toggle with the stage, not the studio theme.
-                     */
-                    className="mx-auto min-h-40 border"
-                    style={{
-                      borderColor:
-                        scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-300)',
-                      backgroundColor: '#fff',
-                      width: device === 'mobile' ? 375 : '100%',
-                      maxWidth: device === 'mobile' ? 375 : 672,
-                      transform: `scale(${zoom})`,
-                      transformOrigin: 'top center',
-                    }}
-                  />
+                  <div className="text-center text-sm text-muted">{t('emails.rendering')}</div>
                 )}
               </div>
 
@@ -548,15 +617,13 @@ export function TemplatesPage({
                 spans the stage and must not swallow clicks meant for it.
               */}
               {(isChat
-                ? chatReady
+                ? discord !== undefined || slack !== undefined
                 : isPush
                   ? push !== undefined
-                  : activeEmail !== undefined &&
-                    !loading &&
-                    error === undefined &&
-                    failure === undefined) && (
+                  : activeEmail !== undefined && shownHtml !== undefined) && (
                 <div className="pointer-events-none sticky bottom-0 z-10 flex justify-center pt-2 pb-4">
-                  <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border bg-card p-1 shadow-lg">
+                  {/* Drawn like the design system's outline Button: a ring, a transparent border, shadow-xs. */}
+                  <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-transparent bg-card p-1 shadow-xs ring-1 ring-edge">
                     <ToolButton
                       active={scheme === 'light'}
                       label={t('emails.previewLight')}
@@ -598,14 +665,15 @@ export function TemplatesPage({
                     >
                       <Minus size={16} strokeWidth={2} aria-hidden />
                     </ToolButton>
-                    <button
-                      type="button"
+                    <Button
+                      variant="text"
+                      size="xs"
                       title={t('emails.zoomReset')}
                       onClick={() => setZoom(1)}
-                      className="w-11 text-center text-xs font-medium text-secondary tabular-nums transition-colors hover:text-primary"
+                      className="w-12 justify-center px-0 font-medium text-secondary tabular-nums hover:text-primary"
                     >
                       {Math.round(zoom * 100)}%
-                    </button>
+                    </Button>
                     <ToolButton
                       label={t('emails.zoomIn')}
                       onClick={() => setZoom((level) => Math.min(1.5, level + 0.25))}

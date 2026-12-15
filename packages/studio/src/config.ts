@@ -28,12 +28,15 @@ export interface WorkflowReport {
   converted: number;
   /** Currently in flight. */
   active: number;
+  /** Runs that ended in an error; the list badges a non-zero count. */
+  failed?: number;
   /** Messages delivered; rates below are computed against it. */
   delivered?: number;
   opened?: number;
   clicked?: number;
   /** Recent daily counts, oldest first — drives the sparklines in the list. */
   series?: {
+    entered?: number[];
     delivered?: number[];
     opened?: number[];
     clicked?: number[];
@@ -92,7 +95,7 @@ export type Granularity = 'day' | 'week' | 'month';
 export interface StatsRange {
   from: string;
   to: string;
-  /** Absent means every channel summed. */
+  /** Absent means every channel that reaches the person, summed: not Slack or Discord posts. */
   channel?: MetricChannel;
 }
 
@@ -222,14 +225,179 @@ export interface ProfileQuery {
 }
 
 /**
+ * One person as the People list shows them: the profile, plus what the engine knows about their
+ * activity. Every activity field is optional; the list leaves a column blank without it.
+ */
+export interface Person extends Profile {
+  /** ISO timestamp of the last event seen from them. */
+  lastSeenAt?: string;
+  /** Workflows they are in right now, of all they have entered. */
+  journeys?: { active: number; total: number };
+  /** Messages sent to them, and how many were opened, clicked or never delivered. */
+  messages?: { sent: number; opened: number; clicked: number; undelivered?: number };
+  /** Topics or channels they opted out of. */
+  optedOut?: string[];
+  /** Segments they are in right now, the latest joined first; `since` is an ISO timestamp. */
+  segments?: { id: string; since?: string }[];
+}
+
+/**
+ * One thing that happened to a person, for their timeline (after Sendwend's console):
+ * an event they sent, a workflow they entered or left, a message and what became of it.
+ * `at` is an ISO timestamp; `workflow` is the workflow's id, `name` its display name.
+ */
+export type TimelineItem =
+  | { kind: 'event'; at: string; name: string; payload: Record<string, unknown> }
+  | { kind: 'entered'; at: string; workflow: string; name: string; instanceId: string }
+  /** Reached the goal and went on (`exitOnMatch: false`); one that ended the run is `finished`. */
+  | { kind: 'converted'; at: string; workflow: string; name: string }
+  | {
+      kind: 'finished';
+      at: string;
+      workflow: string;
+      name: string;
+      status: string;
+      converted: boolean;
+    }
+  | {
+      kind: 'message';
+      at: string;
+      workflow: string;
+      template: string;
+      channel: string;
+      nodeId: string;
+      status: string;
+      reason: string | null;
+    }
+  | {
+      kind: 'opened';
+      at: string;
+      template: string;
+      channel: string;
+      machine: boolean;
+      userAgent: string | null;
+      country: string | null;
+    }
+  | { kind: 'clicked'; at: string; template: string; url: string; machine: boolean }
+  | { kind: 'unsubscribed'; at: string; template: string; topic: string | null }
+  | { kind: 'device'; at: string; platform: string; token: string }
+  | { kind: 'not_entered'; at: string; workflow: string; name: string; reason: string };
+
+/** A People query: a page, optionally narrowed by text and by segment. */
+export interface PeopleQuery extends ProfileQuery {
+  /** Matches name, email or user id. */
+  search?: string;
+  /** Only members of this segment, by id. */
+  segment?: string;
+}
+
+/** One page of people, plus the total that matches the query. */
+export interface PeoplePage {
+  people: Person[];
+  total: number;
+}
+
+/** How the engine itself ran, over a whole range or in one day of it. */
+export interface PerformanceTotals {
+  /** Events received, by the events' own time. */
+  events: number;
+  /** Every event up to the end of this day (or range), the growth curve. */
+  eventsTotal: number;
+  /** Message copies sent; a push is one per device. */
+  messages: number;
+  /** Copies the transport settled without delivering. */
+  undelivered: number;
+  /** Workflow runs that died (an outage, a bug). */
+  failedRuns: number;
+  /**
+   * Latencies in real milliseconds, never stretched by a fast-forwarded `timeScale`. Null when
+   * nothing was measured: an idle day has no latency, and 0 would read as a perfect one.
+   *
+   * Start: a trigger claimed its entry → the run began. Send: the message was prepared → the
+   * transport accepted it, retries included.
+   */
+  startP50: number | null;
+  startP95: number | null;
+  sendP50: number | null;
+  sendP95: number | null;
+}
+
+/**
+ * The range as a whole and day by day, every day present, oldest first. The totals come from the
+ * source because percentiles do not add up: a range's p95 is not the mean of its days'.
+ */
+export interface PerformanceReport {
+  totals: PerformanceTotals;
+  days: (PerformanceTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
+}
+
+/** A segment over a range, or on one day of it. Everything is about its current members. */
+export interface SegmentTotals {
+  /** Its size at the end of the day or range; null before the first one was recorded. */
+  size: number | null;
+  /** Current members by the day they joined. Those who have left since are not known. */
+  joined: number;
+  /** Messages delivered to the members, and how many of those were opened and clicked. */
+  delivered: number;
+  opened: number;
+  clicked: number;
+}
+
+/** One segment in numbers: where it stands now, and the range as a whole and day by day. */
+export interface SegmentStats {
+  now: {
+    size: number;
+    /** Everyone the engine knows, the size's denominator. */
+    everyone: number;
+    /** Members in a workflow right now. */
+    active: number;
+    /** Members with an address or a device they have not switched off entirely. */
+    reachable: number;
+    /** Members who opted out of anything, a single topic included. */
+    optedOut: number;
+  };
+  totals: SegmentTotals;
+  /** Every day of the range, oldest first. */
+  days: (SegmentTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
+}
+
+/** What a list page searches: each has its definitions in the database once deployed. */
+export type SearchKind = 'workflows' | 'segments' | 'templates';
+
+/** A search over deployed definitions. */
+export interface SearchAnswer {
+  /** Ids whose text contains what was typed. */
+  matched: string[];
+  /** The texts searched, per id; the Studio matches any other text it shows itself. */
+  searched: Record<string, string[]>;
+}
+
+/**
  * Where runtime numbers come from. Without one the studio renders the reports
  * view in demo mode and says so — it never passes mock data off as real.
  */
 export interface StatsSource {
   /** Totals per workflow. */
   reports?: () => Promise<WorkflowReport[]> | WorkflowReport[];
+  /** Event volume, latency and failures across the project (Home's Performance cards). */
+  performance?: (
+    range: Pick<StatsRange, 'from' | 'to'>
+  ) => Promise<PerformanceReport> | PerformanceReport;
   /** Size per segment. */
   segments?: () => Promise<SegmentReport[]> | SegmentReport[];
+  /** One segment's numbers (its page): who can be reached, who is joining, how they respond. */
+  segment?: (
+    id: string,
+    range: Pick<StatsRange, 'from' | 'to'>
+  ) => Promise<SegmentStats> | SegmentStats;
+  /** Search over the deployed definitions (the Workflows, Segments and Templates pages). */
+  search?: (kind: SearchKind, text: string) => Promise<SearchAnswer> | SearchAnswer;
+  /** Everyone the engine knows, a page at a time (the People page). */
+  people?: (query: PeopleQuery) => Promise<PeoplePage> | PeoplePage;
+  /** One person by user id (a person's page); null when there is no such person. */
+  person?: (id: string) => Promise<Person | null> | Person | null;
+  /** What happened to one person, newest first (a person's page). */
+  timeline?: (id: string) => Promise<TimelineItem[]> | TimelineItem[];
   /** Who is in one segment right now, a page at a time. */
   profiles?: (segmentName: string, query: ProfileQuery) => Promise<ProfilePage> | ProfilePage;
   /** Users waiting on each node of one workflow (drives the canvas badges). */

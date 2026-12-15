@@ -5,11 +5,18 @@ import type {
   MetricChannel,
   MetricPoint,
   MetricsQuery,
+  PeoplePage,
+  PeopleQuery,
+  PerformanceReport,
+  PerformanceTotals,
+  Person,
   Profile,
   ProfilePage,
   SegmentReport,
+  SegmentStats,
   StatsRange,
   StatsSource,
+  TimelineItem,
   WorkflowReport,
 } from '@sendwend/studio/config';
 import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from 'sendwend';
@@ -354,11 +361,17 @@ const reportFor = (name: string): WorkflowReport => {
 
   const entered = 2_000 + pseudoRandom(name, 8_000);
   const active = pseudoRandom(`${name}:active`, Math.floor(entered / 4));
+  /* A few workflows carry failed runs, so the list's failure badge has something to show. */
+  const failed =
+    pseudoRandom(`${name}:failed`, 3) === 0 ? 1 + pseudoRandom(`${name}:failures`, 20) : 0;
+  /* Entries spread over the window in the shape of the sends they caused. */
+  const sent = Math.max(1, sum('delivered'));
 
   return {
     id: name,
     entered,
     active,
+    failed,
     completed: entered - active,
     delivered: sum('delivered'),
     opened: sum('opened'),
@@ -366,6 +379,7 @@ const reportFor = (name: string): WorkflowReport => {
     converted: sum('converted'),
     /* The list draws sparklines from these; one point per day is plenty. */
     series: {
+      entered: points.map((point) => Math.round((point.delivered / sent) * entered)),
       delivered: points.map((point) => point.delivered),
       opened: points.map((point) => point.opened),
       clicked: points.map((point) => point.clicked),
@@ -381,14 +395,60 @@ const reportFor = (name: string): WorkflowReport => {
 const segmentDates = daysIn(RECENT);
 
 const segmentReportFor = (name: string): SegmentReport => {
-  const base = 400 + pseudoRandom(name, 12_000);
+  /* As many as the demo's people say they are, so a segment's size and its members agree. */
+  const size = PEOPLE.filter((person) => isIn(person, name)).length;
   const drift = (pseudoRandom(`${name}:drift`, 60) - 25) / 100;
   const series = segmentDates.map((date, index) => {
-    const progress = index / Math.max(1, segmentDates.length - 1);
+    if (index === segmentDates.length - 1) return size;
+    const progress = index / (segmentDates.length - 1);
     const noise = 0.98 + pseudoRandom(`${name}:${date}`, 5) / 100;
-    return Math.round(base * (1 + drift * progress) * noise);
+    return Math.round(size * (1 - drift * (1 - progress)) * noise);
   });
-  return { id: name, size: series.at(-1) ?? base, series };
+  return { id: name, size, series };
+};
+
+/** One segment's page: the members the demo's people make up, and what they were sent. */
+const segmentFor = (name: string, range: Pick<StatsRange, 'from' | 'to'>): SegmentStats => {
+  const members = PEOPLE.filter((person) => isIn(person, name));
+  const size = members.length;
+  const today = isoDay(new Date());
+  const growth = (5 + pseudoRandom(`${name}:growth`, 30)) / 10_000;
+  const days = daysIn(range).map((date) => {
+    const ago = dayIndex(today) - dayIndex(date);
+    const seed = `${name}:${date}`;
+    const delivered = Math.round(size * (0.12 + pseudoRandom(`${seed}:d`, 14) / 100));
+    const opened = Math.round(delivered * (0.3 + pseudoRandom(`${seed}:o`, 25) / 100));
+    return {
+      date,
+      size: Math.max(
+        0,
+        Math.round(size * (1 - growth * ago)) - (ago === 0 ? 0 : pseudoRandom(seed, 3))
+      ),
+      joined: pseudoRandom(`${seed}:j`, 1 + Math.ceil(size / 30)),
+      delivered,
+      opened,
+      clicked: Math.round(opened * (0.1 + pseudoRandom(`${seed}:c`, 15) / 100)),
+    };
+  });
+  const sum = (key: 'joined' | 'delivered' | 'opened' | 'clicked') =>
+    days.reduce((total, day) => total + day[key], 0);
+  return {
+    now: {
+      size,
+      everyone: PEOPLE.length,
+      active: members.filter((person) => (person.journeys?.active ?? 0) > 0).length,
+      reachable: members.filter((person) => person.email !== undefined).length,
+      optedOut: members.filter((person) => (person.optedOut ?? []).length > 0).length,
+    },
+    totals: {
+      size: days.at(-1)?.size ?? size,
+      joined: sum('joined'),
+      delivered: sum('delivered'),
+      opened: sum('opened'),
+      clicked: sum('clicked'),
+    },
+    days,
+  };
 };
 
 /** A segment is named but has no builder's toIR. */
@@ -444,10 +504,299 @@ const profileFor = (segmentName: string, index: number): Profile => {
   };
 };
 
+/* -------------------------------- People --------------------------------- */
+
+/** How many people the demo engine knows. */
+const PEOPLE_TOTAL = 328;
+const PERSON_FIRST = [
+  'Finn',
+  'Lucas',
+  'Felix',
+  'Lena',
+  'Ingrid',
+  'Jonas',
+  'Mateo',
+  'Noah',
+  'Sam',
+  'Olivia',
+  'Wen',
+  'Aiko',
+  'Priya',
+  'Omar',
+];
+const PERSON_LAST = [
+  'Larsen',
+  'Schmidt',
+  'Rossi',
+  'Ortiz',
+  'Novak',
+  'Moreau',
+  'Fischer',
+  'Costa',
+  'Martin',
+  'Silva',
+  'Khan',
+  'Tanaka',
+];
+const DOMAINS = ['fastmail.com', 'gmail.com', 'icloud.com', 'proton.me', 'outlook.com', 'acme.io'];
+
+/**
+ * The demo's people, most recently seen first: a profile each, journeys and messages drawn from
+ * the seed, and segment memberships so the People page's filter has something to narrow.
+ */
+const isIn = (person: Person, segment: string) =>
+  person.segments?.some(({ id }) => id === segment) === true;
+
+const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
+  const seed = `person:${i}`;
+  const first = PERSON_FIRST[pseudoRandom(`${seed}:f`, PERSON_FIRST.length)] ?? 'Finn';
+  const last = PERSON_LAST[pseudoRandom(`${seed}:l`, PERSON_LAST.length)] ?? 'Larsen';
+  const domain = DOMAINS[pseudoRandom(`${seed}:d`, DOMAINS.length)] ?? 'gmail.com';
+  const base = profileFor('people', i);
+  const total = 1 + pseudoRandom(`${seed}:jt`, 4);
+  const sent = pseudoRandom(`${seed}:sent`, 11);
+  const opened = Math.min(sent, pseudoRandom(`${seed}:open`, 7));
+  const unreachable = sent > 0 && pseudoRandom(`${seed}:bounce`, 40) === 0;
+  return {
+    ...base,
+    email: `${first}.${last}${i === 0 ? '' : i}@${domain}`.toLowerCase(),
+    properties: {
+      ...base.properties,
+      name: `${first} ${last}`,
+      first_name: first.toLowerCase(),
+      last_name: last.toLowerCase(),
+      /* Half the cast has a portrait, so the list shows both pictures and initials. */
+      picture: i % 2 === 0 ? base.properties?.picture : undefined,
+    },
+    /* Spread over the last few days, newest first. */
+    lastSeenAt: new Date(Date.now() - (30 + i * 17) * 60_000).toISOString(),
+    journeys: { active: Math.min(total, i < 260 ? 1 + pseudoRandom(`${seed}:ja`, 3) : 0), total },
+    messages: {
+      sent,
+      opened: unreachable ? 0 : opened,
+      clicked: unreachable ? 0 : Math.min(opened, pseudoRandom(`${seed}:click`, 3)),
+      undelivered: unreachable ? sent : 0,
+    },
+    optedOut: pseudoRandom(`${seed}:opt`, 9) === 0 ? ['marketing'] : [],
+    segments: SEGMENT_NAMES.filter((name) => pseudoRandom(`${seed}:${name}`, 3) === 0)
+      .map((name) => ({
+        id: name,
+        since: new Date(
+          Date.now() - (30 + i * 17) * 60_000 - pseudoRandom(`${seed}:${name}:since`, 60) * DAY_MS
+        ).toISOString(),
+      }))
+      .sort((a, b) => b.since.localeCompare(a.since)),
+  };
+});
+
+const peopleFor = ({ limit, offset, search, segment }: PeopleQuery): PeoplePage => {
+  const needle = search?.trim().toLowerCase() ?? '';
+  const matches = PEOPLE.filter(
+    (person) =>
+      (segment === undefined || isIn(person, segment)) &&
+      (needle === '' ||
+        [
+          person.id,
+          person.email ?? '',
+          typeof person.properties?.name === 'string' ? person.properties.name : '',
+        ].some((text) => text.toLowerCase().includes(needle)))
+  );
+  return {
+    total: matches.length,
+    people: matches.slice(offset, offset + limit),
+  };
+};
+
+/** A user agent per device the demo's opens come from. */
+const AGENTS = [
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15',
+  'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36',
+];
+
+/**
+ * A person's history, newest first: for each workflow they entered, the event that started it,
+ * the entry, its messages (some opened, a few clicked) and, for the finished ones, the exit.
+ * Deterministic per person, and in line with their row on the People page.
+ */
+const timelineFor = (id: string): TimelineItem[] => {
+  const person = PEOPLE.find((candidate) => candidate.id === id);
+  if (person === undefined) return [];
+  const irs = WORKFLOWS.map((builder) => builder.toIR());
+  const total = person.journeys?.total ?? 1;
+  const active = person.journeys?.active ?? 0;
+  const last = Date.parse(person.lastSeenAt ?? new Date().toISOString());
+  const items: TimelineItem[] = [];
+  for (let j = 0; j < total; j++) {
+    const seed = `${id}:j${j}`;
+    const ir = irs[pseudoRandom(seed, irs.length)];
+    if (ir === undefined) continue;
+    const name = ir.meta?.name ?? ir.id;
+    /* Each journey a day or two before the next, the newest ending at their last-seen time. */
+    let at = last - (total - 1 - j) * (1 + pseudoRandom(`${seed}:gap`, 2)) * DAY_MS - 6 * 3_600_000;
+    const stamp = () => new Date(at).toISOString();
+    if (ir.trigger.type === 'event') {
+      items.push({
+        kind: 'event',
+        at: stamp(),
+        name: ir.trigger.event,
+        payload: { source: 'web' },
+      });
+    }
+    items.push({
+      kind: 'entered',
+      at: stamp(),
+      workflow: ir.id,
+      name,
+      instanceId: `run_${seed.length}${j}${pseudoRandom(seed, 9999)}`,
+    });
+    const messages: { template: string; channel: string; nodeId: string }[] = [];
+    walk(ir.flow, (node) => {
+      if (node.type === 'message')
+        messages.push({ template: node.template, channel: node.channel, nodeId: node.id });
+    });
+    for (const [m, message] of messages.slice(0, 3).entries()) {
+      at += (1 + pseudoRandom(`${seed}:m${m}`, 3)) * 3_600_000;
+      const bounced =
+        person.messages?.undelivered === person.messages?.sent && (person.messages?.sent ?? 0) > 0;
+      items.push({
+        kind: 'message',
+        at: stamp(),
+        workflow: ir.id,
+        template: message.template,
+        channel: message.channel,
+        nodeId: message.nodeId,
+        status: bounced ? 'bounced' : 'delivered',
+        reason: bounced ? 'mailbox does not exist' : null,
+      });
+      if (!bounced && pseudoRandom(`${seed}:o${m}`, 2) === 0) {
+        at += 20 * 60_000;
+        items.push({
+          kind: 'opened',
+          at: stamp(),
+          template: message.template,
+          channel: message.channel,
+          machine: pseudoRandom(`${seed}:mpp${m}`, 5) === 0,
+          userAgent: AGENTS[pseudoRandom(`${seed}:ua`, AGENTS.length)] ?? null,
+          country:
+            typeof person.properties?.country === 'string' ? person.properties.country : null,
+        });
+        if (pseudoRandom(`${seed}:c${m}`, 3) === 0) {
+          at += 2 * 60_000;
+          items.push({
+            kind: 'clicked',
+            at: stamp(),
+            template: message.template,
+            url: 'https://example.com/app?utm_source=sendwend',
+            machine: false,
+          });
+        }
+      }
+    }
+    if (j < total - active) {
+      at += 3_600_000;
+      const converted = pseudoRandom(`${seed}:conv`, 3) === 0;
+      items.push({
+        kind: 'finished',
+        at: stamp(),
+        workflow: ir.id,
+        name,
+        status: converted ? 'goal' : 'exited',
+        converted,
+      });
+    }
+  }
+  if ((person.optedOut ?? []).length > 0) {
+    items.push({
+      kind: 'unsubscribed',
+      at: new Date(last - 3_600_000).toISOString(),
+      template: 'newsletter',
+      topic: person.optedOut?.[0] ?? null,
+    });
+  }
+  /* Shift everything back so the newest entry is their last-seen time, never in the future. */
+  const newest = Math.max(...items.map((item) => Date.parse(item.at)));
+  const shift = Math.max(0, newest - last);
+  for (const item of items) item.at = new Date(Date.parse(item.at) - shift).toISOString();
+  /* Newest first; a stable sort keeps same-instant items in cause-then-effect order. */
+  return items.reverse().sort((a, b) => b.at.localeCompare(a.at));
+};
+
+/* -------------------------------- Performance ------------------------------- */
+
+/** When the demo project started taking events, and how many it took by a given day since. */
+const FIRST_EVENT_DAY = dayIndex('2026-01-01');
+
+/** One day of the engine: traffic grows slowly, weekends are quieter, and latency follows load. */
+function performanceDay(date: string): Omit<PerformanceTotals, 'eventsTotal'> {
+  const age = dayIndex(date) - FIRST_EVENT_DAY;
+  const wobble = 0.85 + pseudoRandom(`perf:${date}:w`, 30) / 100;
+  const weekday = parseDay(date).getDay();
+  const load = (weekday === 0 || weekday === 6 ? 0.72 : 1) * wobble;
+  const events = age < 0 ? 0 : Math.round((9_000 + age * 45) * load);
+  const messages = Math.round(events * (0.2 + pseudoRandom(`perf:${date}:m`, 5) / 100));
+  const startP50 = 16 + load * 10 + pseudoRandom(`perf:${date}:s`, 6);
+  const sendP50 = 120 + load * 45 + pseudoRandom(`perf:${date}:d`, 30);
+  return {
+    events,
+    messages,
+    undelivered: Math.round(messages * (0.004 + pseudoRandom(`perf:${date}:u`, 8) / 1000)),
+    failedRuns: pseudoRandom(`perf:${date}:f`, 6),
+    startP50: events === 0 ? null : startP50,
+    startP95: events === 0 ? null : startP50 * (3 + pseudoRandom(`perf:${date}:s95`, 20) / 10),
+    sendP50: events === 0 ? null : sendP50,
+    sendP95: events === 0 ? null : sendP50 * (2.6 + pseudoRandom(`perf:${date}:d95`, 18) / 10),
+  };
+}
+
+function performanceFor(range: Pick<StatsRange, 'from' | 'to'>): PerformanceReport {
+  let eventsTotal = 0;
+  for (
+    const day = parseDay('2026-01-01');
+    isoDay(day) < range.from;
+    day.setDate(day.getDate() + 1)
+  ) {
+    eventsTotal += performanceDay(isoDay(day)).events;
+  }
+  const days = daysIn(range).map((date) => {
+    const day = performanceDay(date);
+    eventsTotal += day.events;
+    return Object.assign(day, { date, eventsTotal });
+  });
+  const sum = (key: 'events' | 'messages' | 'undelivered' | 'failedRuns') =>
+    days.reduce((total, day) => total + day[key], 0);
+  /* Stands in for a percentile over the range, which a real source reads from the raw rows. */
+  const typical = (key: 'startP50' | 'startP95' | 'sendP50' | 'sendP95') => {
+    const measured = days.map((day) => day[key]).filter((value) => value !== null);
+    return measured.length === 0
+      ? null
+      : measured.reduce((total, value) => total + value, 0) / measured.length;
+  };
+  return {
+    totals: {
+      events: sum('events'),
+      eventsTotal,
+      messages: sum('messages'),
+      undelivered: sum('undelivered'),
+      failedRuns: sum('failedRuns'),
+      startP50: typical('startP50'),
+      startP95: typical('startP95'),
+      sendP50: typical('sendP50'),
+      sendP95: typical('sendP95'),
+    },
+    days,
+  };
+}
+
 const irOf = (workflowName: string): WorkflowIR | undefined =>
   WORKFLOWS.map((builder) => builder.toIR()).find((ir) => ir.id === workflowName);
 
 export const demoStats: StatsSource = {
+  performance: performanceFor,
+  segment: segmentFor,
+  people: peopleFor,
+  timeline: timelineFor,
+  person: (id) => PEOPLE.find((person) => person.id === id) ?? null,
   segments: (): SegmentReport[] => SEGMENT_NAMES.map(segmentReportFor),
   profiles: (segmentName, { limit, offset }): ProfilePage => {
     const total = segmentReportFor(segmentName).size;

@@ -163,17 +163,20 @@ belongs in a command of its own.
   email and a push sharing an id stay two templates. Each renders
   from its `preview` props, validated against its schema exactly as a send
   would be; a props editor tries other values in memory, and a refusal lists
-  the failing fields. Emails render through `@react-email/render`, pushes as
+  the failing fields. A template whose `locale` prop is an enum
+  gets a menu of its languages there. Emails render through `@react-email/render`, pushes as
   iOS and Android notifications. Known difference: the
   studio renders with `@react-email/render`, while the Worker's
   `registryRenderer` uses react-dom's static markup, so whitespace and
   attribute order in the HTML can differ slightly — what the email says and
   how it is laid out does not. The template's from, reply-to, subject and
-  unsubscribe link are shown above the preview.
+  unsubscribe link are shown above the preview. The dark preview shows the
+  email's own `prefers-color-scheme: dark` styles; one that has none is
+  inverted, roughly as clients that force dark do.
 - **Segments** (`/segments`, `/segments/$name`) — the discovered segments, with
   size and membership when `stats` provides them.
-- **Settings** (`/settings`) — the config's `email`: the default unsubscribe
-  link and the quick-click window.
+
+The interface's language and theme are at the foot of the sidebar.
 
 ## Options
 

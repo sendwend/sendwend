@@ -101,6 +101,40 @@ channel; the engine keeps that record and is the one source of truth for it
 (see [Email](#email), [Push](#push) and [`JourneyClient`](#journeyclient)).
 Leave the field out when every email and push is transactional.
 
+#### Preset profile fields
+
+A profile is your own schema, but a few names have a meaning here. None is required; use these names
+for these things.
+
+| Field                                           | What reads it                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `email`                                         | The engine: where emails go. The Studio shows it beside the name.                                                                           |
+| `time_zone`                                     | The engine: an IANA id (`Asia/Shanghai`) for `timeWindow({ tz: 'user' })`; UTC without one.                                                 |
+| `locale`                                        | The language to write to the person in, such as `zh-CN`: what your app has as `user.locale`. The Studio shows it with their name and email. |
+| `name`, or `first_name` and `last_name`         | The Studio: what a person is called.                                                                                                        |
+| `picture`                                       | The Studio: the URL of their avatar.                                                                                                        |
+| `company`, `country`, `region`, `city`, `utm_*` | The Studio: their place in the profile; a two-letter `country` gets its flag.                                                               |
+
+`locale` is the one name for a person's language: nothing reads `language` or `lang`. Declare it as an
+enum of the languages your templates are written in, and pass it to each template that has more than
+one:
+
+```ts
+import { enum as _enum, optional, strictObject, string } from 'zod/mini';
+
+profile: strictObject({ name: string(), locale: optional(_enum(['en-US', 'zh-CN'])) }),
+
+// in the workflow
+.email(welcome, { name: u.name, locale: u.locale })
+```
+
+**Map the language to one of these before you report it**, or leave it out: a value outside the enum is
+refused, and with it the whole `ingest` call, its events included, so a sign-up in `fr-FR` would start
+no journey at all.
+
+The engine never passes `locale` by itself. A template that takes a `locale` prop of that enum gets a menu of
+its languages in the Studio's preview.
+
 ### 2. Templates
 
 One object per template, identified by its own `id` (unique per channel): the
@@ -675,15 +709,17 @@ component renders with — for a subject that follows the recipient's language
 subject and body read it alike:
 
 ```ts
+import { enum as _enum, optional, strictObject, string } from 'zod/mini';
+
 export default emailTemplate({
   id: 'welcome',
   transactional: true,
   from: 'noreply@acme.test',
   title: 'Welcome',
-  props: strictObject({ name: string(), locale: _enum(['en-US', 'zh-CN']) }),
+  props: strictObject({ name: string(), locale: optional(_enum(['en-US', 'zh-CN'])) }),
   subject: ({ name, locale }) => (locale === 'zh-CN' ? `${name}，欢迎加入` : `Welcome, ${name}`),
   preview: { name: 'John Doe', locale: 'en-US' },
-  component: ({ name, locale }) => <Welcome name={name} locale={locale} />,
+  component: ({ name, locale = 'en-US' }) => <Welcome name={name} locale={locale} />,
 });
 
 // in the workflow: .email(welcome, { name: u.name, locale: u.locale })

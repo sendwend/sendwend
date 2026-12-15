@@ -14,7 +14,8 @@ import {
 /** One preview render: the document, or the reason there is none — never both. */
 export type EmailPreviewResult =
   | { status: 'ok'; html: string; subject: string | undefined }
-  | { status: 'invalid'; failure: TemplateFailure };
+  /** With the subject when the props gave one and it is the body that failed. */
+  | { status: 'invalid'; failure: TemplateFailure; subject?: string };
 
 /**
  * Render one registered template to HTML; the query keeps it off the render
@@ -61,9 +62,11 @@ export function useEmailPreview(
         const element = createElement(EmailProvider, { email }, createElement(component, parsed));
         return { status: 'ok', html: await render(element), subject };
       } catch (error) {
-        return { status: 'invalid', failure: renderFailure(error) };
+        return { status: 'invalid', failure: renderFailure(error), subject };
       }
     },
+    /* The same template with other props keeps its last render up until the new one is ready. */
+    placeholderData: (previous, query) => (query?.queryKey[1] === key ? previous : undefined),
     enabled: mod !== undefined,
     retry: false,
   });
