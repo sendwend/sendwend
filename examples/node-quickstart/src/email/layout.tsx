@@ -24,7 +24,9 @@ import { useEmailContext } from 'sendwend/email-context';
  * - footer: the mark alone, the tagline, links (docs, GitHub, and the unsubscribe link when the
  *   template has one: `useEmailContext` gives the URL the engine resolved), and why they got it.
  *
- * Inline styles only, so it renders the same in every mail client.
+ * Light styles are inline, so they render the same in every mail client. Dark ones are the media
+ * query in `DARK`: Apple Mail and others that follow the reader's setting use it; a client that
+ * ignores it (Gmail) shows the light email or recolors that itself.
  */
 
 const LIME = '#bef264';
@@ -70,6 +72,23 @@ const styles = {
   why: { color: FAINT, fontSize: 11, lineHeight: '16px', margin: 0 },
 } satisfies Record<string, CSSProperties>;
 
+/*
+ * `!important` because the light colors are inline. `Body` repeats its style on the table cell
+ * inside it, hence the second selector. The logo files are black, so dark inverts them to white.
+ * The lime button is the same in both.
+ */
+const DARK = `
+:root { color-scheme: light dark; supported-color-schemes: light dark; }
+@media (prefers-color-scheme: dark) {
+  .page, .page > table > tbody > tr > td { background-color: #09090b !important; }
+  .card { background-color: #18181b !important; border-color: #27272a !important; }
+  .heading { color: #fafafa !important; }
+  .text { color: #d4d4d8 !important; }
+  .muted { color: #a1a1aa !important; }
+  .link { color: #a3e635 !important; }
+  .logo { filter: invert(1) !important; }
+}`;
+
 /**
  * Sendwend's logo files as sendwend.com serves them : `logo.svg`
  * the mark and the name, `icon.svg` the mark alone. Referenced, not inlined, so every email
@@ -82,10 +101,12 @@ function Header() {
     <Section style={styles.header}>
       <Row>
         <Column>
-          <Img src={`${BRAND}/logo.svg`} alt="Sendwend" width={123} height={24} />
+          <Img src={`${BRAND}/logo.svg`} alt="Sendwend" width={123} height={24} className="logo" />
         </Column>
         <Column align="right">
-          <Text style={styles.headerNote}>Customer journeys</Text>
+          <Text className="muted" style={styles.headerNote}>
+            Customer journeys
+          </Text>
         </Column>
       </Row>
     </Section>
@@ -101,27 +122,30 @@ function Footer() {
         alt="Sendwend"
         width={24}
         height={24}
+        className="logo"
         style={{ margin: '0 auto 6px', opacity: 0.6 }}
       />
-      <Text style={styles.tagline}>Customer journeys from code. Open source.</Text>
-      <Text style={styles.links}>
-        <Link href="https://sendwend.com/docs" style={styles.link}>
+      <Text className="muted" style={styles.tagline}>
+        Customer journeys from code. Open source.
+      </Text>
+      <Text className="muted" style={styles.links}>
+        <Link href="https://sendwend.com/docs" className="link" style={styles.link}>
           Docs
         </Link>
         {'  ·  '}
-        <Link href="https://github.com/sendwend/sendwend" style={styles.link}>
+        <Link href="https://github.com/sendwend/sendwend" className="link" style={styles.link}>
           GitHub
         </Link>
         {unsubscribeUrl !== undefined && (
           <>
             {'  ·  '}
-            <Link href={unsubscribeUrl} style={styles.link}>
+            <Link href={unsubscribeUrl} className="link" style={styles.link}>
               Unsubscribe
             </Link>
           </>
         )}
       </Text>
-      <Text style={styles.why}>
+      <Text className="muted" style={styles.why}>
         {unsubscribeUrl === undefined
           ? 'You received this because you created a Sendwend account.'
           : 'You received these tips because you have a Sendwend account.'}
@@ -142,13 +166,18 @@ export interface EmailProps {
 export function Email({ preview, heading, children, cta }: EmailProps) {
   return (
     <Html>
-      <Head />
+      <Head>
+        <meta name="color-scheme" content="light dark" />
+        <meta name="supported-color-schemes" content="light dark" />
+        {/* As HTML: React would escape the selectors' `>`. */}
+        <style dangerouslySetInnerHTML={{ __html: DARK }} />
+      </Head>
       <Preview>{preview}</Preview>
-      <Body style={styles.body}>
+      <Body className="page" style={styles.body}>
         <Container style={styles.frame}>
           <Header />
-          <Section style={styles.card}>
-            <Heading as="h1" style={styles.heading}>
+          <Section className="card" style={styles.card}>
+            <Heading as="h1" className="heading" style={styles.heading}>
               {heading}
             </Heading>
             {children}
@@ -169,5 +198,9 @@ export function Email({ preview, heading, children, cta }: EmailProps) {
 
 /** A paragraph of the email's copy. */
 export function P({ children }: { children: ReactNode }) {
-  return <Text style={styles.text}>{children}</Text>;
+  return (
+    <Text className="text" style={styles.text}>
+      {children}
+    </Text>
+  );
 }

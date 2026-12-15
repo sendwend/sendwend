@@ -16,8 +16,8 @@ export default emailTemplate({
     <Shell preheader="Claim your exclusive discount">
       <Heading>Claim your exclusive discount</Heading>
       <Paragraph>
-        Use code <strong className="text-ink font-mono">{coupon}</strong> at checkout. It expires in{' '}
-        {expiresIn} and this is the last email we&apos;ll send about it.
+        Use code <strong className="email-ink text-ink font-mono">{coupon}</strong> at checkout. It
+        expires in {expiresIn} and this is the last email we&apos;ll send about it.
       </Paragraph>
       <Cta href="https://example.com/checkout">Apply {coupon}</Cta>
     </Shell>
