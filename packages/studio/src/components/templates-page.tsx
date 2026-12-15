@@ -22,6 +22,7 @@ import {
 import { Button } from './button';
 import { superellipse } from './corner-shape';
 import { DiscordPreview } from './discord-preview';
+import { EmailFrame } from './email-frame';
 import { DARK_SIMULATION } from './email-thumbnail';
 import { PushPreview } from './push-preview';
 import { SlackPreview } from './slack-preview';
@@ -99,16 +100,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
     </>
   );
 }
-
-/*
- * The frame is sized to its document and never scrolls itself — the page is
- * the one scroller. Without this a document whose real height has a
- * fractional part overflows the integer height we set by a fraction of a
- * pixel, which is nothing at all with overlay scrollbars and a permanent bar
- * for anyone whose OS always shows them. The thumbnail carries the same line
- * for the same reason.
- */
-const NO_SCROLL = '<style>html,body{overflow:hidden}</style>';
 
 /*
  * Rough dark-mode simulation, the invert-and-rotate trick: emails carry their
@@ -497,35 +488,17 @@ export function TemplatesPage({
                     {error}
                   </div>
                 ) : (
-                  <iframe
+                  <EmailFrame
+                    /* A frame per template: its height is never the last one's. */
+                    key={activeId}
                     title={`${active.key} preview`}
-                    srcDoc={`${html ?? ''}${NO_SCROLL}${scheme === 'dark' ? DARK_SIMULATION : ''}`}
-                    /*
-                     * Same-origin so the document's height is readable below;
-                     * no allow-scripts, so nothing in the email runs — a script
-                     * in a template would otherwise run as the studio page and
-                     * could read /__studio/stats. Same as the thumbnail.
-                     */
-                    sandbox="allow-same-origin"
-                    /*
-                     * Sized to its document rather than the pane, so long emails
-                     * scroll in the outer container — which can pad past the
-                     * floating toolbar; an iframe scrolling internally cannot.
-                     */
-                    onLoad={(event) => {
-                      const frame = event.currentTarget;
-                      const root = frame.contentDocument?.documentElement ?? undefined;
-                      if (root === undefined) return;
-                      /* getBoundingClientRect keeps the fraction scrollHeight rounds off; ceil it. */
-                      const height = Math.ceil(root.getBoundingClientRect().height);
-                      if (height > 0) frame.style.height = `${height}px`;
-                    }}
+                    html={`${html ?? ''}${scheme === 'dark' ? DARK_SIMULATION : ''}`}
                     /*
                      * Square corners — this box IS the email's viewport, not a
                      * studio card. Border and fill follow the toolbar's
                      * light/dark toggle with the stage, not the studio theme.
                      */
-                    className="mx-auto min-h-40 border"
+                    className="mx-auto border"
                     style={{
                       borderColor:
                         scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-300)',

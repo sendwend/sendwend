@@ -15,3 +15,10 @@ await createInstance()
     resources: { 'en-US': { translation: en } },
     interpolation: { escapeValue: false },
   });
+
+/** jsdom lays nothing out, so nothing is ever resized. */
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
