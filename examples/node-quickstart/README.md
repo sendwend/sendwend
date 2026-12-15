@@ -84,7 +84,7 @@ pnpm studio:backfill
 
 `src/email/welcome.tsx` is written in English and Chinese, its subject included. `locale` is a prop
 of the template: the workflow fills it from the profile (`locale: u.locale`), and someone without one
-gets English. In the Studio, open Welcome and change `"locale"` to `"zh-CN"` in the preview props.
+gets English. In the Studio, open Welcome and pick a language above its preview props.
 
 ## Push, Slack and Discord
 

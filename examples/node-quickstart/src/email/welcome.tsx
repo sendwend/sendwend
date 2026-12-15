@@ -5,7 +5,7 @@ import { LOCALES, type Locale } from './locales';
 
 /**
  * The email in each language, subject included. `locale` is a prop like any other: the workflow
- * fills it from the profile, and the Studio's preview props switch it (`"locale": "zh-CN"`).
+ * fills it from the profile, and the Studio offers its languages above the preview props.
  */
 const COPY: Record<
   Locale,
