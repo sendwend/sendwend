@@ -11,6 +11,7 @@ import {
   resolveEmail,
 } from 'sendwend';
 import { cn } from '../utils/cn';
+import { emailDocument } from '../utils/email-document';
 import {
   type Props,
   type TemplateFailure,
@@ -23,7 +24,6 @@ import { Button } from './button';
 import { superellipse } from './corner-shape';
 import { DiscordPreview } from './discord-preview';
 import { EmailFrame } from './email-frame';
-import { DARK_SIMULATION } from './email-thumbnail';
 import { PushPreview } from './push-preview';
 import { SlackPreview } from './slack-preview';
 import type { TemplateRefInfo } from './template-refs';
@@ -101,16 +101,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/*
- * Rough dark-mode simulation, the invert-and-rotate trick: emails carry their
- * own fixed colours, so this approximates what Gmail-style forced dark does to
- * them. Images are re-inverted to keep their real colours.
- */
-/*
- * The explicit white background matters: email bodies are often transparent,
- * and the white behind them is the iframe element's own — outside the
- * document, where the filter cannot reach. Painting it inside makes it flip.
- */
 /** A refused render: which phase, then every failing field path with its message. */
 export function TemplateFailurePanel({ failure }: { failure: TemplateFailure }) {
   const { t } = useTranslation();
@@ -496,7 +486,7 @@ export function TemplatesPage({
                     /* A frame per template: its height is never the last one's. */
                     key={activeId}
                     title={`${active.key} preview`}
-                    html={`${html ?? ''}${scheme === 'dark' ? DARK_SIMULATION : ''}`}
+                    html={emailDocument(html ?? '', scheme)}
                     /*
                      * Square corners — this box IS the email's viewport, not a
                      * studio card. Border and fill follow the toolbar's

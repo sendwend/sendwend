@@ -1,14 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { emailDocument } from '../utils/email-document';
 import { ThumbnailStatus, ThumbnailWindow } from './thumbnail-window';
-
-/**
- * Dark-mode simulation for a rendered email: emails are authored light, so a
- * dark stage inverts the document and re-inverts imagery. Shared with the
- * templates page so the thumbnail and the full preview agree.
- */
-export const DARK_SIMULATION =
-  '<style>html{background:#fff;filter:invert(0.92) hue-rotate(180deg)}img,video{filter:invert(1) hue-rotate(180deg)}</style>';
 
 /** The window scrolls the document; the frame itself must never scroll inside it. */
 const NO_SCROLL = '<style>html,body{overflow:hidden}</style>';
@@ -96,7 +89,7 @@ export function EmailThumbnail({
           <div className="overflow-hidden" style={{ height: wrapperHeight }}>
             <iframe
               title={t('inspector.openTemplate')}
-              srcDoc={`${html}${scheme === 'dark' ? DARK_SIMULATION : ''}${NO_SCROLL}`}
+              srcDoc={`${emailDocument(html ?? '', scheme)}${NO_SCROLL}`}
               /*
                * Same-origin so the document's height is readable; no
                * allow-scripts, so nothing in it runs. A picture of a document.
