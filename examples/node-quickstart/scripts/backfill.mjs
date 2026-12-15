@@ -366,6 +366,7 @@ for (const [index, user] of people.entries()) {
     user_id: user.id,
     props: {
       name: `${first} ${last}`,
+      locale: user.country === 'SG' ? 'zh-CN' : 'en-US',
       email: `${first}.${last}${index + 1}@example.com`.toLowerCase(),
       plan: pro ? 'pro' : 'free',
     },

@@ -46,7 +46,7 @@ export const welcome = workflow({
   trigger: trigger.event(e.sign_up),
   goal: performed(e.activated),
 })
-  .email(email.welcome, { name: u.name })
+  .email(email.welcome, { name: u.name, locale: u.locale })
   .discord(discord.newMember)
   .delay('3 days')
   .email(email.nudge, { name: u.name });

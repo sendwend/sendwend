@@ -71,6 +71,7 @@ const users = Array.from({ length: people }, (_, i) => {
       name: `${first} ${last}`,
       email: `${first}.${last}${i}@${pick(DOMAINS, i)}`.toLowerCase(),
       plan: i % 3 === 0 ? 'pro' : 'free',
+      locale: i % 5 === 0 ? 'zh-CN' : 'en-US',
     },
     activates: i % 2 === 0,
     checksOut: i % 2 === 1 || i % 5 === 0,

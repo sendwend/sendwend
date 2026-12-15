@@ -12,7 +12,7 @@ workflow({
   trigger: trigger.event(e.sign_up),
   goal: performed(e.activated),
 })
-  .email(email.welcome, { name: u.name })
+  .email(email.welcome, { name: u.name, locale: u.locale })
   .discord(discord.newMember)
   .delay('3 days')
   .email(email.nudge, { name: u.name });
@@ -79,6 +79,12 @@ pnpm studio:backfill
 | Trial Ending         | `trial_started`          | Tells Slack; an email on day 11 and a push on day 13, unless they bought                |
 | Winback              | `subscription_cancelled` | Tells Slack why; an offer a week later, a push before it ends; buying again is the goal |
 | Post-purchase Review | `purchased`              | A cheer on Discord; two days later, a short feedback request                            |
+
+## Languages
+
+`src/email/welcome.tsx` is written in English and Chinese, its subject included. `locale` is a prop
+of the template: the workflow fills it from the profile (`locale: u.locale`), and someone without one
+gets English. In the Studio, open Welcome and change `"locale"` to `"zh-CN"` in the preview props.
 
 ## Push, Slack and Discord
 
