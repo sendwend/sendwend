@@ -147,7 +147,8 @@ function Segments() {
     <div className="flex-1">
       <PageHeader title={t('segments.title')} description={t('segments.listDescription')}>
         <SearchInput
-          className="sm:flex-1 lg:w-72 lg:flex-none"
+          size="md"
+          className="sm:flex-1"
           placeholder={t('segments.searchPlaceholder')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}

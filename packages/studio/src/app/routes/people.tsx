@@ -15,8 +15,8 @@ const ALL = ':all';
 
 /**
  * Everyone the stats source knows, after Sendwend's console People page: a table from
- * `md` up, a compact list on a phone, a page at a time. Search and the segment filter sit at the
- * title's right. A row opens the person's page.
+ * `md` up, a compact list on a phone, a page at a time. Search and the segment filter sit under
+ * the title, above the list. A row opens the person's page.
  */
 function People() {
   const { config } = peopleRoute.useRouteContext();
@@ -66,7 +66,8 @@ function People() {
         }
       >
         <SearchInput
-          className="sm:flex-1 lg:w-72 lg:flex-none"
+          size="md"
+          className="sm:flex-1"
           placeholder={t('people.searchPlaceholder')}
           value={query}
           onChange={(event) => {
@@ -75,8 +76,7 @@ function People() {
           }}
         />
         <Select
-          size="sm"
-          className="sm:w-44"
+          className="sm:w-56"
           options={segmentOptions}
           value={segment}
           onChange={(value) => {

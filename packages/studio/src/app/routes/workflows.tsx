@@ -69,7 +69,8 @@ function WorkflowsIndex() {
         description={t('workflows.listDescription', { count: items.length })}
       >
         <SearchInput
-          className="sm:flex-1 lg:w-72 lg:flex-none"
+          size="md"
+          className="sm:flex-1"
           placeholder={t('workflows.searchPlaceholder')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}

@@ -105,18 +105,13 @@ function EmailsIndex() {
         description={t('emails.listDescription', { count: items.length })}
       >
         <SearchInput
-          className="sm:flex-1 lg:w-72 lg:flex-none"
+          size="md"
+          className="sm:flex-1"
           placeholder={t('emails.searchPlaceholder')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <Select
-          size="sm"
-          className="sm:w-44"
-          options={typeOptions}
-          value={type}
-          onChange={setType}
-        />
+        <Select className="sm:w-56" options={typeOptions} value={type} onChange={setType} />
       </PageHeader>
       <div className="px-6 pb-6">
         {filtered.length === 0 ? (
