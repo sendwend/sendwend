@@ -328,6 +328,8 @@ export default {
     previewProps: 'Preview props',
     previewPropsHint:
       'In memory only, never saved. Checked against the template’s props schema on every change.',
+    previewLocale: 'Language',
+    previewLocaleUnset: 'Not set',
     previewPropsReset: 'Reset',
     previewPropsNotObject: 'Expected a JSON object',
     failure: {

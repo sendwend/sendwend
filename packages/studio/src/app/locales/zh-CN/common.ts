@@ -321,6 +321,8 @@ export default {
     contentImage: '图片',
     previewProps: '预览参数',
     previewPropsHint: '只在内存中生效，不会保存。每次修改都会按模板的 props schema 校验。',
+    previewLocale: '语言',
+    previewLocaleUnset: '未设置',
     previewPropsReset: '重置',
     previewPropsNotObject: '需要一个 JSON 对象',
     failure: {

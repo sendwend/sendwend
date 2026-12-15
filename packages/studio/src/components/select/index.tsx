@@ -16,6 +16,8 @@ interface Props {
   invalid?: boolean;
   disabled?: boolean;
   id?: string;
+  /** Its name, when no visible label gives one. */
+  'aria-label'?: string;
   /** Submitted with a native form through a hidden input. */
   name?: string;
   className?: string;
@@ -72,6 +74,7 @@ export function Select({
   portalRoot,
   onChange,
   onBlur,
+  'aria-label': ariaLabel,
 }: Props) {
   const { selected, setReference, getReferenceProps, menu } = useSelectMenu({
     options,
@@ -93,6 +96,7 @@ export function Select({
         ref={buttonRef}
         disabled={disabled}
         aria-invalid={invalid}
+        aria-label={ariaLabel}
         {...getReferenceProps({ onBlur })}
         className={cn(
           'flex w-full items-center text-left transition-colors duration-100',

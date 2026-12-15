@@ -12,6 +12,7 @@ import {
 } from 'sendwend';
 import { cn } from '../utils/cn';
 import { emailDocument } from '../utils/email-document';
+import { type LocaleProp, localeName, localePropOf, withLocale } from '../utils/locale-prop';
 import {
   type Props,
   type TemplateFailure,
@@ -25,6 +26,7 @@ import { superellipse } from './corner-shape';
 import { DiscordPreview } from './discord-preview';
 import { EmailFrame } from './email-frame';
 import { PushPreview } from './push-preview';
+import { Select } from './select';
 import { SlackPreview } from './slack-preview';
 import type { TemplateRefInfo } from './template-refs';
 import { Textarea } from './textarea';
@@ -130,11 +132,14 @@ export function TemplateFailurePanel({ failure }: { failure: TemplateFailure }) 
  */
 function PreviewPropsEditor({
   initial,
+  locale,
   onChange,
   onInvalid,
   onReset,
 }: {
   initial: Props;
+  /** The prop the template takes its language from, offered as a choice beside the JSON. */
+  locale?: LocaleProp | undefined;
   onChange: (props: Props) => void;
   onInvalid: (message: string) => void;
   onReset: () => void;
@@ -147,22 +152,45 @@ function PreviewPropsEditor({
    */
   const [draft, setDraft] = useState<string | undefined>(undefined);
   const text = draft ?? JSON.stringify(initial, null, 2);
+  const chosen = locale === undefined ? undefined : initial[locale.name];
   return (
     <div className="min-w-0 flex-1 px-6 py-4">
       <div className="flex items-center justify-between">
         <label htmlFor="preview-props" className="text-sm text-muted">
           {t('emails.previewProps')}
         </label>
-        <button
-          type="button"
-          onClick={() => {
-            setDraft(undefined);
-            onReset();
-          }}
-          className="text-xs text-muted transition-colors hover:text-primary"
-        >
-          {t('emails.previewPropsReset')}
-        </button>
+        <div className="flex items-center gap-3">
+          {locale !== undefined && (
+            <Select
+              size="xs"
+              /* Taller than the line it is on: the row keeps the height it has without one. */
+              className="-my-1 w-40"
+              aria-label={t('emails.previewLocale')}
+              placeholder={t('emails.previewLocaleUnset')}
+              value={typeof chosen === 'string' ? chosen : ''}
+              options={[
+                ...(locale.optional ? [{ value: '', label: t('emails.previewLocaleUnset') }] : []),
+                ...locale.values.map((value) => ({ value, label: localeName(value) })),
+              ]}
+              onChange={(value) => {
+                /* Over the last props that read as JSON: half-typed text gives way to the choice. */
+                const next = withLocale(initial, locale.name, value);
+                setDraft(JSON.stringify(next, null, 2));
+                onChange(next);
+              }}
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setDraft(undefined);
+              onReset();
+            }}
+            className="text-xs text-muted transition-colors hover:text-primary"
+          >
+            {t('emails.previewPropsReset')}
+          </button>
+        </div>
       </div>
       <Textarea
         id="preview-props"
@@ -432,6 +460,7 @@ export function TemplatesPage({
                   key={activeId}
                   /* What the preview renders: the props handed in, else the template's own `preview`. */
                   initial={previewProps ?? previewPropsOf(editedEntry)}
+                  locale={localePropOf(editedEntry)}
                   onChange={(next) => {
                     setJsonError(undefined);
                     onPreviewPropsChange(next);
