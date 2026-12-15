@@ -25,15 +25,7 @@ export interface ProfileDrawerProps {
 }
 
 /** Property keys per section, in display order. Labels come from i18n by the same key. */
-const SOURCE_FIELDS = [
-  'country',
-  'region',
-  'city',
-  'platform',
-  'locale',
-  'time_zone',
-  'release',
-] as const;
+const SOURCE_FIELDS = ['country', 'region', 'city', 'platform', 'time_zone', 'release'] as const;
 const DEVICE_FIELDS = [
   'device',
   'os',
@@ -42,7 +34,7 @@ const DEVICE_FIELDS = [
   'device_pixel_ratio',
 ] as const;
 /* Identity keys consumed by the User Data section rather than listed in Others. */
-const USER_FIELDS = ['name', 'first_name', 'last_name', 'email', 'company'];
+const USER_FIELDS = ['name', 'first_name', 'last_name', 'email', 'locale', 'company'];
 
 /** Values come from the user's own store, so render them without assuming a shape. */
 function formatValue(value: unknown): string {
@@ -222,6 +214,8 @@ export function ProfileSections({ profile }: { profile: Profile | undefined }) {
         <Row label={t('profiles.id')} value={profile?.id} action={copyAction(profile?.id)} />
         <Row label={t('profiles.fields.name')} value={name} action={copyAction(name)} />
         <Row label={t('profiles.email')} value={email} action={copyAction(email)} />
+        {/* The language they chose to be written to in, not the one of the device they came from. */}
+        <Row label={t('profiles.fields.locale')} value={prop('locale')} />
         <Row
           label={t('profiles.fields.company')}
           value={prop('company')}
