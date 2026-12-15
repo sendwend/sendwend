@@ -342,7 +342,7 @@ export function TemplatesPage({
               its column stays while the props are invalid, so the editor beside
               it keeps its width under the caret.
             */}
-            <div className="flex flex-col divide-y divide-border border-b border-border empty:hidden lg:flex-row lg:divide-x lg:divide-y-0">
+            <div className="flex flex-col divide-y divide-border border-y border-border empty:hidden lg:flex-row lg:divide-x lg:divide-y-0">
               {(activeEmail !== undefined || activePush !== undefined) && (
                 <div className="min-w-0 flex-1 px-6 py-4">
                   <dl className="grid grid-cols-[max-content_1fr] gap-x-8 gap-y-2.5 text-sm">
