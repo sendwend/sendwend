@@ -3,19 +3,20 @@ import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router
 import { clsx } from 'clsx';
 import type { i18n as I18n } from 'i18next';
 import { Home, LayoutTemplate, Menu, Settings, Shapes, Users, Workflow } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { superellipse } from '../../components/corner-shape';
 import { GitHubStar } from '../../components/github-star';
 import { Brand } from '../../components/logo';
 import { NavDrawer } from '../../components/nav-drawer';
+import { SidebarToggle } from '../../components/sidebar-toggle';
 import type { ResolvedStudioConfig, StudioError } from '../../config';
 import { ToastProvider } from '../integrations/toast/toast-provider';
-import { PageChromeProvider, SidebarContext, useBarSlotRef } from '../page-chrome';
+import { PageChromeProvider, useBarSlotRef } from '../page-chrome';
 import { PageHeader } from '../page-header';
 
 /**
- * Shell: one full-height sidebar down the left, carrying the brand and the pages,
+ * Shell: one full-height sidebar down the left, carrying the brand and the pages, its collapse button on its edge,
  * and the page to its right. No bar runs across the top: every page draws one title row
  * (PageHeader), so they all read the same way. Only a phone has a bar, for the menu button.
  *
@@ -125,8 +126,6 @@ function Shell() {
     });
   }, []);
 
-  const sidebar = useMemo(() => ({ collapsed, toggle }), [collapsed, toggle]);
-
   const closeNav = useCallback(() => setNavOpen(false), []);
 
   /*
@@ -189,6 +188,7 @@ function Shell() {
           <GitHubStar collapsed={collapsed} />
         </div>
       </aside>
+      <SidebarToggle collapsed={collapsed} onToggle={toggle} />
 
       {/*
         One scrollport for everything right of the rail. The column used to be
@@ -207,9 +207,7 @@ function Shell() {
           and a long page simply outgrows the minimum.
         */}
         <main className="flex min-w-0 flex-1 flex-col">
-          <SidebarContext value={sidebar}>
-            {config.error !== undefined ? <ProjectError error={config.error} /> : <Outlet />}
-          </SidebarContext>
+          {config.error !== undefined ? <ProjectError error={config.error} /> : <Outlet />}
         </main>
       </div>
 

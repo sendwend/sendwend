@@ -1,33 +1,7 @@
 import { Link, type LinkProps } from '@tanstack/react-router';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { type ReactNode, useContext } from 'react';
-import { useTranslation } from 'react-i18next';
+import type { ReactNode } from 'react';
 import { cn } from '../utils/cn';
-import { BarTitle, SidebarContext } from './page-chrome';
-
-/**
- * Collapses and expands the sidebar, from where the phone's bar has its menu button: one corner
- * for getting at the navigation, at any width. Its icon stands on the content's left edge.
- */
-function SidebarToggle() {
-  const { t } = useTranslation();
-  const sidebar = useContext(SidebarContext);
-  if (sidebar === undefined) return null;
-  const Icon = sidebar.collapsed ? PanelLeftOpen : PanelLeftClose;
-  const label = t(sidebar.collapsed ? 'nav.expand' : 'nav.collapse');
-  return (
-    <button
-      type="button"
-      onClick={sidebar.toggle}
-      aria-expanded={!sidebar.collapsed}
-      aria-label={label}
-      title={label}
-      className="-ml-2 hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors outline-none hover:bg-selected hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 md:flex dark:focus-visible:ring-white/30"
-    >
-      <Icon aria-hidden className="size-4" strokeWidth={2} />
-    </button>
-  );
-}
+import { BarTitle } from './page-chrome';
 
 interface Props {
   title: string;
@@ -39,14 +13,11 @@ interface Props {
 }
 
 /**
- * Every page's top. A page the sidebar lists has the sidebar's button on a line of its own, then a
- * large title, what the page is, and its search and filters on a row of their own, all on the
- * content's left edge; no path, since the sidebar already says where you are. (On the title's
- * line the button was a small icon against large type, and the two never sat right.)
+ * Every page's top. A page the sidebar lists opens with a large title, what the page is, and its
+ * search and filters on a row of their own; no path, since the sidebar already says where you are.
  *
- * A page inside one of those (`parent`) is that first line alone, and it stays in view: the
- * button, a path at the text's own size, and its view tabs at the right. The button so keeps one
- * place on every page, level with the sidebar's logo.
+ * A page inside one of those (`parent`) has one 56px line that stays in view: a path at the text's
+ * own size, the way back and its name, and its view tabs at the right.
  *
  * Below `md` the title moves up into the shell's bar, beside the menu button.
  */
@@ -76,10 +47,7 @@ export function PageHeader({ title, parent, description, children }: Props) {
             children === undefined && 'hidden'
           )}
         >
-          <div className="hidden min-w-0 items-center gap-2 md:flex">
-            <SidebarToggle />
-            {path}
-          </div>
+          <div className="hidden min-w-0 md:block">{path}</div>
           {children !== undefined && <div className="shrink-0">{children}</div>}
         </div>
       </>
@@ -91,10 +59,7 @@ export function PageHeader({ title, parent, description, children }: Props) {
       <BarTitle>
         <h1 className="truncate text-md font-semibold tracking-tight">{title}</h1>
       </BarTitle>
-      <div className={cn('px-6 pb-4', description === undefined && 'hidden md:block')}>
-        <div className="hidden h-14 items-center md:flex">
-          <SidebarToggle />
-        </div>
+      <div className={cn('px-6 pb-4 md:pt-6', description === undefined && 'hidden md:block')}>
         <h1 className="hidden text-2xl font-semibold tracking-tight md:block">{title}</h1>
         {description !== undefined && (
           <p className="max-w-2xl text-sm text-secondary md:mt-1">{description}</p>

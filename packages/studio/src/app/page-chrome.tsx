@@ -38,8 +38,3 @@ export function BarTitle({ children }: { children: ReactNode }) {
   const { element } = useBarSlot();
   return element === null ? null : createPortal(children, element);
 }
-
-/** The sidebar's state and its switch, for the button at the left of every page's title row. */
-export const SidebarContext = createContext<{ collapsed: boolean; toggle: () => void } | undefined>(
-  undefined
-);
