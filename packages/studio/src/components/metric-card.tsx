@@ -338,7 +338,7 @@ function HoverReadout({ x, date, rows }: { x: number; date: string; rows: readon
         the label, which keeps the value flush right.
       */}
       <div
-        className="absolute top-0 grid w-max items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-2.5 py-2 text-xs shadow-md shadow-card-shadow"
+        className="absolute top-0 grid w-max items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-card px-2.5 py-2 text-xs"
         style={{
           ...superellipse,
           left,
