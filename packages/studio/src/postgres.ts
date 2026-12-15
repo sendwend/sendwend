@@ -91,7 +91,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
    * The moment the journey clock reads "now": the latest activity in the data, so a
    * fast-forwarded run keeps reading as the history up to today however long ago it ran —
    * anchored on the real now instead, a run from last night had drifted hundreds of journey days
-   * out of every range by morning. Computed per call (never shared across concurrent requests).
+   * out of every range by morning. Segment snapshots are not activity: an idle engine keeps
+   * sweeping, and anchoring on its last sweep drifted the same way. Computed per call (never shared across concurrent requests).
    */
   async function readAnchor(now: number): Promise<number> {
     if (scale === 1) return now;
@@ -100,7 +101,6 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         (select max(sent_at) from ${t('message')}),
         (select max(node_at) from ${t('instance')}),
         (select max(finished_at) from ${t('instance')}),
-        (select max(taken_at) from ${t('segment_snapshot')}),
         (select max(ts) from ${t('event')}),
         (select max(opened_at) from ${t('message_open')}),
         (select max(clicked_at) from ${t('message_click')})
@@ -538,6 +538,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           last = snapshots.find((s) => s.id === id && s.day === day)?.size ?? last;
           return last;
         });
+        // Today is the size right now: a sweep since the last activity falls past the window
+        series[series.length - 1] = size;
         return { id, size, series };
       });
     },
