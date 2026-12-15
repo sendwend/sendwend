@@ -88,7 +88,7 @@ const PIXEL: FrameGeometry = {
 const squircle = { cornerShape: 'superellipse(2)' } as CSSProperties;
 
 /** App icon stand-in: the Sendwend mark on the brand's lime, sized by the caller. */
-function AppIcon({
+export function AppIcon({
   size,
   radius,
   shape,

@@ -1,4 +1,11 @@
 @import '@fontsource-variable/inter';
+/* Slack's typeface, for its message preview only: a browser fetches a face when text uses it. */
+@import '@fontsource/lato/latin-400.css';
+@import '@fontsource/lato/latin-700.css';
+@import '@fontsource/lato/latin-900.css';
+@import '@fontsource/lato/latin-ext-400.css';
+@import '@fontsource/lato/latin-ext-700.css';
+@import '@fontsource/lato/latin-ext-900.css';
 @import 'tailwindcss';
 @import '@xyflow/react/dist/style.css';
 
