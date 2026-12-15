@@ -43,17 +43,27 @@ pnpm studio                 # the journey as a canvas and the email previews, on
 Everything the engine knows is in your database: `psql postgres://postgres:pw@localhost:54321/workflow`
 and look at the `workflow` schema (profiles, events, the entry ledger, every message copy).
 
+To see the Studio with full charts, fill a second database with 90 days of simulated history and
+open it. Nothing in it happened, your `workflow` database is not touched, and no host should run
+on it:
+
+```bash
+pnpm backfill               # replaces `workflow_backfill` on the same Postgres
+pnpm studio:backfill
+```
+
 ## Files
 
-| File                 | What it is                                                                   |
-| -------------------- | ---------------------------------------------------------------------------- |
-| `src/contract.ts`    | The events and profile fields, as Zod schemas; your api imports it too       |
-| `src/email/*.tsx`    | React Email templates with typed props                                       |
-| `src/workflows.ts`   | The journeys (welcome, checkout recovery) and the segments they use          |
-| `workflow.config.ts` | Registers it all; read by the host, the compiler and the studio              |
-| `src/server.ts`      | The host: `journeyNode` over a postgres.js pool, with a console "transport"  |
-| `workflow.stats.ts`  | The Studio's reports, People and timelines, read from this database          |
-| `scripts/seed.mjs`   | `pnpm seed`: 60 people through the running host, for a Studio with real data |
+| File                   | What it is                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------- |
+| `src/contract.ts`      | The events and profile fields, as Zod schemas; your api imports it too       |
+| `src/email/*.tsx`      | React Email templates with typed props                                       |
+| `src/workflows.ts`     | The journeys (welcome, checkout recovery) and the segments they use          |
+| `workflow.config.ts`   | Registers it all; read by the host, the compiler and the studio              |
+| `src/server.ts`        | The host: `journeyNode` over a postgres.js pool, with a console "transport"  |
+| `workflow.stats.ts`    | The Studio's reports, People and timelines, read from this database          |
+| `scripts/seed.mjs`     | `pnpm seed`: 60 people through the running host, for a Studio with real data |
+| `scripts/backfill.mjs` | `pnpm backfill`: 90 days of simulated history in a database of its own       |
 
 ## Journeys
 

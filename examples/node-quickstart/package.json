@@ -11,7 +11,9 @@
     "studio": "sendwend dev",
     "send": "node scripts/send-event.mjs",
     "check-types": "tsc --noEmit",
-    "seed": "node scripts/seed.mjs"
+    "seed": "node scripts/seed.mjs",
+    "backfill": "tsx scripts/backfill.mjs",
+    "studio:backfill": "DATABASE_URL=${BACKFILL_DATABASE_URL:-postgres://postgres:pw@localhost:54321/workflow_backfill} STATS_ENVIRONMENT=production sendwend dev"
   },
   "dependencies": {
     "@react-email/components": "^1.0.12",
