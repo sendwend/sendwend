@@ -358,7 +358,10 @@ export function TemplatesPage({
                           {formatEmailAddress(resolved.replyTo)}
                         </Field>
                       )}
-                      <Field label={t('emails.subject')}>{subject ?? activeEmail.subject}</Field>
+                      <Field label={t('emails.subject')}>
+                        {subject ??
+                          (typeof activeEmail.subject === 'string' ? activeEmail.subject : '—')}
+                      </Field>
                       <Field label={t('emails.unsubscribeUrl')}>
                         {resolved.unsubscribeUrl ?? t('common.none')}
                       </Field>
