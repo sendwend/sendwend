@@ -293,6 +293,40 @@ export interface PeoplePage {
   total: number;
 }
 
+/** How the engine itself ran, over a whole range or in one day of it. */
+export interface PerformanceTotals {
+  /** Events received, by the events' own time. */
+  events: number;
+  /** Every event up to the end of this day (or range), the growth curve. */
+  eventsTotal: number;
+  /** Message copies sent; a push is one per device. */
+  messages: number;
+  /** Copies the transport settled without delivering. */
+  undelivered: number;
+  /** Workflow runs that died (an outage, a bug). */
+  failedRuns: number;
+  /**
+   * Latencies in real milliseconds, never stretched by a fast-forwarded `timeScale`. Null when
+   * nothing was measured: an idle day has no latency, and 0 would read as a perfect one.
+   *
+   * Start: a trigger claimed its entry → the run began. Send: the message was prepared → the
+   * transport accepted it, retries included.
+   */
+  startP50: number | null;
+  startP95: number | null;
+  sendP50: number | null;
+  sendP95: number | null;
+}
+
+/**
+ * The range as a whole and day by day, every day present, oldest first. The totals come from the
+ * source because percentiles do not add up: a range's p95 is not the mean of its days'.
+ */
+export interface PerformanceReport {
+  totals: PerformanceTotals;
+  days: (PerformanceTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
+}
+
 /**
  * Where runtime numbers come from. Without one the studio renders the reports
  * view in demo mode and says so — it never passes mock data off as real.
@@ -300,6 +334,10 @@ export interface PeoplePage {
 export interface StatsSource {
   /** Totals per workflow. */
   reports?: () => Promise<WorkflowReport[]> | WorkflowReport[];
+  /** Event volume, latency and failures across the project (Home's Performance cards). */
+  performance?: (
+    range: Pick<StatsRange, 'from' | 'to'>
+  ) => Promise<PerformanceReport> | PerformanceReport;
   /** Size per segment. */
   segments?: () => Promise<SegmentReport[]> | SegmentReport[];
   /** Everyone the engine knows, a page at a time (the People page). */

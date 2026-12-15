@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Breadcrumb } from '../../components/breadcrumb';
 import { Stat } from '../../components/stat';
 import { PageChrome } from '../page-chrome';
+import { Performance } from '../performance';
 import { Route as rootRoute } from './__root';
 
 function Home() {
@@ -64,6 +65,8 @@ function Home() {
             : {})}
         />
       </div>
+
+      {config.stats?.performance !== undefined && <Performance source={config.stats.performance} />}
     </div>
   );
 }

@@ -190,7 +190,7 @@ function sum(
 }
 
 /** The range just before `range`, of the same length: what the headline is compared against. */
-function previousRange(range: DateRange): DateRange {
+export function previousRange(range: DateRange): DateRange {
   const from = parseIsoDay(range.from);
   const days = Math.round((parseIsoDay(range.to).getTime() - from.getTime()) / 86_400_000) + 1;
   const to = new Date(from);

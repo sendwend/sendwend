@@ -7,6 +7,8 @@ import type {
   MetricsQuery,
   PeoplePage,
   PeopleQuery,
+  PerformanceReport,
+  PerformanceTotals,
   Person,
   Profile,
   ProfilePage,
@@ -663,10 +665,77 @@ const timelineFor = (id: string): TimelineItem[] => {
   return items.reverse().sort((a, b) => b.at.localeCompare(a.at));
 };
 
+/* -------------------------------- Performance ------------------------------- */
+
+/** When the demo project started taking events, and how many it took by a given day since. */
+const FIRST_EVENT_DAY = dayIndex('2026-01-01');
+
+/** One day of the engine: traffic grows slowly, weekends are quieter, and latency follows load. */
+function performanceDay(date: string): Omit<PerformanceTotals, 'eventsTotal'> {
+  const age = dayIndex(date) - FIRST_EVENT_DAY;
+  const wobble = 0.85 + pseudoRandom(`perf:${date}:w`, 30) / 100;
+  const weekday = parseDay(date).getDay();
+  const load = (weekday === 0 || weekday === 6 ? 0.72 : 1) * wobble;
+  const events = age < 0 ? 0 : Math.round((9_000 + age * 45) * load);
+  const messages = Math.round(events * (0.2 + pseudoRandom(`perf:${date}:m`, 5) / 100));
+  const startP50 = 16 + load * 10 + pseudoRandom(`perf:${date}:s`, 6);
+  const sendP50 = 120 + load * 45 + pseudoRandom(`perf:${date}:d`, 30);
+  return {
+    events,
+    messages,
+    undelivered: Math.round(messages * (0.004 + pseudoRandom(`perf:${date}:u`, 8) / 1000)),
+    failedRuns: pseudoRandom(`perf:${date}:f`, 6),
+    startP50: events === 0 ? null : startP50,
+    startP95: events === 0 ? null : startP50 * (3 + pseudoRandom(`perf:${date}:s95`, 20) / 10),
+    sendP50: events === 0 ? null : sendP50,
+    sendP95: events === 0 ? null : sendP50 * (2.6 + pseudoRandom(`perf:${date}:d95`, 18) / 10),
+  };
+}
+
+function performanceFor(range: Pick<StatsRange, 'from' | 'to'>): PerformanceReport {
+  let eventsTotal = 0;
+  for (
+    const day = parseDay('2026-01-01');
+    isoDay(day) < range.from;
+    day.setDate(day.getDate() + 1)
+  ) {
+    eventsTotal += performanceDay(isoDay(day)).events;
+  }
+  const days = daysIn(range).map((date) => {
+    const day = performanceDay(date);
+    eventsTotal += day.events;
+    return Object.assign(day, { date, eventsTotal });
+  });
+  const sum = (key: 'events' | 'messages' | 'undelivered' | 'failedRuns') =>
+    days.reduce((total, day) => total + day[key], 0);
+  /* Stands in for a percentile over the range, which a real source reads from the raw rows. */
+  const typical = (key: 'startP50' | 'startP95' | 'sendP50' | 'sendP95') => {
+    const measured = days.map((day) => day[key]).filter((value) => value !== null);
+    return measured.length === 0
+      ? null
+      : measured.reduce((total, value) => total + value, 0) / measured.length;
+  };
+  return {
+    totals: {
+      events: sum('events'),
+      eventsTotal,
+      messages: sum('messages'),
+      undelivered: sum('undelivered'),
+      failedRuns: sum('failedRuns'),
+      startP50: typical('startP50'),
+      startP95: typical('startP95'),
+      sendP50: typical('sendP50'),
+      sendP95: typical('sendP95'),
+    },
+    days,
+  };
+}
+
 const irOf = (workflowName: string): WorkflowIR | undefined =>
   WORKFLOWS.map((builder) => builder.toIR()).find((ir) => ir.id === workflowName);
 
 export const demoStats: StatsSource = {
+  performance: performanceFor,
   people: peopleFor,
   timeline: timelineFor,
   person: (id) => {

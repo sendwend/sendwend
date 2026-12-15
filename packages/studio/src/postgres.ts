@@ -4,6 +4,7 @@ import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
   type Granularity,
   type MetricChannel,
+  type PerformanceTotals,
   type Person,
   type StatsRange,
   type StatsSource,
@@ -52,6 +53,15 @@ export interface PostgresStatsOptions {
 /** A calendar day `count` days from a `YYYY-MM-DD` one: plain date math, no zone in it. */
 const addDays = (day: string, count: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + count * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The smallest UUID v7 of an instant. Event and message ids carry their row's own time, so a time
+ * range reads as a range of the primary key, where `ts` and `sent_at` alone have no index.
+ */
+export const uuidFloor = (iso: string): string => {
+  const hex = Math.max(0, Date.parse(iso)).toString(16).padStart(12, '0');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-0000-0000-000000000000`;
+};
 
 /**
  * One pool per database across reloads: the dev server re-evaluates the stats module on every
@@ -381,6 +391,86 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           },
         };
       });
+    },
+
+    async performance(range) {
+      const { local, realRange } = await openClock();
+      const { from, to } = realRange(range);
+      const [idFrom, idTo] = [uuidFloor(from), uuidFloor(to)];
+      const day = (column: string) => sql`to_char(${local(column)}, 'YYYY-MM-DD')`;
+      // `grouping sets` answers each day and the whole range (day null) in one pass: a range's
+      // percentile cannot be put together from its days'
+      const [before, events, messages, starts, failures, calendar] = await Promise.all([
+        sql<{ count: number }[]>`
+          select count(*)::int as count from ${t('event')} where id < ${idFrom}::uuid`,
+        sql<{ day: string | null; events: number }[]>`
+          select day, count(*)::int as events from (
+            select ${day('ts')} as day from ${t('event')}
+            where id >= ${idFrom}::uuid and id < ${idTo}::uuid
+          ) e group by grouping sets ((day), ())`,
+        sql<
+          {
+            day: string | null;
+            messages: number;
+            undelivered: number;
+            p50: number | null;
+            p95: number | null;
+          }[]
+        >`
+          select day, count(*)::int as messages,
+            count(*) filter (where undelivered)::int as undelivered,
+            percentile_cont(0.5) within group (order by ms) as p50,
+            percentile_cont(0.95) within group (order by ms) as p95
+          from (
+            select ${day('sent_at')} as day,
+              delivered_at is null and undelivered_reason is not null as undelivered,
+              greatest(0, extract(epoch from delivered_at - sent_at) * 1000)::float as ms
+            from ${t('message')} where id >= ${idFrom}::uuid and id < ${idTo}::uuid
+          ) m group by grouping sets ((day), ())`,
+        // From the claim, not from `ts`: that is the event's own time, which a producer may
+        // have set far in the past. Rows from before `claimed_at` existed measure nothing
+        sql<{ day: string | null; p50: number | null; p95: number | null }[]>`
+          select day, percentile_cont(0.5) within group (order by ms) as p50,
+            percentile_cont(0.95) within group (order by ms) as p95
+          from (
+            select ${day('admitted_at')} as day,
+              case when claimed_at is not null then
+                greatest(0, extract(epoch from admitted_at - claimed_at) * 1000)::float end as ms
+            from ${t('entry')} where admitted_at >= ${from} and admitted_at < ${to}
+          ) e group by grouping sets ((day), ())`,
+        // A run can die before it is admitted, so its claim stands in for the missing start
+        sql<{ day: string | null; failed: number }[]>`
+          select day, count(*)::int as failed from (
+            select ${day('at')} as day from (
+              select coalesce(admitted_at, claimed_at, ts) as at
+              from ${t('entry')} where status = 'failed'
+            ) f where at >= ${from} and at < ${to}
+          ) e group by grouping sets ((day), ())`,
+        sql<{ day: string }[]>`
+          select to_char(d, 'YYYY-MM-DD') as day
+          from generate_series(${range.from}::date, ${range.to}::date, '1 day'::interval) d`,
+      ]);
+      let eventsTotal = before.at(0)?.count ?? 0;
+      const read = (key: string | null): Omit<PerformanceTotals, 'eventsTotal'> => {
+        const sent = messages.find((row) => row.day === key);
+        const started = starts.find((row) => row.day === key);
+        return {
+          events: events.find((row) => row.day === key)?.events ?? 0,
+          messages: sent?.messages ?? 0,
+          undelivered: sent?.undelivered ?? 0,
+          failedRuns: failures.find((row) => row.day === key)?.failed ?? 0,
+          startP50: started?.p50 ?? null,
+          startP95: started?.p95 ?? null,
+          sendP50: sent?.p50 ?? null,
+          sendP95: sent?.p95 ?? null,
+        };
+      };
+      const days = calendar.map(({ day: date }) => {
+        const row = read(date);
+        eventsTotal += row.events;
+        return Object.assign(row, { date, eventsTotal });
+      });
+      return { totals: { ...read(null), eventsTotal }, days };
     },
 
     async nodeStats(workflow) {
