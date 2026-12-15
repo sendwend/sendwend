@@ -129,7 +129,7 @@ function WorkflowDetail() {
     <div className="flex flex-1 flex-col">
       <PageHeader
         parent={{ label: t('nav.workflows'), to: '/workflows' }}
-        title={displayName(ir.meta?.name, t('common.untitled'))}
+        title={displayName(ir.meta?.name, id)}
       >
         <Tabs
           className="w-fit"
