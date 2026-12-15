@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { Performance, duration } from '../src/app/performance';
 import { MetricCard } from '../src/components/metric-card';
 import type { PerformanceReport, PerformanceTotals } from '../src/config';
-import { uuidFloor } from '../src/postgres';
+import { likeContains, uuidFloor } from '../src/postgres';
 
 afterEach(cleanup);
 
@@ -34,6 +34,12 @@ test('durations read in the unit a person would use', () => {
 
 test('uuidFloor is the smallest id of its millisecond', () => {
   expect(uuidFloor('2026-12-14T08:37:33.840Z')).toBe('01a273b3-3410-0000-0000-000000000000');
+});
+
+test('a search is matched as typed, its wildcards escaped', () => {
+  expect(likeContains('rossi')).toBe('%rossi%');
+  expect(likeContains('100%')).toBe(String.raw`%100\%%`);
+  expect(likeContains(String.raw`a_b\c`)).toBe(String.raw`%a\_b\\c%`);
 });
 
 describe('MetricCard with buckets nothing was measured in', () => {

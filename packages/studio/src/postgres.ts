@@ -57,6 +57,13 @@ const addDays = (day: string, count: number) =>
   new Date(Date.parse(`${day}T00:00:00Z`) + count * 86_400_000).toISOString().slice(0, 10);
 
 /**
+ * An `ilike` pattern for text containing `needle` as typed: `%` and `_` are wildcards there, and
+ * unescaped a search for "100%" found everyone with a "100".
+ */
+export const likeContains = (needle: string): string =>
+  `%${needle.replace(/[\\%_]/g, String.raw`\$&`)}%`;
+
+/**
  * The smallest UUID v7 of an instant. Event and message ids carry their row's own time, so a time
  * range reads as a range of the primary key, where `ts` and `sent_at` alone have no index.
  */
@@ -223,11 +230,12 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
   /** The People filter: name, email or id containing the text, and membership of a segment. */
   const peopleWhere = (search: string | undefined, segment: string | undefined) => {
     const needle = search?.trim() ?? '';
+    const like = likeContains(needle);
     const text =
       needle === ''
         ? sql`true`
-        : sql`(p.user_id ilike ${`%${needle}%`} or p.props->>'email' ilike ${`%${needle}%`}
-            or p.props->>'name' ilike ${`%${needle}%`})`;
+        : sql`(p.user_id ilike ${like} or p.props->>'email' ilike ${like}
+            or p.props->>'name' ilike ${like})`;
     const member =
       segment === undefined
         ? sql`true`
