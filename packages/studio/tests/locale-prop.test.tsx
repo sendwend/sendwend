@@ -78,6 +78,16 @@ test('picking a language writes the prop and shows its copy, and keeps the other
   expect(screen.getAllByText('Come back, Bo').length).toBeGreaterThan(0);
 });
 
+test('the choice keeps the prop where it was, and one it lacks is named', async () => {
+  render(<Page template={nudge} />);
+  await userEvent.clear(editor());
+  await userEvent.type(editor(), '{{"locale":"fr","name":"Bo"}');
+  expect(screen.getByRole('combobox', { name: 'Language' }).textContent).toBe('fr');
+
+  await pick(localeName('zh-CN'));
+  expect(Object.keys(JSON.parse(editor().value) as object)).toEqual(['locale', 'name']);
+});
+
 test('a template without languages has no language to pick', () => {
   render(<Page template={plain} />);
   expect(screen.queryByRole('combobox')).toBeNull();

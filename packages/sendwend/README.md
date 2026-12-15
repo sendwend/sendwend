@@ -116,17 +116,23 @@ for these things.
 | `company`, `country`, `region`, `city`, `utm_*` | The Studio: their place in the profile; a two-letter `country` gets its flag.                                                               |
 
 `locale` is the one name for a person's language: nothing reads `language` or `lang`. Declare it as an
-enum of the languages your templates are written in, so that one you have no copy for is refused, and
-pass it to each template that has more than one:
+enum of the languages your templates are written in, and pass it to each template that has more than
+one:
 
 ```ts
+import { enum as _enum, optional, strictObject, string } from 'zod/mini';
+
 profile: strictObject({ name: string(), locale: optional(_enum(['en-US', 'zh-CN'])) }),
 
 // in the workflow
 .email(welcome, { name: u.name, locale: u.locale })
 ```
 
-The engine never passes it by itself. A template that takes a `locale` prop of that enum gets a menu of
+**Map the language to one of these before you report it**, or leave it out: a value outside the enum is
+refused, and with it the whole `ingest` call, its events included, so a sign-up in `fr-FR` would start
+no journey at all.
+
+The engine never passes `locale` by itself. A template that takes a `locale` prop of that enum gets a menu of
 its languages in the Studio's preview.
 
 ### 2. Templates
@@ -703,15 +709,17 @@ component renders with — for a subject that follows the recipient's language
 subject and body read it alike:
 
 ```ts
+import { enum as _enum, optional, strictObject, string } from 'zod/mini';
+
 export default emailTemplate({
   id: 'welcome',
   transactional: true,
   from: 'noreply@acme.test',
   title: 'Welcome',
-  props: strictObject({ name: string(), locale: _enum(['en-US', 'zh-CN']) }),
+  props: strictObject({ name: string(), locale: optional(_enum(['en-US', 'zh-CN'])) }),
   subject: ({ name, locale }) => (locale === 'zh-CN' ? `${name}，欢迎加入` : `Welcome, ${name}`),
   preview: { name: 'John Doe', locale: 'en-US' },
-  component: ({ name, locale }) => <Welcome name={name} locale={locale} />,
+  component: ({ name, locale = 'en-US' }) => <Welcome name={name} locale={locale} />,
 });
 
 // in the workflow: .email(welcome, { name: u.name, locale: u.locale })

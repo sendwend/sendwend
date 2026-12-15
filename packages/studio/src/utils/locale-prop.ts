@@ -32,8 +32,10 @@ export function localePropOf(entry: TemplateEntry['entry']): LocaleProp | undefi
 }
 
 /** `props` in another language; an empty one leaves the choice to the template. */
-export function withLocale({ locale: _, ...props }: Props, locale: string): Props {
-  return locale === '' ? props : { ...props, locale };
+export function withLocale(props: Props, locale: string): Props {
+  if (locale !== '') return { ...props, locale };
+  const { locale: _, ...rest } = props;
+  return rest;
 }
 
 /** A language in its own words: "English (US)", "中文（中国）"; the tag itself when it is not one. */

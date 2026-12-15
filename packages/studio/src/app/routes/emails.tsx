@@ -198,9 +198,7 @@ function EmailView() {
           }
           preview={{
             ...(data?.status === 'ok' ? { html: data.html } : {}),
-            ...(data?.status === 'ok' && data.subject !== undefined
-              ? { subject: data.subject }
-              : {}),
+            ...(data?.subject !== undefined ? { subject: data.subject } : {}),
             ...(data?.status === 'invalid' ? { failure: data.failure } : {}),
             ...(error ? { error: error.message } : {}),
             loading: isPending && selected !== undefined,

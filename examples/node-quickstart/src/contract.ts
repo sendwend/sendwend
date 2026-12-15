@@ -17,7 +17,10 @@ export const contract = defineContract({
     email: optional(email()),
     name: string(),
     plan: optional(string()),
-    /** The language to write to them in; without one, the first of LOCALES. */
+    /**
+     * The language to write to them in; without one, the first of LOCALES. Map the app's language to
+     * one of these, or leave it out: any other is refused, and the events sent with it too.
+     */
     locale: optional(oneOf(LOCALES)),
   }),
   subscriptions: { topics: ['tips'] },

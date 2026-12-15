@@ -166,7 +166,8 @@ function PreviewPropsEditor({
               /* Taller than the line it is on: the row keeps the height it has without one. */
               className="-my-1 w-40"
               aria-label={t('emails.previewLocale')}
-              placeholder={t('emails.previewLocaleUnset')}
+              /* One the template does not have is named, not passed off as none. */
+              placeholder={typeof chosen === 'string' ? chosen : t('emails.previewLocaleUnset')}
               value={typeof chosen === 'string' ? chosen : ''}
               options={[
                 ...(locale.optional ? [{ value: '', label: t('emails.previewLocaleUnset') }] : []),
@@ -362,7 +363,7 @@ export function TemplatesPage({
   /* A subject made from the props has none to show until a render gives one. */
   const fixedSubject = typeof activeEmail?.subject === 'string' ? activeEmail.subject : undefined;
   const shownSubject =
-    subject ?? (lastGood?.for === activeId ? lastGood.subject : undefined) ?? fixedSubject ?? '—';
+    subject ?? fixedSubject ?? (lastGood?.for === activeId ? lastGood.subject : undefined) ?? '—';
 
   /*
    * Every other channel's content is data, from the same checked path a send uses — the props
