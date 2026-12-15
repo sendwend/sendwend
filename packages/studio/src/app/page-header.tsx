@@ -1,7 +1,33 @@
 import { Link, type LinkProps } from '@tanstack/react-router';
-import type { ReactNode } from 'react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { type ReactNode, useContext } from 'react';
+import { useTranslation } from 'react-i18next';
 import { cn } from '../utils/cn';
-import { BarTitle } from './page-chrome';
+import { BarTitle, SidebarContext } from './page-chrome';
+
+/**
+ * Collapses and expands the sidebar, from where the phone's bar has its menu button: one corner
+ * for getting at the navigation, at any width. Its icon stands on the content's left edge.
+ */
+function SidebarToggle() {
+  const { t } = useTranslation();
+  const sidebar = useContext(SidebarContext);
+  if (sidebar === undefined) return null;
+  const Icon = sidebar.collapsed ? PanelLeftOpen : PanelLeftClose;
+  const label = t(sidebar.collapsed ? 'nav.expand' : 'nav.collapse');
+  return (
+    <button
+      type="button"
+      onClick={sidebar.toggle}
+      aria-expanded={!sidebar.collapsed}
+      aria-label={label}
+      title={label}
+      className="-ml-2 hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors outline-none hover:bg-selected hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 md:flex dark:focus-visible:ring-white/30"
+    >
+      <Icon aria-hidden className="size-4" strokeWidth={2} />
+    </button>
+  );
+}
 
 interface Props {
   title: string;
@@ -13,8 +39,8 @@ interface Props {
 }
 
 /**
- * Every page's one title row: what this is at the left, on the content's own edge, and what you
- * can do with it at the right.
+ * Every page's one title row: the sidebar's button, what this is, and at the right what you can do
+ * with it. The button keeps one place on every page, on the line of the sidebar's logo.
  *
  * A page the sidebar lists has a large title that scrolls away and no path, since the sidebar
  * already says where you are; its controls come beside the title from `lg`. A page inside one of
@@ -60,14 +86,23 @@ export function PageHeader({ title, parent, description, children }: Props) {
           description === undefined && children === undefined ? 'hidden md:flex' : 'flex',
           inner
             ? 'pb-3 md:sticky md:top-0 md:z-20 md:h-14 md:shrink-0 md:header-fill md:flex-row md:items-center md:justify-between md:gap-6 md:pb-0'
-            : 'pb-4 md:pt-6 lg:flex-row lg:items-start lg:justify-between lg:gap-6 lg:pb-6'
+            : 'pb-4 md:pt-3 lg:flex-row lg:items-start lg:justify-between lg:gap-6 lg:pb-6'
         )}
       >
-        <div className={cn('min-w-0', description === undefined && 'hidden md:block')}>
-          <div className="hidden md:block">{heading('text-2xl')}</div>
-          {description !== undefined && (
-            <p className="max-w-2xl text-sm text-secondary md:mt-1">{description}</p>
+        <div
+          className={cn(
+            'min-w-0 gap-2',
+            inner ? 'items-center' : 'items-start',
+            description === undefined ? 'hidden md:flex' : 'flex'
           )}
+        >
+          <SidebarToggle />
+          <div className="min-w-0">
+            <div className="hidden md:block">{heading('text-2xl')}</div>
+            {description !== undefined && (
+              <p className="max-w-2xl text-sm text-secondary md:mt-1">{description}</p>
+            )}
+          </div>
         </div>
         {children !== undefined && (
           <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center">{children}</div>

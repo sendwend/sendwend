@@ -133,9 +133,12 @@ function Segments() {
 
   if (refs.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center text-sm text-muted">
-        {t('segments.empty')}
-      </div>
+      <>
+        <PageHeader title={t('segments.title')} />
+        <div className="flex flex-1 items-center justify-center text-sm text-muted">
+          {t('segments.empty')}
+        </div>
+      </>
     );
   }
 

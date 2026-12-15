@@ -52,9 +52,12 @@ function WorkflowsIndex() {
 
   if (items.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center text-sm text-muted">
-        {t('workflows.empty')}
-      </div>
+      <>
+        <PageHeader title={t('workflows.title')} />
+        <div className="flex flex-1 items-center justify-center text-sm text-muted">
+          {t('workflows.empty')}
+        </div>
+      </>
     );
   }
 
@@ -115,12 +118,15 @@ function WorkflowDetail() {
 
   if (ir === undefined) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
-        <p>{t('workflows.notFound', { id })}</p>
-        <Link to="/workflows" className="text-primary underline">
-          {t('common.back')}
-        </Link>
-      </div>
+      <>
+        <PageHeader parent={{ label: t('nav.workflows'), to: '/workflows' }} title={id} />
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
+          <p>{t('workflows.notFound', { id })}</p>
+          <Link to="/workflows" className="text-primary underline">
+            {t('common.back')}
+          </Link>
+        </div>
+      </>
     );
   }
 

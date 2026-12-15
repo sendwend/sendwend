@@ -88,9 +88,12 @@ function EmailsIndex() {
 
   if (items.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center text-sm text-muted">
-        {t('emails.empty')}
-      </div>
+      <>
+        <PageHeader title={t('emails.title')} />
+        <div className="flex flex-1 items-center justify-center text-sm text-muted">
+          {t('emails.empty')}
+        </div>
+      </>
     );
   }
 

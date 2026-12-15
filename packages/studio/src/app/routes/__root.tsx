@@ -2,18 +2,8 @@ import type { QueryClient } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import type { i18n as I18n } from 'i18next';
-import {
-  Home,
-  LayoutTemplate,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Settings,
-  Shapes,
-  Users,
-  Workflow,
-} from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { Home, LayoutTemplate, Menu, Settings, Shapes, Users, Workflow } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { superellipse } from '../../components/corner-shape';
 import { GitHubStar } from '../../components/github-star';
@@ -21,10 +11,11 @@ import { Brand } from '../../components/logo';
 import { NavDrawer } from '../../components/nav-drawer';
 import type { ResolvedStudioConfig, StudioError } from '../../config';
 import { ToastProvider } from '../integrations/toast/toast-provider';
-import { PageChromeProvider, useBarSlotRef } from '../page-chrome';
+import { PageChromeProvider, SidebarContext, useBarSlotRef } from '../page-chrome';
+import { PageHeader } from '../page-header';
 
 /**
- * Shell: one full-height sidebar down the left, carrying the brand, the pages and its own collapse button,
+ * Shell: one full-height sidebar down the left, carrying the brand and the pages,
  * and the page to its right. No bar runs across the top: every page draws one title row
  * (PageHeader), so they all read the same way. Only a phone has a bar, for the menu button.
  *
@@ -103,19 +94,20 @@ function Bar({ onOpenNav }: { onOpenNav: () => void }) {
 function ProjectError({ error }: { error: StudioError }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-1 items-center justify-center p-8">
-      <div
-        role="alert"
-        className="max-w-2xl rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-300"
-        style={superellipse}
-      >
-        <p className="font-medium">{t(`project.error.${error.kind}`)}</p>
-        <pre className="mt-3 font-mono text-xs break-words whitespace-pre-wrap">
-          {error.message}
-        </pre>
-        <p className="mt-3 text-xs opacity-80">{t('project.errorHint')}</p>
+    <>
+      <PageHeader title={t(`project.error.${error.kind}`)} />
+      <div className="flex flex-1 items-center justify-center p-8">
+        <div
+          role="alert"
+          className="max-w-2xl rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-300"
+          style={superellipse}
+        >
+          <p className="sr-only">{t(`project.error.${error.kind}`)}</p>
+          <pre className="font-mono text-xs break-words whitespace-pre-wrap">{error.message}</pre>
+          <p className="mt-3 text-xs opacity-80">{t('project.errorHint')}</p>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -132,6 +124,8 @@ function Shell() {
       return !open;
     });
   }, []);
+
+  const sidebar = useMemo(() => ({ collapsed, toggle }), [collapsed, toggle]);
 
   const closeNav = useCallback(() => setNavOpen(false), []);
 
@@ -190,28 +184,8 @@ function Shell() {
 
         <nav className="flex flex-col gap-0.5 px-3">{NAV.map(railLink)}</nav>
 
-        {/* Pinned to the foot of the rail: its own collapse button, in one place and in sight in
-            both states (tucked behind the logo, a shut rail looked like it could not be opened),
-            then the open-source repo, one click from a star. */}
+        {/* Pinned to the foot of the rail: the open-source repo, one click from a star. */}
         <div className="mt-auto flex flex-col gap-0.5 px-3 pb-4">
-          <button
-            type="button"
-            onClick={toggle}
-            aria-expanded={!collapsed}
-            aria-label={t(collapsed ? 'nav.expand' : 'nav.collapse')}
-            title={collapsed ? t('nav.expand') : undefined}
-            className={clsx(
-              itemClass,
-              'outline-none focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30'
-            )}
-          >
-            {collapsed ? (
-              <PanelLeftOpen className="size-4 shrink-0" strokeWidth={2} />
-            ) : (
-              <PanelLeftClose className="size-4 shrink-0" strokeWidth={2} />
-            )}
-            {!collapsed && t('nav.collapse')}
-          </button>
           <GitHubStar collapsed={collapsed} />
         </div>
       </aside>
@@ -233,7 +207,9 @@ function Shell() {
           and a long page simply outgrows the minimum.
         */}
         <main className="flex min-w-0 flex-1 flex-col">
-          {config.error !== undefined ? <ProjectError error={config.error} /> : <Outlet />}
+          <SidebarContext value={sidebar}>
+            {config.error !== undefined ? <ProjectError error={config.error} /> : <Outlet />}
+          </SidebarContext>
         </main>
       </div>
 
