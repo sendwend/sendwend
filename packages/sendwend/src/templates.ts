@@ -16,6 +16,7 @@ import {
   issuesOf,
   parsePreview,
   parseTemplateProps,
+  renderEmailSubject,
   renderPushContent,
 } from '@sendwend/core';
 import type { Block, KnownBlock } from '@slack/types';
@@ -25,6 +26,7 @@ import type * as core from 'zod/v4/core';
 
 export {
   type EmailMetadata,
+  type EmailSubject,
   type EmailTemplate,
   type EmailTemplateBase,
   type EmailTemplateDefinition,
@@ -45,6 +47,7 @@ export {
   isPushTemplate,
   parseTemplateProps,
   pushTemplate,
+  renderEmailSubject,
   renderPushContent,
   templatesFor,
 } from '@sendwend/core';
@@ -284,7 +287,9 @@ export function registryValidator(registry: TemplateRegistry): {
     validate({ channel, template, props }) {
       if (channel === 'email') {
         const entry = lookupTemplate(email, 'email', template);
-        return parseTemplateProps(entry, props) as ResolvedProps;
+        const parsed = parseTemplateProps(entry, props);
+        renderEmailSubject(entry, parsed);
+        return parsed as ResolvedProps;
       }
       if (channel === 'push') {
         const entry = lookupTemplate(push, 'push', template);
