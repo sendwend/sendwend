@@ -1,4 +1,4 @@
-import { Languages, Monitor, Moon, Sun } from 'lucide-react';
+import { ChevronsUpDown, Languages, Monitor, Moon, Sun, SunMoon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Menu } from '../components/menu';
 import { cn } from '../utils/cn';
@@ -18,7 +18,7 @@ const ITEM =
  * The studio's own settings, all two of them, at the foot of the sidebar: the interface's language
  * and its theme. They are remembered in the browser; nothing here touches the project.
  *
- * Open, the theme is three icons, one click each. Collapsed there is room for one icon a row, so
+ * Open, each has a row: the theme as three icons, one click each, and the language's menu. Collapsed there is room for one icon a row, so
  * each opens a menu.
  */
 export function Preferences({ collapsed = false }: { collapsed?: boolean }) {
@@ -35,7 +35,12 @@ export function Preferences({ collapsed = false }: { collapsed?: boolean }) {
       trigger={
         <>
           <Languages className="size-4 shrink-0" strokeWidth={2} aria-hidden />
-          {!collapsed && <span className="truncate">{languageNames[language]}</span>}
+          {!collapsed && (
+            <>
+              <span className="min-w-0 flex-1 truncate text-left">{languageNames[language]}</span>
+              <ChevronsUpDown className="size-4 shrink-0 text-muted" strokeWidth={2} aria-hidden />
+            </>
+          )}
         </>
       }
       items={supportedLngs.map((lng) => ({
@@ -72,38 +77,42 @@ export function Preferences({ collapsed = false }: { collapsed?: boolean }) {
   }
 
   return (
-    <div className="flex items-center justify-between gap-2">
-      {languageMenu}
-      <div
-        role="radiogroup"
-        aria-label={t('preferences.theme')}
-        className="mr-1 flex shrink-0 gap-0.5 rounded-lg bg-selected p-0.5"
-      >
-        {themes.map((option) => {
-          const Icon = THEME_ICON[option];
-          const label = t(`preferences.themes.${option}`);
-          return (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={option === theme}
-              aria-label={label}
-              title={label}
-              onClick={() => setTheme(option)}
-              className={cn(
-                'flex size-7 items-center justify-center rounded-md border border-transparent transition-colors',
-                'outline-none focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30',
-                option === theme
-                  ? 'bg-card text-primary shadow-xs ring-1 ring-edge'
-                  : 'text-secondary hover:text-primary'
-              )}
-            >
-              <Icon size={16} strokeWidth={2} aria-hidden />
-            </button>
-          );
-        })}
+    <>
+      <div className="flex h-9 items-center gap-2.5 pr-1 pl-2.5 text-sm font-medium text-secondary">
+        <SunMoon className="size-4 shrink-0" strokeWidth={2} aria-hidden />
+        <span className="min-w-0 flex-1 truncate">{t('preferences.theme')}</span>
+        <div
+          role="radiogroup"
+          aria-label={t('preferences.theme')}
+          className="flex shrink-0 gap-0.5 rounded-lg bg-selected p-0.5"
+        >
+          {themes.map((option) => {
+            const Icon = THEME_ICON[option];
+            const label = t(`preferences.themes.${option}`);
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={option === theme}
+                aria-label={label}
+                title={label}
+                onClick={() => setTheme(option)}
+                className={cn(
+                  'flex size-7 items-center justify-center rounded-md border border-transparent transition-colors',
+                  'outline-none focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30',
+                  option === theme
+                    ? 'bg-card text-primary shadow-xs ring-1 ring-edge'
+                    : 'text-secondary hover:text-primary'
+                )}
+              >
+                <Icon size={16} strokeWidth={2} aria-hidden />
+              </button>
+            );
+          })}
+        </div>
       </div>
-    </div>
+      {languageMenu}
+    </>
   );
 }
