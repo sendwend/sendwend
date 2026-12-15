@@ -1,4 +1,4 @@
-import { eq, flow, not, performed, segment, trigger, workflow } from 'sendwend';
+import { and, eq, flow, not, performed, segment, trigger, workflow } from 'sendwend';
 import { e, u } from './contract';
 import { discord } from './discord';
 import { email } from './email';
@@ -23,7 +23,12 @@ export const proUsers = segment({
 export const inactive7d = segment({
   id: 'inactive_7d',
   name: 'Inactive (7d)',
-  condition: not(performed(e.login, { within: '7 days' })),
+  // The old sign-up too: someone who just signed up has not logged in yet, and is not gone
+  condition: and(
+    performed(e.sign_up),
+    not(performed(e.sign_up, { within: '7 days' })),
+    not(performed(e.login, { within: '7 days' }))
+  ),
 });
 
 /** Bought something in the last 30 days. */

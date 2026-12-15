@@ -701,7 +701,7 @@ const timelineFor = (id: string): TimelineItem[] => {
         at: stamp(),
         workflow: ir.id,
         name,
-        status: converted ? 'completed' : 'exited',
+        status: converted ? 'goal' : 'exited',
         converted,
       });
     }

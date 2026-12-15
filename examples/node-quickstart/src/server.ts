@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { text } from 'node:stream/consumers';
 import { journeyNode } from 'sendwend/node';
 import { postgresJsPool } from 'sendwend/postgres-js';
@@ -8,24 +9,30 @@ const pool = postgresJsPool(
   process.env.DATABASE_URL ?? 'postgres://postgres:pw@localhost:54321/workflow'
 );
 
-// Nor a Slack or Discord webhook: without a real one, posts come here and are printed.
-const PRINTER = 'http://localhost:8788';
-const printer = createServer((request, response) => {
-  void text(request).then((body) => {
-    console.log(`\n💬 to ${request.url?.slice(1)}: ${body}`);
-    response.end('ok');
+/** Stands in for Slack and Discord: prints what is posted to it, on a port of its own. */
+async function startPrinter() {
+  const server = createServer((request, response) => {
+    void text(request).then((body) => {
+      console.log(`\n💬 to ${request.url?.slice(1)}: ${body}`);
+      response.end('ok');
+    });
   });
-});
-await new Promise<void>((resolve, reject) => {
-  printer.once('error', reject);
-  printer.listen(8788, 'localhost', resolve);
-});
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, 'localhost', resolve);
+  });
+  return { server, url: `http://localhost:${(server.address() as AddressInfo).port}` };
+}
+
+// No Slack or Discord webhook needed either: a channel without one is printed too
+const { WEBHOOK_SLACK_TEAM: slack, WEBHOOK_DISCORD_COMMUNITY: discord } = process.env;
+const printer = slack && discord ? undefined : await startPrinter();
 
 const env = {
   ENVIRONMENT: 'development',
-  WEBHOOK_SLACK_TEAM: `${PRINTER}/slack`,
-  WEBHOOK_DISCORD_COMMUNITY: `${PRINTER}/discord`,
   ...process.env,
+  WEBHOOK_SLACK_TEAM: slack || `${printer?.url}/slack`,
+  WEBHOOK_DISCORD_COMMUNITY: discord || `${printer?.url}/discord`,
 };
 
 const journeys = journeyNode({
@@ -54,7 +61,7 @@ console.log(`Sendwend listening on http://localhost:${port} (deploy: ${deployed.
 
 const shutdown = async () => {
   await journeys.stop();
-  printer.close();
+  printer?.server.close();
   await pool.close();
   process.exit(0);
 };

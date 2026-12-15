@@ -90,7 +90,7 @@ const DARK = `
 }`;
 
 /**
- * Sendwend's logo files as sendwend.com serves them : `logo.svg`
+ * Sendwend's logo files as sendwend.com serves them: `logo.svg`
  * the mark and the name, `icon.svg` the mark alone. Referenced, not inlined, so every email
  * carries the same file; `alt` stands in for it where a client shows no images.
  */
