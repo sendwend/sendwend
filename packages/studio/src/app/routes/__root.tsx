@@ -145,10 +145,10 @@ function Shell() {
    * 4px the instant the state flipped.
    */
   /*
-   * The console's nav item, as Sendwend's console writes it: px-2.5 py-2, gap-2.5,
+   * The console's nav item, as Sendwend's console draws it: px-2.5 py-2, gap-2.5,
    * text-sm font-medium, a 16px icon; hover and the current page share one fill. Two studio
    * adjustments: the fill is --color-selected (the studio's --color-hover is a step lighter than
-   * cloud's, so `selected` is the same gray-100), and the label never wraps and the row keeps its
+   * Sendwend's, so `selected` is the same gray-100), and the label never wraps and the row keeps its
    * 36px (min-h-9) when the collapsed rail drops the label, so nothing shifts.
    */
   const itemClass = clsx(

@@ -12,6 +12,7 @@ import { cn } from '../../utils/cn';
 import { displayName } from '../../utils/label';
 import { PageHeader } from '../page-header';
 import { Route as rootRoute } from './__root';
+import { errorMessage } from './metrics';
 
 /**
  * One person, on a page of their own, after Sendwend's console person page: who they are
@@ -24,7 +25,12 @@ function PersonPage() {
   const { t, i18n } = useTranslation();
   const ago = useAgo();
 
-  const { data: person, isPending } = useQuery({
+  const {
+    data: person,
+    isPending,
+    isError,
+    error,
+  } = useQuery({
     queryKey: ['person', id],
     queryFn: async (): Promise<Person | null> => {
       if (config.stats?.person !== undefined) return (await config.stats.person(id)) ?? null;
@@ -51,9 +57,11 @@ function PersonPage() {
         {person === undefined || person === null ? (
           <Card>
             <div className="px-5 py-10 text-center text-sm text-secondary">
-              {isPending && (config.stats?.person ?? config.stats?.people) !== undefined
-                ? t('common.loading')
-                : t('people.notFound', { id })}
+              {isError
+                ? t('common.failed', { message: errorMessage(error) })
+                : isPending && (config.stats?.person ?? config.stats?.people) !== undefined
+                  ? t('common.loading')
+                  : t('people.notFound', { id })}
             </div>
           </Card>
         ) : (

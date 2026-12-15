@@ -92,7 +92,8 @@ function useWindow() {
         setNear(true);
         seen.disconnect();
       },
-      { rootMargin: '400px' }
+      /* `scrollMargin` for the shell's scrolling column, which clips the cards before the viewport. */
+      { rootMargin: '400px', scrollMargin: '400px' }
     );
     seen.observe(element);
     return () => {

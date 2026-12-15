@@ -73,6 +73,12 @@ export function EmailFrame({
     const next = new DOMParser().parseFromString(`${html}${NO_SCROLL}`, 'text/html');
     doc.replaceChild(doc.adoptNode(next.documentElement), doc.documentElement);
     measure();
+    /* The frame's own `load` does not fire for these: an image still on its way has no height yet. */
+    for (const image of doc.images) {
+      if (image.complete) continue;
+      image.addEventListener('load', measure);
+      image.addEventListener('error', measure);
+    }
   }, [html, measure]);
 
   /* A loading document: look each frame until it is parsed. `load` still measures if none comes. */

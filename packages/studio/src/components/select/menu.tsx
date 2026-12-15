@@ -150,7 +150,7 @@ export function useSelectMenu({
                 className={cn(
                   'flex items-center gap-2 rounded-lg py-2 pr-2 pl-3 text-left text-md outline-hidden',
                   optionClassName,
-                  // The studio's --color-hover is a step lighter than cloud's; a popup on a card highlights
+                  // The studio's --color-hover is a step lighter than Sendwend's; a popup on a card highlights
                   // with --color-selected (index.css).
                   activeIndex === index && 'bg-selected'
                 )}

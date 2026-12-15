@@ -6,7 +6,9 @@ import { SearchInput } from '../../components/input/search-input';
 import { PeopleList } from '../../components/people-list';
 import { Select } from '../../components/select';
 import { PageHeader } from '../page-header';
+import { useDebounced } from '../use-debounced';
 import { Route as rootRoute } from './__root';
+import { errorMessage } from './metrics';
 import { collectSegments } from './segments';
 
 const PAGE_SIZE = 50;
@@ -38,8 +40,8 @@ function People() {
     [config, t]
   );
 
-  const search = query.trim();
-  const { data, isPending } = useQuery({
+  const search = useDebounced(query.trim());
+  const { data, isPending, isError, error } = useQuery({
     queryKey: ['people', search, segment, page],
     queryFn: async () =>
       (await config.stats?.people?.({
@@ -62,7 +64,9 @@ function People() {
         description={
           config.stats?.people === undefined
             ? t('people.noSource')
-            : t('people.description', { count: total, total: number(total) })
+            : isError
+              ? undefined
+              : t('people.description', { count: total, total: number(total) })
         }
       >
         <SearchInput
@@ -92,7 +96,13 @@ function People() {
             total={total}
             page={page}
             pageSize={PAGE_SIZE}
-            empty={isPending ? t('common.loading') : t('people.empty')}
+            empty={
+              isError
+                ? t('common.failed', { message: errorMessage(error) })
+                : isPending
+                  ? t('common.loading')
+                  : t('people.empty')
+            }
             onPage={setPage}
             onOpen={(person) => open(person.id)}
           />

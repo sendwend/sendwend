@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { EmailFrame } from '../src/components/email-frame';
 
@@ -26,4 +26,27 @@ test('the frame shows once its document is parsed, without waiting for its image
   readyState = 'interactive';
   await waitFor(() => expect(frame.style.height).toBe('479px'));
   expect(frame.style.visibility).toBe('');
+});
+
+test('an image that arrives after the document was swapped is measured too', () => {
+  const doc = document.implementation.createHTMLDocument();
+  Object.defineProperties(doc, {
+    URL: { value: 'about:srcdoc' },
+    readyState: { value: 'complete' },
+  });
+  let height = 300;
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(
+    () => ({ height }) as DOMRect
+  );
+  vi.spyOn(HTMLIFrameElement.prototype, 'contentDocument', 'get').mockReturnValue(doc);
+  vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false);
+
+  const { rerender } = render(<EmailFrame title="sale preview" html="<p>Hi</p>" />);
+  rerender(<EmailFrame title="sale preview" html='<img src="https://acme.io/banner.png">' />);
+  const frame = screen.getByTitle('sale preview');
+  expect(frame.style.height).toBe('300px');
+
+  height = 720;
+  act(() => void doc.images[0].dispatchEvent(new Event('load')));
+  expect(frame.style.height).toBe('720px');
 });

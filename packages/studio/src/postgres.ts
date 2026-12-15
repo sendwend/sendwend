@@ -302,14 +302,22 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     >`
       select p.user_id as id, p.props,
         ${onJourneyClock(sql`seen.first_ts`)} as first_seen,
-        ${onJourneyClock(sql`seen.last_ts`)} as last_seen,
+        ${onJourneyClock(sql`p.last_ts`)} as last_seen,
         coalesce(i.active, 0) as active, coalesce(i.total, 0) as total,
         coalesce(msg.sent, 0) as sent, coalesce(msg.opened, 0) as opened,
         coalesce(msg.clicked, 0) as clicked, coalesce(msg.undelivered, 0) as undelivered,
         sup.opted_out, seg.segments
-      from ${t('profile')} p
+      from (
+        -- The page first, by the one thing it is ordered by: the rest is counted for its people only
+        select p.user_id, p.props,
+          (select max(ts) from ${t('event')} e where e.user_id = p.user_id) as last_ts
+        from ${t('profile')} p
+        where ${where}
+        order by last_ts desc nulls last, p.user_id
+        limit ${limit} offset ${offset}
+      ) p
       left join lateral (
-        select min(ts) as first_ts, max(ts) as last_ts from ${t('event')} e where e.user_id = p.user_id
+        select min(ts) as first_ts from ${t('event')} e where e.user_id = p.user_id
       ) seen on true
       left join lateral (
         select count(*) filter (where status = 'running')::int as active, count(*)::int as total
@@ -331,9 +339,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           order by sm.ts desc, sm.segment) as segments
         from ${t('segment_member')} sm where sm.user_id = p.user_id
       ) seg on true
-      where ${where}
-      order by seen.last_ts desc nulls last, p.user_id
-      limit ${limit} offset ${offset}`;
+      order by p.last_ts desc nulls last, p.user_id`;
     return rows.map((row) => {
       const { email, ...properties } = row.props ?? {};
       const person: Person = {
@@ -802,13 +808,14 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
               instance_id: string;
               workflow: string;
               entered_at: Date;
+              converted_at: Date | null;
               finished_at: Date | null;
               status: string;
               converted: boolean;
             }[]
           >`
           select instance_id, workflow, ${at(sql`entered_at`)} as entered_at,
-            ${at(sql`coalesce(converted_at, finished_at)`)} as finished_at, status,
+            ${at(sql`converted_at`)} as converted_at, ${at(sql`finished_at`)} as finished_at, status,
             ${converted} as converted
           from ${t('instance')} where user_id = ${id}
           order by entered_at desc limit ${TIMELINE_LIMIT}`,
@@ -869,18 +876,26 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
             name: name(row.workflow),
             instanceId: row.instance_id,
           };
-          if (row.finished_at === null || row.status === 'running') return [entered];
-          return [
-            entered,
-            {
+          const run: TimelineItem[] = [entered];
+          if (row.converted_at !== null && row.status !== 'goal') {
+            run.push({
+              kind: 'converted',
+              at: iso(row.converted_at),
+              workflow: row.workflow,
+              name: name(row.workflow),
+            });
+          }
+          if (row.finished_at !== null && row.status !== 'running') {
+            run.push({
               kind: 'finished',
               at: iso(row.finished_at),
               workflow: row.workflow,
               name: name(row.workflow),
               status: row.status,
               converted: row.converted,
-            },
-          ];
+            });
+          }
+          return run;
         }),
         ...messages.map((row): TimelineItem => ({
           kind: 'message',

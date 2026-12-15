@@ -18,6 +18,7 @@ export default {
     untitled: '未命名',
     none: '无',
     loading: '加载中…',
+    failed: '加载失败：{{message}}',
     notConfigured: '未配置',
     back: '返回',
     close: '关闭',

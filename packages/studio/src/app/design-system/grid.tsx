@@ -41,8 +41,8 @@ export function GridSpec() {
   return (
     <>
       <p className="mb-6 text-xs text-secondary">
-        The grid standard shared with Sendwend. The Grid switch above draws it over the page
-        being viewed, so the overlay shows where a layout differs.
+        The grid standard shared with Sendwend. The Grid switch above draws it over the page being
+        viewed, so the overlay shows where a layout differs.
       </p>
       <Group
         title="Spec"

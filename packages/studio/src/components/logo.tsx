@@ -5,8 +5,8 @@ import WordmarkSvg from '../app/assets/brand/wordmark.svg?react';
 import { cn } from '../utils/cn';
 
 /*
- * The Sendwend logo in its three versions, the SVG files Sendwend serves under
- * public/brand (copied to app/assets/brand): `logo.svg` the mark and the name (144 × 28),
+ * The Sendwend logo in its three versions, the SVG files sendwend.com serves
+ * (copied to app/assets/brand): `logo.svg` the mark and the name (144 × 28),
  * `icon.svg` the mark on the 24 × 24 app icon, `wordmark.svg` the name alone (112 × 18). Their
  * shapes fill with `currentColor`, so they follow the text color and turn over between light and
  * dark on their own.

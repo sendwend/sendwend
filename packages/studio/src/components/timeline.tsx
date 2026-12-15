@@ -27,8 +27,8 @@ const FIRST = 40;
 type Order = 'newest' | 'oldest';
 
 /**
- * A person's activity, grouped by day, after Sendwend's console: each entry is a round icon on a rail, a sentence ("Entered **Checkout Recovery**")
- * and the time on the right. Its details stay folded until the row is clicked, then open as a
+ * A person's activity, grouped by day, after Sendwend's console: each entry is a round icon on
+ * a rail, a sentence ("Entered **Checkout Recovery**") and the time on the right. Its details stay folded until the row is clicked, then open as a
  * key / value table on a soft panel ending with the exact time. Newest first by default; the
  * header's segmented tabs switch to oldest first.
  */
@@ -38,11 +38,12 @@ export function Timeline({ items }: { items: TimelineItem[] }) {
   const [all, setAll] = useState(false);
   const [order, setOrder] = useState<Order>('newest');
   /*
-   * The source answers newest first, with items at the same instant in the order they caused
-   * each other. Oldest first is a stable sort on time rather than a reverse, so that
-   * cause-then-effect order survives.
+   * The source answers newest first, an effect above its cause at the same instant: reversed,
+   * each cause comes before its effect. An entry keeps its place in the source as its key, so
+   * the one that is open stays open whichever way round they are.
    */
-  const ordered = order === 'newest' ? items : [...items].sort((a, b) => a.at.localeCompare(b.at));
+  const newest = items.map((item, key) => ({ item, key }));
+  const ordered = order === 'newest' ? newest : [...newest].reverse();
   const shown = all ? ordered : ordered.slice(0, FIRST);
   const dayOf = (iso: string) =>
     new Date(iso).toLocaleDateString(i18n.language, {
@@ -50,10 +51,10 @@ export function Timeline({ items }: { items: TimelineItem[] }) {
       month: 'short',
       day: 'numeric',
     });
-  const days = new Map<string, TimelineItem[]>();
-  for (const item of shown) {
-    const day = dayOf(item.at);
-    days.set(day, [...(days.get(day) ?? []), item]);
+  const days = new Map<string, typeof newest>();
+  for (const entry of shown) {
+    const day = dayOf(entry.item.at);
+    days.set(day, [...(days.get(day) ?? []), entry]);
   }
 
   return (
@@ -90,9 +91,8 @@ export function Timeline({ items }: { items: TimelineItem[] }) {
                 <div className="flex-1 border-t" />
               </div>
               <ol>
-                {list.map((item, index) => (
-                  // oxlint-disable-next-line react/no-array-index-key -- entries are positional
-                  <Entry key={index} item={item} last={index === list.length - 1} />
+                {list.map(({ item, key }, index) => (
+                  <Entry key={key} item={item} last={index === list.length - 1} />
                 ))}
               </ol>
             </section>
@@ -248,9 +248,18 @@ function describe(item: TimelineItem, t: TFunction): Described {
         subject: item.name,
         rows: [row('workflow', item.workflow), row('instance', item.instanceId)],
       };
+    case 'converted':
+      return {
+        icon: Trophy,
+        tone: 'good',
+        verb: t('timeline.verbs.converted'),
+        subject: item.name,
+        rows: [row('workflow', item.workflow)],
+      };
     case 'finished':
       return {
-        ...(item.converted
+        /* A conversion that did not end the run has an entry of its own, at its own time. */
+        ...(item.status === 'goal'
           ? { icon: Trophy, tone: 'good' as const, verb: t('timeline.verbs.converted') }
           : { icon: Flag, tone: 'neutral' as const, verb: t('timeline.verbs.left') }),
         subject: item.name,

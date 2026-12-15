@@ -13,6 +13,7 @@ import type { PeoplePage, Profile, SegmentTotals } from '../../config';
 import { conditionText } from '../../utils/condition-text';
 import { displayName } from '../../utils/label';
 import { DEFAULT_RANGE, Trends, percent } from '../trends';
+import { errorMessage } from './metrics';
 import { collectSegments, segmentDetailRoute } from './segments';
 
 const PAGE_SIZE = 25;
@@ -73,7 +74,12 @@ function SegmentOverview() {
 
   /* The same people, columns and all, as the People page narrowed to this segment. A source without
      `people` still lists its members from `profiles`, with nothing in the columns it cannot fill. */
-  const { data: members, isPending } = useQuery({
+  const {
+    data: members,
+    isPending,
+    isError,
+    error,
+  } = useQuery({
     queryKey: ['segment-members', id, page],
     queryFn: async (): Promise<PeoplePage> => {
       const query = { limit: PAGE_SIZE, offset: page * PAGE_SIZE };
@@ -219,7 +225,13 @@ function SegmentOverview() {
             total={total}
             page={page}
             pageSize={PAGE_SIZE}
-            empty={isPending ? t('common.loading') : t('segments.noProfiles')}
+            empty={
+              isError
+                ? t('common.failed', { message: errorMessage(error) })
+                : isPending
+                  ? t('common.loading')
+                  : t('segments.noProfiles')
+            }
             onPage={setPage}
             onOpen={(person) => {
               if (hasPage) void navigate({ to: '/people/$id', params: { id: person.id } });

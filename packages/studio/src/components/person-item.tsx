@@ -5,9 +5,8 @@ import { cn } from '../utils/cn';
 import { Badge } from './badge';
 
 /**
- * One person in a list, in the two shapes `PeopleList` draws, after Sendwend's console
- *: a table row from `md` up (`PersonRow`) and a compact row on a
- * phone (`PersonItem`). Both are built from the same identity block and status badge.
+ * One person in a list, in the two shapes `PeopleList` draws, after Sendwend's console:
+ * a table row from `md` up (`PersonRow`) and a compact row on a phone (`PersonItem`). Both are built from the same identity block and status badge.
  */
 
 /** A person's display name: `name`, else first and last name, else the email, else the id. */

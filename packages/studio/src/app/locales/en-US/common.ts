@@ -18,6 +18,7 @@ export default {
     untitled: 'Untitled',
     none: 'None',
     loading: 'Loading…',
+    failed: 'Could not load: {{message}}',
     notConfigured: 'Not configured',
     back: 'Back',
     close: 'Close',

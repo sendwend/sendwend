@@ -25,10 +25,10 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * The design tokens, in the form Sendwend's design system writes them
- *: elevation, type, the gray ramp, then semantic
+ * The design tokens, in the form Sendwend's design system writes them:
+ * elevation, type, the gray ramp, then semantic
  * colors in groups (surfaces, text, lines, accent, status), each group
- * redefined under `.dark` below in the same order. After cloud's groups come
+ * redefined under `.dark` below in the same order. After those come
  * the studio's own: the workflow canvas and charts.
  */
 @theme {

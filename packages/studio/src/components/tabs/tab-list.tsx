@@ -48,7 +48,7 @@ const SIZE: Record<Variant, Record<Size, string>> = {
 
 const ROW: Record<Variant, string> = {
   underline: 'flex gap-6 border-b',
-  // `selected`, not `hover`: the studio's hover is a step lighter than cloud's (index.css).
+  // `selected`, not `hover`: the studio's hover is a step lighter than Sendwend's (index.css).
   segmented: 'inline-flex gap-0.5 rounded-lg bg-selected p-0.5',
   pill: 'inline-flex gap-1',
 };

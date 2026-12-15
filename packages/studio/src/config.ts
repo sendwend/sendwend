@@ -249,6 +249,8 @@ export interface Person extends Profile {
 export type TimelineItem =
   | { kind: 'event'; at: string; name: string; payload: Record<string, unknown> }
   | { kind: 'entered'; at: string; workflow: string; name: string; instanceId: string }
+  /** Reached the goal and went on (`exitOnMatch: false`); one that ended the run is `finished`. */
+  | { kind: 'converted'; at: string; workflow: string; name: string }
   | {
       kind: 'finished';
       at: string;

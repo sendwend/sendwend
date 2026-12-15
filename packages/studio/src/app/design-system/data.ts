@@ -1,5 +1,6 @@
 /*
- * The static half of the design system, ported from Sendwend's: the token lists the drawer renders and the specs it states. Every color
+ * The static half of the design system, ported from Sendwend's: the token lists the
+ * drawer renders and the specs it states. Every color
  * and type size is read from the browser at render time, so these lists only name what to measure.
  */
 

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import type { SearchAnswer, SearchKind, StatsSource } from '../config';
+import { useDebounced } from './use-debounced';
 
 /**
  * Whether a definition is in a search's answer. The database decides for every text it holds
@@ -26,10 +27,12 @@ export function matchesSearch(
  */
 export function useSearch(stats: StatsSource | undefined, kind: SearchKind, query: string) {
   const needle = query.trim();
+  const asked = useDebounced(needle);
   const { data } = useQuery({
-    queryKey: ['search', kind, needle],
-    queryFn: async () => (await stats?.search?.(kind, needle)) ?? { matched: [], searched: {} },
-    enabled: stats?.search !== undefined && needle !== '',
+    queryKey: ['search', kind, asked],
+    queryFn: async () => (await stats?.search?.(kind, asked)) ?? { matched: [], searched: {} },
+    enabled: stats?.search !== undefined && asked !== '',
   });
-  return (id: string, ...texts: (string | undefined)[]) => matchesSearch(needle, data, id, texts);
+  const answer = asked === needle ? data : undefined;
+  return (id: string, ...texts: (string | undefined)[]) => matchesSearch(needle, answer, id, texts);
 }
