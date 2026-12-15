@@ -17,4 +17,5 @@
 
 - An email preview opens at its full height without waiting for its images, and the phone width no longer cuts its end off.
 - Slack and Discord posts no longer count in open rates or as messages to the person whose journey posted them.
+- A person's language is read from their profile's `locale`, the same field templates take it from, rather than from `language`.
 - iOS notifications wrap where a real one does; the Slack preview uses Slack's typeface and colors.

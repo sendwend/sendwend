@@ -30,7 +30,7 @@ const SOURCE_FIELDS = [
   'region',
   'city',
   'platform',
-  'language',
+  'locale',
   'time_zone',
   'release',
 ] as const;

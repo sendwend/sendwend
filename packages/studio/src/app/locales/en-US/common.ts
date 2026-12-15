@@ -283,7 +283,7 @@ export default {
       region: 'Region',
       city: 'City',
       platform: 'Platform',
-      language: 'Language',
+      locale: 'Language',
       time_zone: 'Time Zone',
       release: 'Release',
       device: 'Device',

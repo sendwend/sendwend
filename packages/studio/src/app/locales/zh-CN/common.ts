@@ -278,7 +278,7 @@ export default {
       region: '地区',
       city: '城市',
       platform: '平台',
-      language: '语言',
+      locale: '语言',
       time_zone: '时区',
       release: '版本',
       device: '设备',
