@@ -219,6 +219,7 @@ export const STATS_METHODS = [
   'reports',
   'performance',
   'segments',
+  'segment',
   'profiles',
   'people',
   'person',

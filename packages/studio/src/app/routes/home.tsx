@@ -63,7 +63,9 @@ function Home() {
         </div>
 
         {config.stats?.performance !== undefined && (
-          <Performance source={config.stats.performance} />
+          <div className="mt-10">
+            <Performance source={config.stats.performance} />
+          </div>
         )}
       </div>
     </div>

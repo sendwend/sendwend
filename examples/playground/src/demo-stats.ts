@@ -13,6 +13,7 @@ import type {
   Profile,
   ProfilePage,
   SegmentReport,
+  SegmentStats,
   StatsRange,
   StatsSource,
   TimelineItem,
@@ -406,6 +407,50 @@ const segmentReportFor = (name: string): SegmentReport => {
   return { id: name, size, series };
 };
 
+/** One segment's page: the members the demo's people make up, and what they were sent. */
+const segmentFor = (name: string, range: Pick<StatsRange, 'from' | 'to'>): SegmentStats => {
+  const members = PEOPLE.filter((person) => person.segments.includes(name));
+  const size = members.length;
+  const today = isoDay(new Date());
+  const growth = (5 + pseudoRandom(`${name}:growth`, 30)) / 10_000;
+  const days = daysIn(range).map((date) => {
+    const ago = dayIndex(today) - dayIndex(date);
+    const seed = `${name}:${date}`;
+    const delivered = Math.round(size * (0.12 + pseudoRandom(`${seed}:d`, 14) / 100));
+    const opened = Math.round(delivered * (0.3 + pseudoRandom(`${seed}:o`, 25) / 100));
+    return {
+      date,
+      size: Math.max(
+        0,
+        Math.round(size * (1 - growth * ago)) - (ago === 0 ? 0 : pseudoRandom(seed, 3))
+      ),
+      joined: pseudoRandom(`${seed}:j`, 1 + Math.ceil(size / 30)),
+      delivered,
+      opened,
+      clicked: Math.round(opened * (0.1 + pseudoRandom(`${seed}:c`, 15) / 100)),
+    };
+  });
+  const sum = (key: 'joined' | 'delivered' | 'opened' | 'clicked') =>
+    days.reduce((total, day) => total + day[key], 0);
+  return {
+    now: {
+      size,
+      everyone: PEOPLE.length,
+      active: members.filter((person) => (person.journeys?.active ?? 0) > 0).length,
+      reachable: members.filter((person) => person.email !== undefined).length,
+      optedOut: members.filter((person) => (person.optedOut ?? []).length > 0).length,
+    },
+    totals: {
+      size: days.at(-1)?.size ?? size,
+      joined: sum('joined'),
+      delivered: sum('delivered'),
+      opened: sum('opened'),
+      clicked: sum('clicked'),
+    },
+    days,
+  };
+};
+
 /** A segment is named but has no builder's toIR. */
 const isSegment = (value: unknown): value is SegmentRef =>
   typeof value === 'object' && value !== null && '__segment' in value;
@@ -738,6 +783,7 @@ const irOf = (workflowName: string): WorkflowIR | undefined =>
 
 export const demoStats: StatsSource = {
   performance: performanceFor,
+  segment: segmentFor,
   people: peopleFor,
   timeline: timelineFor,
   person: (id) => {

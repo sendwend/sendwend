@@ -327,6 +327,36 @@ export interface PerformanceReport {
   days: (PerformanceTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
 }
 
+/** A segment over a range, or on one day of it. Everything is about its current members. */
+export interface SegmentTotals {
+  /** Its size at the end of the day or range; null before the first one was recorded. */
+  size: number | null;
+  /** Current members by the day they joined. Those who have left since are not known. */
+  joined: number;
+  /** Messages delivered to the members, and how many of those were opened and clicked. */
+  delivered: number;
+  opened: number;
+  clicked: number;
+}
+
+/** One segment in numbers: where it stands now, and the range as a whole and day by day. */
+export interface SegmentStats {
+  now: {
+    size: number;
+    /** Everyone the engine knows, the size's denominator. */
+    everyone: number;
+    /** Members in a workflow right now. */
+    active: number;
+    /** Members with an address or a device they have not switched off entirely. */
+    reachable: number;
+    /** Members who opted out of anything, a single topic included. */
+    optedOut: number;
+  };
+  totals: SegmentTotals;
+  /** Every day of the range, oldest first. */
+  days: (SegmentTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
+}
+
 /**
  * Where runtime numbers come from. Without one the studio renders the reports
  * view in demo mode and says so — it never passes mock data off as real.
@@ -340,6 +370,11 @@ export interface StatsSource {
   ) => Promise<PerformanceReport> | PerformanceReport;
   /** Size per segment. */
   segments?: () => Promise<SegmentReport[]> | SegmentReport[];
+  /** One segment's numbers (its page): who can be reached, who is joining, how they respond. */
+  segment?: (
+    id: string,
+    range: Pick<StatsRange, 'from' | 'to'>
+  ) => Promise<SegmentStats> | SegmentStats;
   /** Everyone the engine knows, a page at a time (the People page). */
   people?: (query: PeopleQuery) => Promise<PeoplePage> | PeoplePage;
   /** One person by user id (a person's page); null when there is no such person. */

@@ -6,6 +6,8 @@ import {
   type MetricChannel,
   type PerformanceTotals,
   type Person,
+  type SegmentStats,
+  type SegmentTotals,
   type StatsRange,
   type StatsSource,
   type TimelineItem,
@@ -634,6 +636,84 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         series[series.length - 1] = size;
         return { id, size, series };
       });
+    },
+
+    async segment(id, range) {
+      const { local, realRange } = await openClock();
+      const { from, to } = realRange(range);
+      const member = sql`select user_id from ${t('segment_member')} where segment = ${id}`;
+      /** Not switched off as a whole: opting out of one topic leaves the channel open. */
+      const open = (channel: string) => sql`not exists (
+        select 1 from ${t('suppression')} s
+        where s.user_id = m.user_id and s.channel = ${channel} and s.topic is null)`;
+      const [now, baseline, snapshots, joined, messages, calendar] = await Promise.all([
+        sql<SegmentStats['now'][]>`
+          select count(*)::int as size,
+            (select count(*)::int from ${t('profile')}) as everyone,
+            count(*) filter (where exists (select 1 from ${t('instance')} i
+              where i.user_id = m.user_id and i.status = 'running'))::int as active,
+            count(*) filter (where
+              (exists (select 1 from ${t('profile')} p
+                where p.user_id = m.user_id and coalesce(p.props->>'email', '') <> '')
+                and ${open('email')})
+              or (exists (select 1 from ${t('device')} d where d.user_id = m.user_id)
+                and ${open('push')}))::int as reachable,
+            count(*) filter (where exists (select 1 from ${t('suppression')} s
+              where s.user_id = m.user_id))::int as "optedOut"
+          from (${member}) m`,
+        sql<{ size: number }[]>`
+          select size from ${t('segment_snapshot')}
+          where segment = ${id} and taken_at < ${from} order by taken_at desc limit 1`,
+        sql<{ day: string; size: number }[]>`
+          select distinct on (day) day, size from (
+            select size, taken_at, to_char(${local('taken_at')}, 'YYYY-MM-DD') as day
+            from ${t('segment_snapshot')}
+            where segment = ${id} and taken_at >= ${from} and taken_at < ${to}
+          ) s order by day, taken_at desc`,
+        sql<{ day: string; joined: number }[]>`
+          select day, count(*)::int as joined from (
+            select to_char(${local('ts')}, 'YYYY-MM-DD') as day from ${t('segment_member')}
+            where segment = ${id} and ts >= ${from} and ts < ${to}
+          ) j group by day`,
+        // Opens and clicks count on the day of their delivery, as in `metrics`: a rate of one cohort
+        sql<{ day: string; delivered: number; opened: number; clicked: number }[]>`
+          select day, count(*)::int as delivered, count(opened_at)::int as opened,
+            count(clicked_at)::int as clicked
+          from (
+            select to_char(${local('delivered_at')}, 'YYYY-MM-DD') as day, opened_at, clicked_at
+            from ${t('message')} m
+            where user_id in (${member}) and ${reached} is not null
+              and delivered_at >= ${from} and delivered_at < ${to}
+          ) d group by day`,
+        sql<{ day: string }[]>`
+          select to_char(d, 'YYYY-MM-DD') as day
+          from generate_series(${range.from}::date, ${range.to}::date, '1 day'::interval) d`,
+      ]);
+      const current = now.at(0) ?? { size: 0, everyone: 0, active: 0, reachable: 0, optedOut: 0 };
+      const today = localDate(Date.now());
+      // Carried forward between snapshots; today is the size right now
+      let size: number | null = baseline.at(0)?.size ?? null;
+      const totals: SegmentTotals = { size, joined: 0, delivered: 0, opened: 0, clicked: 0 };
+      const days = calendar.map(({ day: date }) => {
+        size =
+          date === today ? current.size : (snapshots.find((s) => s.day === date)?.size ?? size);
+        const sent = messages.find((row) => row.day === date);
+        const row = {
+          date,
+          size,
+          joined: joined.find((j) => j.day === date)?.joined ?? 0,
+          delivered: sent?.delivered ?? 0,
+          opened: sent?.opened ?? 0,
+          clicked: sent?.clicked ?? 0,
+        };
+        totals.size = size;
+        totals.joined += row.joined;
+        totals.delivered += row.delivered;
+        totals.opened += row.opened;
+        totals.clicked += row.clicked;
+        return row;
+      });
+      return { now: current, totals, days };
     },
 
     async people({ limit, offset, search, segment }) {

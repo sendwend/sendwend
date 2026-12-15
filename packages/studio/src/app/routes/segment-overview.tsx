@@ -1,31 +1,31 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { createRoute, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
+import { Link, createRoute, useNavigate } from '@tanstack/react-router';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Card } from '../../components/card';
 import { superellipse } from '../../components/corner-shape';
+import { lastDays } from '../../components/date-range';
 import { PeopleList } from '../../components/people-list';
 import { ProfileDrawer } from '../../components/profile-drawer';
 import { SeriesChart } from '../../components/series-chart';
-import type { PeoplePage, Profile } from '../../config';
-import { segmentDetailRoute } from './segments';
+import { Stat } from '../../components/stat';
+import type { PeoplePage, Profile, SegmentTotals } from '../../config';
+import { conditionText } from '../../utils/condition-text';
+import { displayName } from '../../utils/label';
+import { DEFAULT_RANGE, Trends, percent } from '../trends';
+import { collectSegments, segmentDetailRoute } from './segments';
 
 const PAGE_SIZE = 25;
 
 const number = (value: number) => value.toLocaleString();
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-2xl border border-border bg-card px-4 py-3" style={superellipse}>
-      <div className="text-xs text-muted">{label}</div>
-      <div className="mt-1 text-xl font-semibold tabular-nums">{value}</div>
-    </div>
-  );
-}
+const rate = (part: number, whole: number) => (whole > 0 ? part / whole : null);
 
 /**
- * A segment's Overview: how big it is and how that has moved, then who is
- * actually in it. The chart answers "is this condition matching the population
- * I meant"; the table is how you check that by looking at real people.
+ * A segment's Overview: what it is and who relies on it, how many it holds and how many of those
+ * can be reached, whether it is growing and how its members respond, then who is actually in it.
+ * The numbers answer "is this condition matching the population I meant, and is it worth
+ * messaging"; the list is how you check that by looking at real people.
  */
 function SegmentOverview() {
   const { id } = segmentDetailRoute.useParams();
@@ -47,6 +47,30 @@ function SegmentOverview() {
   });
   const report = reports?.find((row) => row.id === id);
 
+  const source = config.stats?.segment;
+  /* The trends below open on this same range and key, so the two share one request. */
+  const range = lastDays(Number(DEFAULT_RANGE));
+  const { data: stats } = useQuery({
+    queryKey: ['segment', id, range.from, range.to],
+    queryFn: async () => source?.(id, range),
+    enabled: source !== undefined,
+  });
+  const now = stats?.now;
+  const share = (part: number, whole: number) => {
+    const value = rate(part, whole);
+    return value === null ? '—' : percent(value);
+  };
+
+  const definition = config.segments.find((segment) => segment.id === id);
+  const usedBy = useMemo(() => {
+    const irs = Object.entries(config.workflows);
+    const ids = collectSegments(
+      irs.map(([, ir]) => ir),
+      config.segments
+    ).find((ref) => ref.id === id)?.usedBy;
+    return irs.filter(([, ir]) => ids?.includes(ir.id) === true);
+  }, [config, id]);
+
   /* The same people, columns and all, as the People page narrowed to this segment. A source without
      `people` still lists its members from `profiles`, with nothing in the columns it cannot fill. */
   const { data: members, isPending } = useQuery({
@@ -61,17 +85,9 @@ function SegmentOverview() {
     placeholderData: keepPreviousData,
   });
 
-  const series = report?.series ?? [];
-  const first = series.at(0);
-  const last = series.at(-1);
-  const change =
-    first !== undefined && last !== undefined && first !== 0
-      ? ((last - first) / first) * 100
-      : undefined;
-
   const total = members?.total ?? 0;
 
-  if (config.stats?.segments === undefined && !hasMembers) {
+  if (config.stats?.segments === undefined && source === undefined && !hasMembers) {
     return (
       <div className="flex flex-1 items-center justify-center p-8">
         <div
@@ -89,43 +105,127 @@ function SegmentOverview() {
     /* The drawer is fixed to the viewport, so it can sit outside the flow here
        while the page itself scrolls in the shell's one scrollport. */
     <>
-      <div className="flex-1 p-6">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-          <Stat label={t('segments.size')} value={report ? number(report.size) : '—'} />
-          <Stat
-            label={t('segments.change')}
-            value={change === undefined ? '—' : `${change >= 0 ? '+' : ''}${change.toFixed(1)}%`}
-          />
-          <Stat label={t('segments.profiles')} value={total > 0 ? number(total) : '—'} />
+      <div className="flex-1 space-y-8 px-6 pt-2 pb-6">
+        <div className="space-y-3">
+          <Card>
+            <dl className="grid gap-x-6 gap-y-4 px-4 py-4 sm:px-5 md:grid-cols-2">
+              <div className="min-w-0">
+                <dt className="text-xs text-secondary">{t('segments.definition')}</dt>
+                <dd className="mt-1.5 font-mono text-sm wrap-anywhere">
+                  {definition === undefined ? (
+                    <span className="font-sans text-amber-700 dark:text-amber-300">
+                      {t('segments.notDefined')}
+                    </span>
+                  ) : (
+                    conditionText(definition.condition)
+                  )}
+                </dd>
+                {definition?.meta?.description !== undefined && (
+                  <dd className="mt-1 text-sm text-secondary">{definition.meta.description}</dd>
+                )}
+              </div>
+              <div className="min-w-0">
+                <dt className="text-xs text-secondary">{t('segments.usedBy')}</dt>
+                <dd className="mt-1 flex flex-wrap gap-1.5">
+                  {usedBy.length === 0 ? (
+                    <span className="mt-0.5 text-sm text-secondary">{t('segments.unused')}</span>
+                  ) : (
+                    usedBy.map(([key, ir]) => (
+                      <Link
+                        key={key}
+                        to="/workflows/$id/workflow"
+                        params={{ id: key }}
+                        className="rounded-md bg-selected px-2 py-1 text-xs font-medium text-secondary transition-colors outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
+                      >
+                        {displayName(ir.meta?.name, ir.id)}
+                      </Link>
+                    ))
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </Card>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat
+              label={t('segments.size')}
+              value={now ? number(now.size) : report ? number(report.size) : '—'}
+              {...(now
+                ? { hint: t('segments.ofEveryone', { rate: share(now.size, now.everyone) }) }
+                : {})}
+            />
+            {source !== undefined && (
+              <>
+                <Stat
+                  label={t('segments.reachable')}
+                  value={now ? number(now.reachable) : '—'}
+                  {...(now
+                    ? { hint: t('segments.ofMembers', { rate: share(now.reachable, now.size) }) }
+                    : {})}
+                />
+                <Stat
+                  label={t('segments.active')}
+                  value={now ? number(now.active) : '—'}
+                  {...(now
+                    ? { hint: t('segments.ofMembers', { rate: share(now.active, now.size) }) }
+                    : {})}
+                />
+                <Stat
+                  label={t('segments.optedOut')}
+                  value={now ? number(now.optedOut) : '—'}
+                  {...(now
+                    ? { hint: t('segments.ofMembers', { rate: share(now.optedOut, now.size) }) }
+                    : {})}
+                />
+              </>
+            )}
+          </div>
         </div>
 
-        <section className="mt-6 rounded-2xl border border-border bg-card p-5" style={superellipse}>
-          <h2 className="text-sm font-semibold">{t('segments.overTime')}</h2>
-          {series.length > 1 ? (
-            <div className="mt-4">
-              <SeriesChart values={series} ariaLabel={t('segments.overTime')} />
-            </div>
-          ) : (
-            <p className="mt-6 text-sm text-muted">{t('segments.noData')}</p>
-          )}
-        </section>
+        {source !== undefined ? (
+          <Trends<SegmentTotals>
+            key={id}
+            title={t('segments.trends')}
+            subtitle={t('segments.trendsHint')}
+            queryKey={['segment', id]}
+            source={(over) => source(id, over)}
+            columns={4}
+            cards={[
+              { label: t('segments.size'), read: (row) => row.size, floating: true },
+              { label: t('segments.joined'), read: (row) => row.joined },
+              { label: t('segments.delivered'), read: (row) => row.delivered },
+              {
+                label: t('segments.openRate'),
+                read: (row) => rate(row.opened, row.delivered),
+                format: percent,
+              },
+            ]}
+          />
+        ) : (
+          /* An older source reports a size per day and nothing else. */
+          report?.series !== undefined &&
+          report.series.length > 1 && (
+            <Card className="p-5">
+              <h2 className="mb-4 text-sm font-semibold">{t('segments.overTime')}</h2>
+              <SeriesChart values={report.series} ariaLabel={t('segments.overTime')} />
+            </Card>
+          )
+        )}
 
         {hasMembers && (
-          <div className="mt-6">
-            <PeopleList
-              title={t('segments.members')}
-              people={members?.people}
-              total={total}
-              page={page}
-              pageSize={PAGE_SIZE}
-              empty={isPending ? t('common.loading') : t('segments.noProfiles')}
-              onPage={setPage}
-              onOpen={(person) => {
-                if (hasPage) void navigate({ to: '/people/$id', params: { id: person.id } });
-                else setSelected(person);
-              }}
-            />
-          </div>
+          <PeopleList
+            title={t('segments.members')}
+            people={members?.people}
+            total={total}
+            page={page}
+            pageSize={PAGE_SIZE}
+            empty={isPending ? t('common.loading') : t('segments.noProfiles')}
+            onPage={setPage}
+            onOpen={(person) => {
+              if (hasPage) void navigate({ to: '/people/$id', params: { id: person.id } });
+              else setSelected(person);
+            }}
+          />
         )}
       </div>
 
