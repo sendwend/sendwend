@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Breadcrumb } from '../../components/breadcrumb';
 import { EmailList, type EmailListItem } from '../../components/email-list';
 import { SearchInput } from '../../components/input/search-input';
 import { Select } from '../../components/select';
@@ -19,7 +18,7 @@ import { displayName } from '../../utils/label';
 import { type Props, lookupTemplate } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { useTheme } from '../integrations/theme/root-provider';
-import { PageChrome } from '../page-chrome';
+import { PageHeader } from '../page-header';
 import { Route as rootRoute } from './__root';
 
 /* ---------------------------------- List ---------------------------------- */
@@ -98,25 +97,25 @@ function EmailsIndex() {
   return (
     /* Nothing here scrolls: the shell's content column is the one scrollport. */
     <div className="flex-1">
-      <PageChrome breadcrumb={<Breadcrumb items={[{ label: t('nav.templates') }]} />} />
-      <div className="p-6">
-        {/* Title, then search and the type filter above the list, as on People. */}
-        <div className="mb-6">
-          <h1 className="text-2xl font-semibold tracking-tight">{t('emails.title')}</h1>
-          <p className="mt-1 max-w-2xl text-sm text-secondary">
-            {t('emails.listDescription', { count: items.length })}
-          </p>
-        </div>
-        <div className="mb-3 flex flex-col gap-2 sm:flex-row">
-          <SearchInput
-            size="md"
-            className="flex-1"
-            placeholder={t('emails.searchPlaceholder')}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          <Select className="sm:w-56" options={typeOptions} value={type} onChange={setType} />
-        </div>
+      <PageHeader
+        title={t('emails.title')}
+        description={t('emails.listDescription', { count: items.length })}
+      >
+        <SearchInput
+          className="sm:flex-1 lg:w-72 lg:flex-none"
+          placeholder={t('emails.searchPlaceholder')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <Select
+          size="sm"
+          className="sm:w-44"
+          options={typeOptions}
+          value={type}
+          onChange={setType}
+        />
+      </PageHeader>
+      <div className="px-6 pb-6">
         {filtered.length === 0 ? (
           <div className="flex items-center justify-center py-24 text-sm text-muted">
             {query.trim() === ''
@@ -177,29 +176,10 @@ function EmailView() {
 
   return (
     <div className="flex flex-1 flex-col">
-      {/* The header is the root's: breadcrumb with the template switcher as its leaf. */}
-      <PageChrome
-        breadcrumb={
-          <Breadcrumb
-            items={[
-              { label: t('nav.templates'), to: '/templates' },
-              {
-                /* The display name of exactly this template: its channel's registry, not the first key match. */
-                label: displayName(found?.entry.title, key),
-                to: '/templates/$key',
-                params: { key },
-                search: { channel: activeChannel },
-              },
-              /*
-                The leaf is the page name, still "Preview" now that the
-                single-item tab strip is gone: the workflow detail page keeps
-                real tabs and ends its breadcrumb on one, so dropping it here
-                would leave the three detail pages shaped differently.
-              */
-              { label: t('emails.tabs.preview') },
-            ]}
-          />
-        }
+      <PageHeader
+        parent={{ label: t('nav.templates'), to: '/templates' }}
+        /* The display name of exactly this template: its channel's registry, not the first key match. */
+        title={displayName(found?.entry.title, key)}
       />
       <div className="flex flex-1 flex-col">
         <TemplatesPage

@@ -3,8 +3,8 @@ import { Link, Outlet, createRoute, useLocation, useNavigate } from '@tanstack/r
 import { clsx } from 'clsx';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Breadcrumb } from '../../components/breadcrumb';
 import { EmailThumbnail } from '../../components/email-thumbnail';
+import { SearchInput } from '../../components/input/search-input';
 import { NodeInspector, type NodeSource } from '../../components/node-inspector';
 import { PushThumbnail } from '../../components/push-thumbnail';
 import { Tabs } from '../../components/tabs';
@@ -16,8 +16,7 @@ import { lookup } from '../../utils/lookup';
 import { formatIssues, resolvePush } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { useTheme } from '../integrations/theme/root-provider';
-import { PageChrome } from '../page-chrome';
-import { PageSearch } from '../page-search';
+import { PageHeader } from '../page-header';
 import { studioGet } from '../studio';
 import { Route as rootRoute } from './__root';
 
@@ -62,14 +61,18 @@ function WorkflowsIndex() {
   return (
     /* Nothing here scrolls: the shell's content column is the one scrollport. */
     <div className="flex-1">
-      <PageChrome breadcrumb={<Breadcrumb items={[{ label: t('nav.workflows') }]} />} />
-      {/* Search sits at the header's right from md (PageSearch), above the list below it. */}
-      <PageSearch
-        placeholder={t('workflows.searchPlaceholder')}
-        value={query}
-        onChange={setQuery}
-      />
-      <div className="px-6 pt-3 pb-6 md:pt-6">
+      <PageHeader
+        title={t('workflows.title')}
+        description={t('workflows.listDescription', { count: items.length })}
+      >
+        <SearchInput
+          className="sm:flex-1 lg:w-72 lg:flex-none"
+          placeholder={t('workflows.searchPlaceholder')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </PageHeader>
+      <div className="px-6 pb-6">
         {filtered.length === 0 ? (
           <div className="flex items-center justify-center py-24 text-sm text-muted">
             {t('workflows.noMatches', { query: query.trim() })}
@@ -110,16 +113,6 @@ function WorkflowDetail() {
 
   const ir = lookup(config.workflows, id);
 
-  /* Switcher options: every workflow in the project, labelled by its meta name. */
-  const options = useMemo(
-    () =>
-      Object.entries(config.workflows).map(([key, ir]) => ({
-        value: key,
-        label: displayName(ir.meta?.name, t('common.untitled')),
-      })),
-    [config, t]
-  );
-
   if (ir === undefined) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
@@ -131,35 +124,19 @@ function WorkflowDetail() {
     );
   }
 
-  /*
-   * The header is the root's. This view contributes a breadcrumb whose leaf is
-   * the workflow switcher; the view tabs sit at the top-left of the content,
-   * where switching a view belongs.
-   */
+  /* One title row: back to the list, which workflow, and its views. */
   return (
     <div className="flex flex-1 flex-col">
-      <PageChrome
-        breadcrumb={
-          <Breadcrumb
-            items={[
-              { label: t('nav.workflows'), to: '/workflows' },
-              {
-                label: options.find((option) => option.value === id)?.label ?? id,
-                to: '/workflows/$id',
-                params: { id },
-              },
-              { label: t(activeTab.label) },
-            ]}
-          />
-        }
-      />
-      <div className="px-6 py-3">
+      <PageHeader
+        parent={{ label: t('nav.workflows'), to: '/workflows' }}
+        title={displayName(ir.meta?.name, t('common.untitled'))}
+      >
         <Tabs
           className="w-fit"
           items={TABS.map((tab) => ({ to: tab.to, label: t(tab.label), exact: tab.exact }))}
           params={{ id }}
         />
-      </div>
+      </PageHeader>
 
       {/*
         `min-h-0` only for the canvas. Every other tab is a document that

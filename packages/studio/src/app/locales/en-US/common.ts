@@ -63,6 +63,9 @@ export default {
     },
   },
   workflows: {
+    listDescription: '{{count}} workflows defined in code. Open one for its numbers and its graph.',
+    listDescription_one:
+      '{{count}} workflow defined in code. Open it for its numbers and its graph.',
     title: 'Workflows',
     searchPlaceholder: 'Search workflows…',
     noMatches: 'No workflows match “{{query}}”',
@@ -144,10 +147,8 @@ export default {
   },
   people: {
     title: 'People',
-    description:
-      'Everyone your stats source knows — {{total}} people. Open one for their full profile.',
-    description_one:
-      'Everyone your stats source knows — {{total}} person. Open them for their full profile.',
+    description: '{{total}} people. Open one for their full profile.',
+    description_one: '{{total}} person. Open them for their full profile.',
     noSource: 'No people source configured: add stats.people to workflow.stats.ts.',
     searchPlaceholder: 'Search by name, email or user id',
     allSegments: 'All segments',
@@ -159,8 +160,8 @@ export default {
     clicked: '{{count}} clicked',
     showing: 'Showing {{from}}–{{to}} of {{total}}',
     notFound: 'No person with id {{id}}.',
-    firstSeen: 'first seen {{date}}',
-    lastSeen: 'last seen {{ago}}',
+    firstSeen: 'First seen {{date}}',
+    lastSeen: 'Last seen {{ago}}',
     ofTotal: 'active, of {{total}} entered',
     sent: 'Messages sent',
     openedLabel: 'Opened',

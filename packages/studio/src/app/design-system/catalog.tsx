@@ -2,7 +2,6 @@ import { Bell, Mail, MessageCircle } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Avatar } from '../../components/avatar';
-import { Breadcrumb } from '../../components/breadcrumb';
 import { Button, type Size } from '../../components/button';
 import { DateRangePicker, lastDays } from '../../components/date-range';
 import { DiscordPreview } from '../../components/discord-preview';
@@ -281,9 +280,6 @@ function Navigation() {
   const [range, setRange] = useState(() => lastDays(30));
   return (
     <div className="space-y-8">
-      <Specimen title="Breadcrumb">
-        <Breadcrumb items={[{ label: 'Workflows', to: '/workflows' }, { label: 'Onboarding' }]} />
-      </Specimen>
       <Specimen title="Date range">
         <DateRangePicker value={range} onChange={setRange} />
       </Specimen>
@@ -590,11 +586,11 @@ export const ENTRIES: Entry[] = [
   },
   {
     slug: 'navigation',
-    title: 'Breadcrumb, date range, avatar, flag',
+    title: 'Date range, avatar, flag',
     area: 'Controls',
-    summary: 'The header breadcrumb, the metrics date picker, and profile identity.',
-    files: [`${C}/breadcrumb.tsx`, `${C}/date-range.tsx`, `${C}/avatar.tsx`, `${C}/flag.tsx`],
-    usedIn: 'the header, metrics, the profile drawer and segment tables',
+    summary: 'The metrics date picker, and profile identity.',
+    files: [`${C}/date-range.tsx`, `${C}/avatar.tsx`, `${C}/flag.tsx`],
+    usedIn: 'metrics, the profile drawer and segment tables',
     frame: 'page',
     render: () => <Navigation />,
   },

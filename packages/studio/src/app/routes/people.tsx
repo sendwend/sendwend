@@ -2,12 +2,11 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Breadcrumb } from '../../components/breadcrumb';
 import { Button } from '../../components/button';
 import { SearchInput } from '../../components/input/search-input';
 import { PersonItem, PersonRow } from '../../components/person-item';
 import { Select } from '../../components/select';
-import { PageChrome } from '../page-chrome';
+import { PageHeader } from '../page-header';
 import { Route as rootRoute } from './__root';
 import { collectSegments } from './segments';
 
@@ -17,8 +16,8 @@ const ALL = ':all';
 
 /**
  * Everyone the stats source knows, after Sendwend's console People page: a table from
- * `md` up, a compact list on a phone, a page at a time. Search and the segment filter sit under
- * the title, above the list. A row opens the person's page.
+ * `md` up, a compact list on a phone, a page at a time. Search and the segment filter sit at the
+ * title's right. A row opens the person's page.
  */
 function People() {
   const { config } = peopleRoute.useRouteContext();
@@ -61,42 +60,35 @@ function People() {
 
   return (
     <div className="flex-1">
-      <PageChrome breadcrumb={<Breadcrumb items={[{ label: t('nav.people') }]} />} />
-      <div className="p-6">
-        {/* The page title as Sendwend's console draws it. */}
-        <div className="mb-6">
-          <h1 className="text-2xl font-semibold tracking-tight">{t('people.title')}</h1>
-          <p className="mt-1 max-w-2xl text-sm text-secondary">
-            {config.stats?.people === undefined
-              ? t('people.noSource')
-              : t('people.description', { count: total, total: number(total) })}
-          </p>
-        </div>
-
-        {/* Here rather than in the header, as the console's People page has them: the search
-            and the segment filter read as part of the list they narrow. */}
-        <div className="mb-3 flex flex-col gap-2 sm:flex-row">
-          <SearchInput
-            size="md"
-            className="flex-1"
-            placeholder={t('people.searchPlaceholder')}
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setPage(0);
-            }}
-          />
-          <Select
-            className="sm:w-56"
-            options={segmentOptions}
-            value={segment}
-            onChange={(value) => {
-              setSegment(value);
-              setPage(0);
-            }}
-          />
-        </div>
-
+      <PageHeader
+        title={t('people.title')}
+        description={
+          config.stats?.people === undefined
+            ? t('people.noSource')
+            : t('people.description', { count: total, total: number(total) })
+        }
+      >
+        <SearchInput
+          className="sm:flex-1 lg:w-72 lg:flex-none"
+          placeholder={t('people.searchPlaceholder')}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setPage(0);
+          }}
+        />
+        <Select
+          size="sm"
+          className="sm:w-44"
+          options={segmentOptions}
+          value={segment}
+          onChange={(value) => {
+            setSegment(value);
+            setPage(0);
+          }}
+        />
+      </PageHeader>
+      <div className="px-6 pb-6">
         {config.stats?.people !== undefined && (
           <div className="min-w-0 overflow-hidden rounded-2xl border border-transparent bg-card ring-1 ring-edge">
             {people.length === 0 ? (

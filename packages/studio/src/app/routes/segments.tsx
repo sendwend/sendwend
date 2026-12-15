@@ -3,11 +3,10 @@ import { Outlet, createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConditionIR, WorkflowIR } from 'sendwend';
-import { Breadcrumb } from '../../components/breadcrumb';
+import { SearchInput } from '../../components/input/search-input';
 import { SegmentList } from '../../components/segment-list';
 import { displayName } from '../../utils/label';
-import { PageChrome } from '../page-chrome';
-import { PageSearch } from '../page-search';
+import { PageHeader } from '../page-header';
 import { Route as rootRoute } from './__root';
 
 /**
@@ -143,10 +142,15 @@ function Segments() {
   return (
     /* Nothing here scrolls: the shell's content column is the one scrollport. */
     <div className="flex-1">
-      <PageChrome breadcrumb={<Breadcrumb items={[{ label: t('nav.segments') }]} />} />
-      {/* Search sits at the header's right from md (PageSearch), above the list below it. */}
-      <PageSearch placeholder={t('segments.searchPlaceholder')} value={query} onChange={setQuery} />
-      <div className="px-6 pt-3 pb-6 md:pt-6">
+      <PageHeader title={t('segments.title')} description={t('segments.listDescription')}>
+        <SearchInput
+          className="sm:flex-1 lg:w-72 lg:flex-none"
+          placeholder={t('segments.searchPlaceholder')}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </PageHeader>
+      <div className="px-6 pb-6">
         {filtered.length === 0 ? (
           <div className="flex items-center justify-center py-24 text-sm text-muted">
             {t('segments.noMatches', { query: query.trim() })}
@@ -176,39 +180,13 @@ function SegmentDetail() {
   const { config } = segmentDetailRoute.useRouteContext();
   const { t } = useTranslation();
 
-  /* Switcher options: every segment the workflows reference, like the list page. */
-  const options = useMemo(() => {
-    const declared = new Map(config.segments.map((segment) => [segment.id, segment]));
-    const refs = collectSegments(Object.values(config.workflows), config.segments);
-    return refs.map((ref) => ({
-      value: ref.id,
-      label: displayName(declared.get(ref.id)?.meta?.name, ref.id),
-    }));
-  }, [config]);
-
-  /*
-   * The header is the root's: breadcrumb with the segment switcher as its
-   * leaf. No tab strip — there is exactly one view here, and a strip of one
-   * tab is a control that can never do anything. The breadcrumb still ends in
-   * the view's name, which is what keeps this page the same shape as the
-   * workflow detail page, where the tabs are real.
-   */
+  /* No tabs: there is exactly one view here, and a strip of one can never do anything. */
+  const declared = config.segments.find((segment) => segment.id === id);
   return (
     <div className="flex flex-1 flex-col">
-      <PageChrome
-        breadcrumb={
-          <Breadcrumb
-            items={[
-              { label: t('nav.segments'), to: '/segments' },
-              {
-                label: options.find((option) => option.value === id)?.label ?? id,
-                to: '/segments/$id',
-                params: { id },
-              },
-              { label: t('segments.tabs.overview') },
-            ]}
-          />
-        }
+      <PageHeader
+        parent={{ label: t('nav.segments'), to: '/segments' }}
+        title={displayName(declared?.meta?.name, id)}
       />
 
       <div className="flex flex-1 flex-col">

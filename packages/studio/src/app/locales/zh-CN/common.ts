@@ -63,6 +63,7 @@ export default {
     },
   },
   workflows: {
+    listDescription: '代码中定义了 {{count}} 个流程。点开可查看数据和流程图。',
     title: '流程',
     searchPlaceholder: '搜索流程…',
     noMatches: '没有匹配“{{query}}”的流程',
@@ -143,7 +144,7 @@ export default {
   },
   people: {
     title: '用户',
-    description: '数据源知道的所有用户，共 {{total}} 人。点开可查看完整资料。',
+    description: '共 {{total}} 人，点开可查看完整资料。',
     noSource: '未配置用户数据源：在 workflow.stats.ts 中添加 stats.people。',
     searchPlaceholder: '按姓名、邮箱或用户 ID 搜索',
     allSegments: '全部分群',

@@ -401,7 +401,7 @@
   }
 }
 
-.header-fill {
+@utility header-fill {
   background-color: color-mix(in oklab, var(--color-page) var(--header-fill), transparent);
   /* Frosted glass: what scrolls under it is blurred out rather than read through. */
   -webkit-backdrop-filter: saturate(180%) blur(20px);
@@ -412,7 +412,8 @@
 }
 
 @supports not (animation-timeline: scroll()) {
-  .header-fill {
+  .header-fill,
+  .md\:header-fill {
     --header-fill: 70%;
   }
 }

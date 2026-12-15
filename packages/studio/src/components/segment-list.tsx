@@ -48,10 +48,6 @@ export function SegmentList({ items, reports, onOpen }: SegmentListProps) {
 
   return (
     <div className="min-w-0 rounded-2xl border border-transparent bg-card ring-1 ring-edge">
-      <div className="border-b px-4 py-3 sm:px-5">
-        <h2 className="text-sm font-semibold">{t('segments.title')}</h2>
-        <p className="mt-0.5 text-sm text-secondary">{t('segments.listDescription')}</p>
-      </div>
       <ul className="divide-y">
         {items.map((item) => {
           const report = byId.get(item.id);

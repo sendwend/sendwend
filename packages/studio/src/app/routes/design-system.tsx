@@ -1,7 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, createRoute, notFound } from '@tanstack/react-router';
 import { useState } from 'react';
-import { Breadcrumb } from '../../components/breadcrumb';
 import { cn } from '../../utils/cn';
 import { AREAS, ENTRIES, type Entry, type Samples, entryOf } from '../design-system/catalog';
 import { FoundationsDrawer } from '../design-system/drawer';
@@ -14,7 +13,7 @@ import {
   useDesignSystem,
   useLightRoot,
 } from '../design-system/state';
-import { PageChrome } from '../page-chrome';
+import { PageHeader } from '../page-header';
 import { Route as rootRoute } from './__root';
 
 /**
@@ -47,18 +46,14 @@ function Layout() {
 /** The guide: a card per piece of the studio, each opening the page that renders it alone. */
 function Index() {
   return (
-    <main className="mx-auto max-w-7xl px-4 pt-10 pb-24 sm:px-6">
-      <PageChrome breadcrumb={<Breadcrumb items={[{ label: 'Design system' }]} />} />
-      <h1 className="text-3xl font-semibold">Design system</h1>
-      <p className="mt-3 max-w-3xl text-secondary">
-        Each card opens one piece of the studio on its own page, rendered by the real component with
-        this project&apos;s data, to debug its visuals in isolation. Foundations (theme, accent,
-        color, type, spacing, motion, icons and the grid) are in the drawer behind the button at the
-        bottom right, on every page here.
-      </p>
-      <div className="mt-4 space-y-12">
+    <div className="flex-1">
+      <PageHeader
+        title="Design system"
+        description="Each card opens one piece of the studio on its own page, rendered by the real component with this project's data. Foundations (theme, accent, color, type, spacing, motion, icons and the grid) are behind the button at the bottom right, on every page here."
+      />
+      <div className="max-w-7xl space-y-12 px-6 pb-24">
         {AREAS.map((area) => (
-          <section key={area} aria-labelledby={`area-${area}`} className="pt-8">
+          <section key={area} aria-labelledby={`area-${area}`} className="pt-2">
             <h2 id={`area-${area}`} className="text-xl font-semibold">
               {area}
             </h2>
@@ -82,14 +77,14 @@ function Index() {
           </section>
         ))}
       </div>
-    </main>
+    </div>
   );
 }
 
 const FRAME: Record<Entry['frame'], string> = {
-  page: 'mx-auto max-w-7xl px-4 py-12 sm:px-6',
-  half: 'mx-auto grid max-w-7xl grid-cols-1 gap-5 px-4 py-12 sm:px-6 lg:grid-cols-2',
-  article: 'mx-auto max-w-3xl px-4 py-12 sm:px-6',
+  page: 'max-w-7xl px-4 py-12 sm:px-6',
+  half: 'grid max-w-7xl grid-cols-1 gap-5 px-4 py-12 sm:px-6 lg:grid-cols-2',
+  article: 'max-w-3xl px-4 py-12 sm:px-6',
   bleed: 'py-12',
 };
 
@@ -119,21 +114,10 @@ function EntryPage() {
   const themes = mode === 'both' ? [false, true] : [mode === 'dark'];
 
   return (
-    <main>
-      <PageChrome
-        breadcrumb={
-          <Breadcrumb
-            items={[
-              { label: 'Design system', to: '/design-system' },
-              { label: entry.area },
-              { label: entry.title },
-            ]}
-          />
-        }
-      />
-      <header className="mx-auto max-w-7xl px-4 pt-8 pb-6 sm:px-6">
-        <h1 className="text-2xl font-semibold">{entry.title}</h1>
-        <ul className="mt-2 space-y-0.5">
+    <div className="flex-1">
+      <PageHeader parent={{ label: 'Design system', to: '/design-system' }} title={entry.title} />
+      <div className="px-6 pt-1 pb-6">
+        <ul className="space-y-0.5">
           {entry.files.map((file) => (
             <li key={file}>
               <code className="font-mono text-xs break-all text-secondary">{file}</code>
@@ -141,11 +125,11 @@ function EntryPage() {
           ))}
         </ul>
         <p className="mt-2 text-sm text-secondary">Used in: {entry.usedIn}</p>
-      </header>
+      </div>
       {themes.map((dark) => (
         <Theme key={String(dark)} dark={dark} className="border-t">
           {mode === 'both' && (
-            <div className="mx-auto max-w-7xl px-4 pt-4 text-xs font-medium text-secondary uppercase sm:px-6">
+            <div className="max-w-7xl px-4 pt-4 text-xs font-medium text-secondary uppercase sm:px-6">
               {dark ? 'Dark' : 'Light'}
             </div>
           )}
@@ -154,7 +138,7 @@ function EntryPage() {
           </div>
         </Theme>
       ))}
-    </main>
+    </div>
   );
 }
 

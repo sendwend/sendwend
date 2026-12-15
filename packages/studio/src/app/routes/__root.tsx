@@ -2,17 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import type { i18n as I18n } from 'i18next';
-import {
-  Home,
-  LayoutTemplate,
-  Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Settings,
-  Shapes,
-  Users,
-  Workflow,
-} from 'lucide-react';
+import { Home, LayoutTemplate, Menu, Settings, Shapes, Users, Workflow } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { superellipse } from '../../components/corner-shape';
@@ -21,15 +11,12 @@ import { Brand } from '../../components/logo';
 import { NavDrawer } from '../../components/nav-drawer';
 import type { ResolvedStudioConfig, StudioError } from '../../config';
 import { ToastProvider } from '../integrations/toast/toast-provider';
-import { PageChromeProvider, useChromeSlotRef } from '../page-chrome';
+import { PageChromeProvider, useBarSlotRef } from '../page-chrome';
 
 /**
- * Shell: one full-height sidebar down the left, carrying the brand at its top,
- * and one header across the top of everything to its right. The header is the
- * only bar: sidebar toggle, then a breadcrumb saying where you are, an optional
- * centred title, and the view's actions on the right. Views fill it through
- * PageChrome rather than drawing bars of their own, so every page reads the
- * same way and the toggle is reachable whether the rail is open or shut.
+ * Shell: one full-height sidebar down the left, carrying the brand and its own collapse button,
+ * and the page to its right. No bar runs across the top: every page draws one title row
+ * (PageHeader), so they all read the same way. Only a phone has a bar, for the menu button.
  *
  * Routes are defined in code rather than by file convention. The studio ships
  * inside a package, so a file-based `routeTree.gen.ts` would have to be written
@@ -74,78 +61,27 @@ function RootLayout() {
 }
 
 /**
- * The header's three tracks: [toggle + breadcrumb] [title] [actions]. Equal
- * outer tracks keep the title dead-centre while space allows and squeeze the
- * sides — never overlap them — when it does not.
+ * The phone's bar: the menu button, then the page's title. From `md` up there is none: the sidebar
+ * is there to navigate with, and each page titles itself (PageHeader). z-20 rather than higher so a
+ * drawer's scrim (also z-20, and later in the tree) dims it.
  */
-function Header({
-  collapsed,
-  onToggle,
-  onOpenNav,
-}: {
-  collapsed: boolean;
-  onToggle: () => void;
-  /** Below `md` there is no rail to collapse; the same slot opens the drawer. */
-  onOpenNav: () => void;
-}) {
+function Bar({ onOpenNav }: { onOpenNav: () => void }) {
   const { t } = useTranslation();
-  const breadcrumbRef = useChromeSlotRef('breadcrumb');
-  const titleRef = useChromeSlotRef('title');
-  const actionsRef = useChromeSlotRef('actions');
-
-  /*
-   * Sticky rather than a fixed row above the scroller — see Shell for why the
-   * whole column scrolls. It is the *only* thing that pins: search rows and
-   * table heads used to stack under it and the result read as three bars of
-   * chrome, so they scroll away now and the header alone stays. z-20 rather
-   * than higher so a drawer's scrim (also z-20, and later in the tree) dims it.
-   */
+  const titleRef = useBarSlotRef();
   return (
-    <header className="header-fill sticky top-0 z-20 grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4">
-      <div className="flex min-w-0 items-center gap-3">
-        {/*
-          Two buttons in one slot rather than one button with two behaviours:
-          the icon, the label and the action all differ, and exactly one is
-          rendered at any width, so the breadcrumb never shifts. Deciding in JS
-          would mean measuring the viewport to draw a button.
-        */}
-        {/* Its own label rather than the rail's: this opens a drawer over the
-            page, it does not widen anything. */}
-        <button
-          type="button"
-          onClick={onOpenNav}
-          aria-label={t('nav.menu')}
-          title={t('nav.menu')}
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-primary md:hidden"
-          style={superellipse}
-        >
-          <Menu className="size-4" strokeWidth={2} />
-        </button>
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-label={t(collapsed ? 'nav.expand' : 'nav.collapse')}
-          title={t(collapsed ? 'nav.expand' : 'nav.collapse')}
-          className="hidden size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-primary md:flex"
-          style={superellipse}
-        >
-          {collapsed ? (
-            <PanelLeftOpen className="size-4" strokeWidth={2} />
-          ) : (
-            <PanelLeftClose className="size-4" strokeWidth={2} />
-          )}
-        </button>
-        <div ref={breadcrumbRef} className="flex min-w-0 items-center" />
-      </div>
-      {/*
-        Never hidden when empty. display:none takes the title out of the grid,
-        and the actions div then auto-places into this auto-sized track instead
-        of the right-hand one — the actions end up hugging the breadcrumb. Empty,
-        the auto track is 0px, which is all "hidden" would have bought.
-      */}
-      <div ref={titleRef} className="text-sm font-semibold" />
-      <div ref={actionsRef} className="flex items-center justify-end gap-2" />
-    </header>
+    <div className="sticky top-0 z-20 flex h-14 shrink-0 header-fill items-center gap-3 px-4 md:hidden">
+      <button
+        type="button"
+        onClick={onOpenNav}
+        aria-label={t('nav.menu')}
+        title={t('nav.menu')}
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-primary"
+        style={superellipse}
+      >
+        <Menu className="size-4" strokeWidth={2} />
+      </button>
+      <div ref={titleRef} className="min-w-0 flex-1" />
+    </div>
   );
 }
 
@@ -240,7 +176,10 @@ function Shell() {
           collapsed ? 'w-16' : 'w-64'
         )}
       >
-        <Brand collapsed={collapsed} />
+        <Brand
+          collapsed={collapsed}
+          toggle={{ label: t(collapsed ? 'nav.expand' : 'nav.collapse'), onClick: toggle }}
+        />
 
         <nav className="flex flex-col gap-0.5 px-3">{NAV.map(railLink)}</nav>
 
@@ -258,15 +197,15 @@ function Shell() {
         Views must therefore not scroll internally — the canvas is the one
         exception, and it says so at its own root.
       */}
-      <div className="min-w-0 flex-1 overflow-y-auto bg-page">
-        <Header collapsed={collapsed} onToggle={toggle} onOpenNav={() => setNavOpen(true)} />
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-page">
+        <Bar onOpenNav={() => setNavOpen(true)} />
         {/*
           A short page still has to fill the viewport: empty states centre in
           it and the preview stages paint their dot grid across it. The
           percentage resolves because the scrollport's own height is definite,
           and a long page simply outgrows the minimum.
         */}
-        <main className="flex min-h-[calc(100%-3.5rem)] min-w-0 flex-col">
+        <main className="flex min-w-0 flex-1 flex-col">
           {config.error !== undefined ? <ProjectError error={config.error} /> : <Outlet />}
         </main>
       </div>
