@@ -5,6 +5,7 @@ import type { EmailMessage } from '../src/email-sender';
 import { isUnanswered } from '../src/engine/retry';
 import * as resend from '../src/resend/index';
 import * as cloudflareEmail from '../src/transports/cloudflare-email';
+import * as transports from '../src/transports/index';
 import { ResendSendError, emailTransport } from '../src/transports/resend';
 import * as ses from '../src/transports/ses';
 
@@ -50,9 +51,11 @@ describe('emailTransport, chosen by import path', () => {
     ).toBe(3);
   });
 
-  test('the transport alone, for another platform, is the same function', () => {
+  test('sendwend/transports carries each one alone, named by provider', () => {
+    expect(transports.sesEmailTransport).toBe(aws.emailTransport);
+    expect(transports.cloudflareEmailTransport).toBe(cloudflare.emailTransport);
+    expect(transports.resendEmailTransport).toBe(resend.emailTransport);
     expect(ses.emailTransport).toBe(aws.emailTransport);
-    expect(cloudflareEmail.emailTransport).toBe(cloudflare.emailTransport);
   });
 });
 

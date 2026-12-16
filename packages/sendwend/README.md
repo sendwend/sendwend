@@ -851,19 +851,28 @@ An email step refuses to send when the profile has no `email`.
 
 #### Email across platforms
 
-The provider does not have to match the platform. Because `sendwend/cloudflare` and
-`sendwend/aws` also carry their host, the other platform imports the transport alone, under the
-same name `emailTransport`:
+The provider does not have to match the platform. `sendwend/cloudflare` and `sendwend/aws` also
+carry their platform's host, so a host on the other platform imports the transport alone from
+`sendwend/transports`, where each one is named by its provider:
 
-| Host               | Provider                | Import                                 |
-| ------------------ | ----------------------- | -------------------------------------- |
-| Cloudflare Worker  | Amazon SES              | `sendwend/transports/ses`              |
-| Node or AWS Lambda | Cloudflare Email (REST) | `sendwend/transports/cloudflare-email` |
-| Any                | Resend                  | `sendwend/resend`                      |
+```ts
+import {
+  cloudflareEmailTransport,
+  resendEmailTransport,
+  sesEmailTransport,
+} from 'sendwend/transports';
+```
 
-`sendwend/cloudflare` loads `cloudflare:workers`, so it cannot be imported outside a Worker.
-`sendwend/aws` loads the Lambda host and its optional peer dependencies, which a Worker does
-not need. The transports alone load neither.
+| Host               | Provider                | Call                                                |
+| ------------------ | ----------------------- | --------------------------------------------------- |
+| Cloudflare Worker  | Amazon SES              | `sesEmailTransport({ region, credentials })`        |
+| Node or AWS Lambda | Cloudflare Email (REST) | `cloudflareEmailTransport({ accountId, apiToken })` |
+
+Each is the same function as `emailTransport` on its provider's own path, with the same
+options and delivery behaviour. `sendwend/cloudflare` loads `cloudflare:workers`, so it cannot
+be imported outside a Worker; `sendwend/aws` loads the Lambda host and its optional peer
+dependencies, which a Worker does not need. `sendwend/transports` loads neither. Resend needs
+none of this: `sendwend/resend` runs everywhere.
 
 A Worker that sends through SES. It has no execution role, so the credentials come from its
 env (Worker secrets):
@@ -872,7 +881,7 @@ env (Worker secrets):
 // src/index.ts (Cloudflare Worker)
 import { type JourneyEnv, journeyWorker } from 'sendwend/cloudflare';
 import { postgresJsStore } from 'sendwend/postgres-js';
-import { emailTransport } from 'sendwend/transports/ses';
+import { sesEmailTransport } from 'sendwend/transports';
 import config from '../workflow.config';
 
 interface Env extends JourneyEnv {
@@ -885,7 +894,7 @@ const journeys = journeyWorker<Env>({
   config,
   store: (env, database) => postgresJsStore(env.HYPERDRIVE.connectionString, database),
   email: (env) =>
-    emailTransport({
+    sesEmailTransport({
       region: 'eu-west-1',
       credentials: {
         accessKeyId: env.AWS_ACCESS_KEY_ID,
@@ -902,7 +911,7 @@ the account:
 // src/aws.ts (AWS Lambda)
 import { journeyLambda } from 'sendwend/aws';
 import { postgresJsStore } from 'sendwend/postgres-js';
-import { emailTransport } from 'sendwend/transports/cloudflare-email';
+import { cloudflareEmailTransport } from 'sendwend/transports';
 import config from '../workflow.config';
 import { env } from './env.aws';
 
@@ -910,7 +919,8 @@ const journeys = journeyLambda({
   config,
   env,
   store: (env, database) => postgresJsStore(env.DATABASE_URL, database),
-  email: (env) => emailTransport({ accountId: env.CF_ACCOUNT_ID, apiToken: env.CF_EMAIL_TOKEN }),
+  email: (env) =>
+    cloudflareEmailTransport({ accountId: env.CF_ACCOUNT_ID, apiToken: env.CF_EMAIL_TOKEN }),
 });
 
 export const handler = journeys.handler;
