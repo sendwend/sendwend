@@ -2,6 +2,7 @@ import { createRoute, useNavigate } from '@tanstack/react-router';
 import { LayoutGrid, LayoutTemplate, List, type LucideIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { TEMPLATE_ICON } from '../../components/channel-icon';
 import { EmailList } from '../../components/email-list';
 import { IconSwitch } from '../../components/icon-switch';
 import { SearchInput } from '../../components/input/search-input';
@@ -13,12 +14,7 @@ import { type Props, lookupTemplate } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
-import {
-  TEMPLATE_TYPES,
-  TEMPLATE_TYPE_ICON,
-  TemplateCards,
-  templateItems,
-} from '../template-cards';
+import { TEMPLATE_TYPES, TemplateCards, templateItems } from '../template-cards';
 import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
 
@@ -55,7 +51,7 @@ function EmailsIndex() {
       ...TEMPLATE_TYPES.filter((channel) => present.has(channel)).map((channel) => ({
         value: channel,
         label: t(`emails.types.${channel}`),
-        icon: TEMPLATE_TYPE_ICON[channel],
+        icon: TEMPLATE_ICON[channel],
       })),
     ];
   }, [items, t]);
@@ -67,7 +63,7 @@ function EmailsIndex() {
       (type === ALL_TYPES || item.type === type) && matches(item.key, item.name, item.description)
   );
 
-  const open = (key: string, channel: string | undefined) =>
+  const open = (key: string, channel: string) =>
     void navigate({ to: '/templates/$key', params: { key }, search: { channel } });
 
   if (items.length === 0) {
@@ -95,7 +91,13 @@ function EmailsIndex() {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <Select className="sm:w-56" options={typeOptions} value={type} onChange={setType} />
+        <Select
+          className="sm:w-56"
+          aria-label={t('emails.typeFilter')}
+          options={typeOptions}
+          value={type}
+          onChange={setType}
+        />
         <IconSwitch
           size="md"
           className="max-sm:self-end"

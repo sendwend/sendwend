@@ -1,8 +1,9 @@
 import { clsx } from 'clsx';
-import { Bell, Mail, MessageCircle, MessagesSquare } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { displayName } from '../utils/label';
+import type { TemplateChannel } from '../utils/template-content';
 import { Badge } from './badge';
+import { TEMPLATE_ICON } from './channel-icon';
 import { superellipse } from './corner-shape';
 
 /**
@@ -13,8 +14,10 @@ import { superellipse } from './corner-shape';
 export interface EmailListItem {
   /** Wire key: how workflows reference the template. Identity, not a label. */
   key: string;
-  /** Channel from the referencing IR node; picks the row icon. */
-  channel?: string;
+  /** Channel from the referencing IR node. */
+  channel: string;
+  /** The registry it is in; picks the row icon. */
+  type: TemplateChannel;
   /** Human label from the registered module; the list shows this. */
   name?: string;
   description?: string;
@@ -25,7 +28,7 @@ export interface EmailListItem {
 export interface EmailListProps {
   items: EmailListItem[];
   /** The channel says which registry: one key can name an email and a push. */
-  onOpen: (key: string, channel: string | undefined) => void;
+  onOpen: (key: string, channel: string) => void;
 }
 
 /*
@@ -36,19 +39,6 @@ export interface EmailListProps {
 const HEAD_CELL = 'border-border border-b py-3 first:rounded-tl-2xl last:rounded-tr-2xl';
 /* The row carries the border below md, so the cells drop theirs there. */
 const CELL = 'border-border border-b py-4 max-md:border-b-0 max-md:px-3';
-
-/* The template channels, each with its glyph — the same ones `channel-icon.ts` hands the analytics views. */
-function RowIcon({ channel }: { channel: string | undefined }) {
-  const Icon =
-    channel === 'push'
-      ? Bell
-      : channel === 'discord'
-        ? MessageCircle
-        : channel === 'slack'
-          ? MessagesSquare
-          : Mail;
-  return <Icon className="mt-0.5 size-4 shrink-0 text-muted" strokeWidth={2} />;
-}
 
 export function EmailList({ items, onOpen }: EmailListProps) {
   const { t } = useTranslation();
@@ -71,65 +61,72 @@ export function EmailList({ items, onOpen }: EmailListProps) {
           </tr>
         </thead>
         <tbody className="max-md:block">
-          {items.map((item) => (
-            <tr
-              key={`${item.channel ?? ''}:${item.key}`}
-              onClick={() => onOpen(item.key, item.channel)}
-              /*
-               * On desktop the hover fill lives on the cells, not the row: a
-               * row box paints its background underneath them, where no cell
-               * radius reaches it, so the last row would poke square grey
-               * corners out of the unclipped card. Below md the row is an
-               * ordinary grid box and takes both itself.
-               */
-              className={clsx(
-                'cursor-pointer align-top [&>td]:transition-colors',
-                /* Below md the row leaves table layout and becomes the card's
-                   own grid, so the fill and the radius live on it there. */
-                'max-md:grid max-md:grid-cols-6 max-md:border-b max-md:px-3',
-                'border-border max-md:first:rounded-t-2xl max-md:last:rounded-b-2xl',
-                'max-md:last:border-b-0 max-md:hover:bg-hover',
-                'last:[&>td]:border-b-0 md:hover:[&>td]:bg-hover',
-                'md:last:[&>td:first-child]:rounded-bl-2xl',
-                'md:last:[&>td:last-child]:rounded-br-2xl'
-              )}
-              style={superellipse}
-            >
-              <td
-                className={clsx(CELL, 'px-6 max-md:order-1 max-md:col-span-6 max-md:pb-2')}
-                style={superellipse}
-              >
-                <div className="flex items-start gap-3">
-                  <RowIcon channel={item.channel} />
-                  <div className="min-w-0">
-                    <div
-                      className={clsx(
-                        'font-medium',
-                        item.name === undefined ? 'text-muted italic' : 'text-primary'
-                      )}
-                    >
-                      {displayName(item.name, t('common.untitled'))}
-                    </div>
-                    {item.description !== undefined && (
-                      <p className="mt-1 truncate text-sm text-muted">{item.description}</p>
-                    )}
-                  </div>
-                </div>
-              </td>
-
-              <td
+          {items.map((item) => {
+            const Icon = TEMPLATE_ICON[item.type];
+            return (
+              <tr
+                key={`${item.channel}:${item.key}`}
+                onClick={() => onOpen(item.key, item.channel)}
+                /*
+                 * On desktop the hover fill lives on the cells, not the row: a
+                 * row box paints its background underneath them, where no cell
+                 * radius reaches it, so the last row would poke square grey
+                 * corners out of the unclipped card. Below md the row is an
+                 * ordinary grid box and takes both itself.
+                 */
                 className={clsx(
-                  CELL,
-                  'px-3 max-md:order-3 max-md:col-span-6 max-md:pt-0 max-md:pb-4'
+                  'cursor-pointer align-top [&>td]:transition-colors',
+                  /* Below md the row leaves table layout and becomes the card's
+                   own grid, so the fill and the radius live on it there. */
+                  'max-md:grid max-md:grid-cols-6 max-md:border-b max-md:px-3',
+                  'border-border max-md:first:rounded-t-2xl max-md:last:rounded-b-2xl',
+                  'max-md:last:border-b-0 max-md:hover:bg-hover',
+                  'last:[&>td]:border-b-0 md:hover:[&>td]:bg-hover',
+                  'md:last:[&>td:first-child]:rounded-bl-2xl',
+                  'md:last:[&>td:last-child]:rounded-br-2xl'
                 )}
                 style={superellipse}
               >
-                <Badge tone={item.registered ? 'green' : 'amber'}>
-                  {item.registered ? t('emails.ready') : t('emails.noContent')}
-                </Badge>
-              </td>
-            </tr>
-          ))}
+                <td
+                  className={clsx(CELL, 'px-6 max-md:order-1 max-md:col-span-6 max-md:pb-2')}
+                  style={superellipse}
+                >
+                  <div className="flex items-start gap-3">
+                    <Icon
+                      className="mt-0.5 size-4 shrink-0 text-muted"
+                      strokeWidth={2}
+                      aria-hidden
+                    />
+                    <div className="min-w-0">
+                      <div
+                        className={clsx(
+                          'font-medium',
+                          item.name === undefined ? 'text-muted italic' : 'text-primary'
+                        )}
+                      >
+                        {displayName(item.name, t('common.untitled'))}
+                      </div>
+                      {item.description !== undefined && (
+                        <p className="mt-1 truncate text-sm text-muted">{item.description}</p>
+                      )}
+                    </div>
+                  </div>
+                </td>
+
+                <td
+                  className={clsx(
+                    CELL,
+                    'px-3 max-md:order-3 max-md:col-span-6 max-md:pt-0 max-md:pb-4'
+                  )}
+                  style={superellipse}
+                >
+                  <Badge tone={item.registered ? 'green' : 'amber'}>
+                    {item.registered ? t('emails.ready') : t('emails.noContent')}
+                  </Badge>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>

@@ -1,4 +1,5 @@
 import {
+  Bell,
   Bot,
   Globe,
   type LucideIcon,
@@ -11,6 +12,7 @@ import {
   Webhook,
 } from 'lucide-react';
 import type { MetricChannel } from '../config';
+import type { TemplateChannel } from '../utils/template-content';
 
 /**
  * One glyph per delivery channel, shared by the chart cards, the channel
@@ -30,6 +32,14 @@ export const CHANNEL_ICON: Record<MetricChannel, LucideIcon> = {
   discord: MessageCircle,
   sms: MessageSquareText,
   webhook: Webhook,
+};
+
+/** The same for a template, where a push is one thing whatever it lands on. */
+export const TEMPLATE_ICON: Record<TemplateChannel, LucideIcon> = {
+  email: CHANNEL_ICON.email,
+  push: Bell,
+  slack: CHANNEL_ICON.slack,
+  discord: CHANNEL_ICON.discord,
 };
 
 /** Stand-in for "every channel": still a send, just not one transport. */

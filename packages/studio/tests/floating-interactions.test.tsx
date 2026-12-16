@@ -2,17 +2,17 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DateRangePicker } from '../src/components/date-range';
-import { Dropdown } from '../src/components/dropdown';
 import { Menu } from '../src/components/menu';
 import { Modal } from '../src/components/modal';
+import { Select } from '../src/components/select';
 
 afterEach(cleanup);
 
-it('opens a dropdown, selects an option and dismisses with Escape', async () => {
-  function Select() {
+it('opens a select, selects an option and dismisses with Escape', async () => {
+  function Period() {
     const [value, setValue] = useState('daily');
     return (
-      <Dropdown
+      <Select
         value={value}
         onChange={setValue}
         options={[
@@ -22,7 +22,7 @@ it('opens a dropdown, selects an option and dismisses with Escape', async () => 
       />
     );
   }
-  render(<Select />);
+  render(<Period />);
   fireEvent.click(screen.getByRole('combobox'));
   fireEvent.click(await screen.findByRole('option', { name: 'Weekly' }));
   expect(screen.getByRole('combobox').textContent).toContain('Weekly');

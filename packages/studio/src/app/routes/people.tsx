@@ -81,6 +81,7 @@ function People() {
         />
         <Select
           className="sm:w-56"
+          aria-label={t('people.segmentFilter')}
           options={segmentOptions}
           value={segment}
           onChange={(value) => {

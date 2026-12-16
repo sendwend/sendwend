@@ -373,8 +373,8 @@ export interface SearchAnswer {
 }
 
 /**
- * Where runtime numbers come from. Without one the studio renders the reports
- * view in demo mode and says so — it never passes mock data off as real.
+ * Where runtime numbers come from. Without one the studio shows what the code
+ * defines and says the numbers are not configured: it never makes any up.
  */
 export interface StatsSource {
   /** Totals per workflow. */
