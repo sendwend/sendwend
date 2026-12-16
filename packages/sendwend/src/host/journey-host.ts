@@ -62,8 +62,8 @@ export interface JourneyHostOptions<Env extends JourneyEnv> {
   /**
    * Where journey emails go: a transport built from the validated env — `emailTransport(...)`
    * from `sendwend/aws` (SES), `sendwend/cloudflare` (Cloudflare Email) or `sendwend/resend`
-   * (Resend), or your own. Which one is independent of where the workflow
-   * runs. Without it the email channel fails its sends, saying so.
+   * (Resend), a provider-named one from `sendwend/transports` for a provider on another
+   * platform, or your own. Which one is independent of where the workflow runs. Without it the email channel fails its sends, saying so.
    */
   email?: (env: Env) => EmailTransport;
   /**

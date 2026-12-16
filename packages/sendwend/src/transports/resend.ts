@@ -3,8 +3,8 @@ import type { EmailMessage, EmailTransport } from '../email-sender';
 import { awaitAnswer, isRetryableStatus } from '../engine/retry';
 
 /**
- * `emailTransport` from `sendwend/resend` (also `resendEmailTransport` from `sendwend/transports`) — email through
- * Resend's REST API (`POST /emails`) over plain `fetch`, so the same transport runs in a Worker,
+ * `emailTransport` from `sendwend/resend` (also `resendEmailTransport` from `sendwend/transports`)
+ * — email through Resend's REST API (`POST /emails`) over plain `fetch`, so the same transport runs in a Worker,
  * a Lambda and Node. Nothing here loads the Resend SDK.
  *
  * Unlike SES and Cloudflare Email, Resend de-duplicates: the copy's `idempotencyKey` goes along

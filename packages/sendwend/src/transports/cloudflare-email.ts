@@ -5,8 +5,8 @@ import type { EmailAddress } from '../template-rules';
 
 /**
  * `emailTransport` from `sendwend/cloudflare` (`cloudflareEmailTransport` from
- * `sendwend/transports`, for its REST API from Node or a Lambda) — Cloudflare Email Service, through the
- * Worker's `send_email` binding or, from anywhere else (a Lambda), its REST API. Both take the
+ * `sendwend/transports`, for its REST API from Node or a Lambda) — Cloudflare Email Service,
+ * through the Worker's `send_email` binding or, from anywhere else (a Lambda), its REST API. Both take the
  * same finished email; only the call and the way each reports a failure differ.
  */
 
