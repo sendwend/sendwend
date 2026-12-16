@@ -59,9 +59,9 @@ export class JourneyQueueError extends Error {
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
 /**
- * Splits bodies into chunks of at most `maxCount` entries and `maxBytes` bytes in total (each entry
- * counted as its serialized size plus `overhead`). An entry larger than `maxBytes` on its own gets
- * a chunk to itself, so the platform reports its size limit rather than this code hiding it.
+ * Splits items into chunks of at most `maxCount` entries and `maxBytes` bytes in total (each item
+ * counted by `size`). An item larger than `maxBytes` on its own gets a chunk to itself, so the
+ * platform reports its size limit rather than this code hiding it.
  */
 function chunkBySize<T>(
   items: readonly T[],
@@ -203,15 +203,20 @@ function sqsEnvironmentCredentials(): SigV4Credentials {
   };
 }
 
-/** SQS `SendMessageBatch` limits: 10 entries and 1 MiB of message bodies per call. */
+/**
+ * SQS `SendMessageBatch` limits: 10 entries per call, and the message bodies together within the
+ * payload limit. AWS raised that limit from 256 KiB to 1 MiB, but not every region or endpoint
+ * (China regions, LocalStack) has followed, and an oversized batch fails the whole call, so chunks
+ * stay within 256 KiB everywhere; a single larger message still goes alone in its own call.
+ */
 const SQS_BATCH_MAX_ENTRIES = 10;
-const SQS_BATCH_MAX_BYTES = 1_048_576;
+const SQS_BATCH_MAX_BYTES = 262_144;
 
 /**
  * Builds a zero-dependency `QueueSend` transport over Amazon SQS (`SendMessage` JSON protocol,
  * SigV4 over WebCrypto). Works in AWS Lambda, Node and Cloudflare Workers without `@aws-sdk/client-sqs`.
  * Several batches go out through `SendMessageBatch`, split into calls of at most 10 entries and
- * 1 MiB; an entry SQS refuses fails the call with a `JourneyQueueError` naming what was not sent.
+ * 256 KiB; an entry SQS refuses fails the call with a `JourneyQueueError` naming what was not sent.
  */
 export function sqsQueue(options: SqsQueueOptions): BatchQueueSend {
   const endpoint = (options.endpoint ?? new URL(options.queueUrl).origin).replace(/\/$/, '');
