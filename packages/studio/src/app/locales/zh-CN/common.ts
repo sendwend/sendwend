@@ -130,6 +130,7 @@ export default {
     },
   },
   people: {
+    segmentFilter: '分群',
     title: '用户',
     description: '共 {{total}} 人，点开可查看完整资料。',
     noSource: '未配置用户数据源：在 workflow.stats.ts 里加上 people 函数。',
@@ -271,6 +272,7 @@ export default {
     },
   },
   emails: {
+    typeFilter: '模板类型',
     title: '模板',
     searchPlaceholder: '搜索模板…',
     listDescription: 'workflows 引用的所有模板，共 {{count}} 个。点开可预览。',

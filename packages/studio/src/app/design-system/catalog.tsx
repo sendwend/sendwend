@@ -1,8 +1,8 @@
-import { Bell, Mail, MessageCircle } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { Avatar } from '../../components/avatar';
 import { Button, type Size } from '../../components/button';
+import { TEMPLATE_ICON } from '../../components/channel-icon';
 import { DateRangePicker, lastDays } from '../../components/date-range';
 import { DiscordPreview } from '../../components/discord-preview';
 import { EmailList } from '../../components/email-list';
@@ -134,16 +134,18 @@ function Buttons() {
 }
 
 const CHANNELS = [
-  { value: 'email', label: 'Email', icon: Mail },
-  { value: 'push', label: 'Push', icon: Bell },
-  { value: 'slack', label: 'Slack', icon: MessageCircle },
+  { value: 'email', label: 'Email', icon: TEMPLATE_ICON.email },
+  { value: 'push', label: 'Push', icon: TEMPLATE_ICON.push },
+  { value: 'slack', label: 'Slack', icon: TEMPLATE_ICON.slack },
 ];
 
 function Fields() {
   const [channel, setChannel] = useState('email');
   const [period, setPeriod] = useState('week');
+  /* The menus open inside the sample, so they take its theme and not the page's. */
+  const [sample, setSample] = useState<HTMLElement | null>(null);
   return (
-    <div className="grid max-w-3xl grid-cols-1 gap-8 sm:grid-cols-2">
+    <div ref={setSample} className="grid max-w-3xl grid-cols-1 gap-8 sm:grid-cols-2">
       <Specimen title="Input">
         <div className="space-y-3">
           {SIZES.map((size) => (
@@ -158,6 +160,7 @@ function Fields() {
         </Specimen>
         <Specimen title="Select">
           <Select
+            portalRoot={sample}
             value={period}
             onChange={setPeriod}
             options={[
@@ -168,7 +171,13 @@ function Fields() {
           />
         </Specimen>
         <Specimen title="Select, small, with icons">
-          <Select size="sm" value={channel} options={CHANNELS} onChange={setChannel} />
+          <Select
+            size="sm"
+            portalRoot={sample}
+            value={channel}
+            options={CHANNELS}
+            onChange={setChannel}
+          />
         </Specimen>
         <Specimen title="Textarea">
           <Textarea placeholder="Describe the workflow" rows={3} />

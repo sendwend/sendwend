@@ -91,7 +91,13 @@ function EmailsIndex() {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <Select className="sm:w-56" options={typeOptions} value={type} onChange={setType} />
+        <Select
+          className="sm:w-56"
+          aria-label={t('emails.typeFilter')}
+          options={typeOptions}
+          value={type}
+          onChange={setType}
+        />
         <IconSwitch
           size="md"
           className="max-sm:self-end"

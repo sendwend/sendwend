@@ -132,6 +132,7 @@ export default {
     },
   },
   people: {
+    segmentFilter: 'Segment',
     title: 'People',
     description: '{{total}} people. Open one for their full profile.',
     description_one: '{{total}} person. Open them for their full profile.',
@@ -276,6 +277,7 @@ export default {
     },
   },
   emails: {
+    typeFilter: 'Template type',
     title: 'Templates',
     searchPlaceholder: 'Search templates…',
     listDescription:
