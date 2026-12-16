@@ -10,7 +10,14 @@
     "jsx": "react-jsx",
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "strict": true
+    "strict": true,
+    "allowImportingTsExtensions": true
   },
-  "include": ["src", "workflow.config.ts", "../../packages/sendwend/src/cloudflare/workers.d.ts"]
+  "include": [
+    "src",
+    "workflow.config.ts",
+    "cloudflare.config.ts",
+    "vite.config.ts",
+    "../../packages/sendwend/src/cloudflare/workers.d.ts"
+  ]
 }

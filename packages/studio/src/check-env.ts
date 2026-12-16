@@ -11,16 +11,21 @@ import {
 import { runnerImport } from 'vite';
 import * as z from 'zod/mini';
 import type * as core from 'zod/v4/core';
+import {
+  CLOUDFLARE_CONFIG_FILE,
+  findCloudflareConfig,
+  parseDevVars,
+  readCloudflareConfig,
+} from './cloudflare-config';
 import { findConfig } from './server';
-import { parseDevVars, readWranglerConfig } from './wrangler';
 
 /**
  * `sendwend check-env` — CI and local preflight check for required environment variables (S3).
  *
  * Derives built-in required variables from `workflow.config.ts` (`requiredEnv`), merges any
  * app-specific Zod `envSchema` (`--env`), and verifies them either against a Cloudflare Worker's
- * `wrangler` config + deployed secrets (`wrangler secret list`) or against local `.dev.vars` +
- * `process.env` (`--local`).
+ * `cloudflare.config.ts` + deployed secrets (`cf workers secrets list`) or against local
+ * `.dev.vars` + `process.env` (`--local`).
  */
 
 export interface CheckEnvOptions {
@@ -28,28 +33,29 @@ export interface CheckEnvOptions {
   config?: string;
   /** Optional path to a module exporting a Zod object schema (default export, `envSchema`, or `schema`). */
   envSchema?: string;
-  /** Path to `wrangler.jsonc` / `wrangler.json` / `wrangler.toml`. */
-  wrangler?: string;
+  /** Path to the Worker's `cloudflare.config.ts` (default: found beside cwd or the project file). */
+  cloudflareConfig?: string;
   /** Target runtime mode (default `'production'`, or `'development'` with `--local`). */
   mode?: string;
   /** Validate against local `.dev.vars` + `process.env` (checking both presence and values). */
   local?: boolean;
-  /** Injectable secret reader for tests (defaults to `wrangler secret list --format json`). */
-  listSecrets?: (wranglerPath: string) => readonly string[];
+  /** Injectable secret reader for tests (defaults to `cf workers secrets list`). */
+  listSecrets?: (worker: { name?: string; configPath: string }) => readonly string[];
   /** Injectable local env map for tests (defaults to `.dev.vars` merged with `process.env`). */
   localEnv?: Record<string, string | undefined>;
 }
 
 export interface CheckEnvReport {
   mode: string;
-  source: 'local' | 'wrangler';
+  source: 'local' | 'cloudflare';
   required: RequiredEnvVar[];
   present: string[];
   missing: RequiredEnvVar[];
   issues: string[];
 }
 
-const WRANGLER_CANDIDATES = ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml'];
+/** Leftover Wrangler configs, named in the error that asks for `cf migrate`. */
+const WRANGLER_FILES = ['wrangler.jsonc', 'wrangler.json', 'wrangler.toml'];
 
 function isZodObject(value: unknown): value is core.$ZodObject {
   return (
@@ -95,31 +101,41 @@ function mergeRequired(
   return merged;
 }
 
-function defaultListWranglerSecrets(wranglerPath: string): string[] {
-  const output = execFileSync(
-    'wrangler',
-    ['secret', 'list', '--format', 'json', '--config', wranglerPath],
-    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
-  );
-  const parsed = JSON.parse(output) as Array<{ name?: unknown }>;
-  return Array.isArray(parsed)
-    ? parsed.map((entry) => entry.name).filter((name): name is string => typeof name === 'string')
+/** Parse `cf workers secrets list` output: the API's `[{ name, type }]`, bare or under `result`. */
+export function parseSecretList(output: string): string[] {
+  const parsed = JSON.parse(output) as unknown;
+  const list =
+    typeof parsed === 'object' && parsed !== null && 'result' in parsed
+      ? (parsed as { result?: unknown }).result
+      : parsed;
+  return Array.isArray(list)
+    ? list
+        .map((entry: unknown) =>
+          typeof entry === 'object' && entry !== null
+            ? (entry as { name?: unknown }).name
+            : undefined
+        )
+        .filter((name): name is string => typeof name === 'string')
     : [];
 }
 
-function findWrangler(cwd: string, configDir: string, explicit?: string): string | undefined {
-  if (explicit !== undefined) {
-    const path = resolve(cwd, explicit);
-    if (!existsSync(path)) throw new Error(`sendwend: wrangler config not found at ${path}`);
-    return path;
-  }
-  for (const dir of [cwd, configDir]) {
-    const found = WRANGLER_CANDIDATES.map((name) => resolve(dir, name)).find((path) =>
-      existsSync(path)
+function defaultListSecrets(worker: { name?: string; configPath: string }): string[] {
+  const args = ['workers', 'secrets', 'list', ...(worker.name ? ['--worker', worker.name] : [])];
+  let output: string;
+  try {
+    output = execFileSync('cf', args, {
+      cwd: dirname(worker.configPath),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (error) {
+    const stderr = (error as { stderr?: unknown }).stderr;
+    throw new Error(
+      `sendwend: \`cf ${args.join(' ')}\` failed. Install cf (\`npm i -D cf\`) and sign in with \`cf auth login\` or CLOUDFLARE_API_TOKEN, or pass --local to check .dev.vars instead.${typeof stderr === 'string' && stderr.trim() ? `\n${stderr.trim()}` : ''}`,
+      { cause: error }
     );
-    if (found !== undefined) return found;
   }
-  return undefined;
+  return parseSecretList(output);
 }
 
 function loadLocalEnv(cwd: string, configDir: string): Record<string, string | undefined> {
@@ -141,7 +157,7 @@ export function evaluateEnvCheck(input: {
   config: JourneyConfig;
   envSchema?: core.$ZodObject;
   mode: string;
-  source: 'local' | 'wrangler';
+  source: 'local' | 'cloudflare';
   availableNames?: ReadonlySet<string>;
   localEnv?: Record<string, string | undefined>;
 }): CheckEnvReport {
@@ -176,7 +192,7 @@ export function evaluateEnvCheck(input: {
   const available = input.availableNames ?? new Set<string>();
   const present = required.map((item) => item.name).filter((name) => available.has(name));
   const missing = required.filter((item) => !available.has(item.name));
-  return { mode: input.mode, source: 'wrangler', required, present, missing, issues: [] };
+  return { mode: input.mode, source: 'cloudflare', required, present, missing, issues: [] };
 }
 
 export async function checkEnv(options: CheckEnvOptions = {}): Promise<CheckEnvReport> {
@@ -219,19 +235,31 @@ export async function checkEnv(options: CheckEnvOptions = {}): Promise<CheckEnvR
     return evaluateEnvCheck({ config, envSchema, mode, source: 'local', localEnv });
   }
 
-  const wranglerPath = findWrangler(cwd, configDir, options.wrangler);
-  if (wranglerPath === undefined) {
-    // No wrangler config found: fall back to checking local env (process.env + .dev.vars)
+  const cloudflarePath = findCloudflareConfig(cwd, [cwd, configDir], options.cloudflareConfig);
+  if (cloudflarePath === undefined) {
+    const wrangler = [cwd, configDir]
+      .flatMap((dir) => WRANGLER_FILES.map((name) => resolve(dir, name)))
+      .find((path) => existsSync(path));
+    if (wrangler !== undefined) {
+      throw new Error(
+        `sendwend: found ${relative(cwd, wrangler)} but no ${CLOUDFLARE_CONFIG_FILE}. Wrangler configs are no longer read: run \`npx cf migrate\` to move the Worker to the cf CLI.`
+      );
+    }
+    // No Worker config found: fall back to checking local env (process.env + .dev.vars)
     const mode = options.mode ?? 'production';
     const localEnv = options.localEnv ?? loadLocalEnv(cwd, configDir);
     return evaluateEnvCheck({ config, envSchema, mode, source: 'local', localEnv });
   }
 
-  const wranglerConfig = readWranglerConfig(wranglerPath);
-  const mode = options.mode ?? wranglerConfig.vars.ENVIRONMENT ?? 'production';
-  const secrets = (options.listSecrets ?? defaultListWranglerSecrets)(wranglerPath);
-  const availableNames = new Set<string>([...Object.keys(wranglerConfig.vars), ...secrets]);
-  return evaluateEnvCheck({ config, envSchema, mode, source: 'wrangler', availableNames });
+  // Evaluate the config as `cf deploy` would (production) unless --mode names another mode.
+  const worker = await readCloudflareConfig(cloudflarePath, options.mode ?? 'production');
+  const mode = options.mode ?? worker.vars.ENVIRONMENT ?? 'production';
+  const secrets = (options.listSecrets ?? defaultListSecrets)({
+    ...(worker.name !== undefined ? { name: worker.name } : {}),
+    configPath: cloudflarePath,
+  });
+  const availableNames = new Set<string>([...Object.keys(worker.vars), ...secrets]);
+  return evaluateEnvCheck({ config, envSchema, mode, source: 'cloudflare', availableNames });
 }
 
 export function formatEnvCheck(report: CheckEnvReport): string[] {
@@ -245,7 +273,9 @@ export function formatEnvCheck(report: CheckEnvReport): string[] {
   if (report.missing.length > 0) {
     lines.push('missing variables:');
     for (const item of report.missing) {
-      const hint = item.secret ? `wrangler secret put ${item.name}` : `set in wrangler vars`;
+      const hint = item.secret
+        ? `cf workers secrets update ${item.name} --type secret_text`
+        : `add ${item.name}: bindings.text(...) to ${CLOUDFLARE_CONFIG_FILE}`;
       lines.push(`  - ${item.name} (${item.reason}) — ${hint}`);
     }
   }

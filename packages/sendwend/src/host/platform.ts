@@ -71,7 +71,7 @@ export interface JourneyParams {
   [key: string]: unknown;
 }
 
-/** Every binding, variable and secret the journey host reads (names match the wrangler config). */
+/** Every binding, variable and secret the journey host reads (names match the Worker's `cloudflare.config.ts` env). */
 export interface JourneyEnv {
   /** The runtime port: creating instances, waking and stopping them. */
   JOURNEY: WorkflowBindingLike;
@@ -100,12 +100,12 @@ export interface JourneyEnv {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
   /**
-   * Cloudflare's version metadata binding (wrangler `"version_metadata": { "binding":
-   * "CF_VERSION_METADATA" }`). With it, and a store that records the live version (Postgres),
-   * journeyWorker makes the bundle compiled into each new version live by itself: `wrangler
-   * deploy` is the whole deploy.
+   * Cloudflare's version metadata binding (`CF_VERSION_METADATA: bindings.versionMetadata()` in
+   * `cloudflare.config.ts`). With it, and a store that records the live version (Postgres),
+   * journeyWorker makes the bundle compiled into each new version live by itself: `cf deploy`
+   * is the whole deploy.
    */
   CF_VERSION_METADATA?: { id: string; tag?: string; timestamp: string };
-  /** Development only: the HTTP/2 relay `wrangler dev` sends APNs requests through (see `sendwend/apns-relay`). */
+  /** Development only: the HTTP/2 relay `cf dev` sends APNs requests through (see `sendwend/apns-relay`). */
   APNS_RELAY_ORIGIN?: string;
 }

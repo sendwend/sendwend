@@ -12,7 +12,7 @@ import type { PushRenderer } from './push';
  * No dependencies: the provider JWT is ES256-signed with WebCrypto.
  *
  * APNs speaks HTTP/2 only. A deployed Worker's `fetch` negotiates it, but
- * workerd under `wrangler dev` does not (the connection is dropped), so a local
+ * workerd under `cf dev` does not (the connection is dropped), so a local
  * host points `origin` at the Node relay in `sendwend/apns-relay`.
  */
 

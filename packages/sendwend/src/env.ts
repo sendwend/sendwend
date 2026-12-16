@@ -19,7 +19,7 @@ export interface RequiredEnvVar {
   readonly name: string;
   /** Why the variable is required (names the config block). */
   readonly reason: string;
-  /** True for secrets (`wrangler secret put`); false for plain vars (`wrangler.jsonc` `vars`). */
+  /** True for secrets (`bindings.secret()`, set with `cf`); false for plain vars (`bindings.text()`). */
   readonly secret: boolean;
 }
 

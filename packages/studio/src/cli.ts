@@ -5,10 +5,10 @@ import { startStudio } from './server';
 /**
  * `sendwend`: the command `@sendwend/studio` installs, run in a project that has the package.
  *
- *   sendwend dev [--wrangler ./wrangler.jsonc] [--database-url $DATABASE_URL]
+ *   sendwend dev [--cf-config ./cloudflare.config.ts] [--database-url $DATABASE_URL]
  *   sendwend generate --out ../../packages/db/src/schema/workflow.ts [--check]
  *   sendwend plan --database-url $DATABASE_URL
- *   sendwend check-env [--env ./src/env.ts] [--wrangler ./wrangler.jsonc] [--local]
+ *   sendwend check-env [--env ./src/env.ts] [--cf-config ./cloudflare.config.ts] [--local]
  *   sendwend vapid-keys
  */
 
@@ -18,6 +18,8 @@ interface Args {
   stats?: string;
   out?: string;
   databaseUrl?: string;
+  cloudflareConfig?: string;
+  /** Set when the removed `--wrangler` flag is passed, to say what replaced it. */
   wrangler?: string;
   env?: string;
   mode?: string;
@@ -27,6 +29,10 @@ interface Args {
   open: boolean;
   help: boolean;
 }
+
+const WRANGLER_REMOVED =
+  'sendwend: --wrangler was removed with Wrangler support. Move the Worker to the cf CLI ' +
+  '(`npx cf migrate` writes cloudflare.config.ts), then pass --cf-config ./cloudflare.config.ts.';
 
 function parseArgs(argv: string[]): Args {
   const args: Args = { local: false, open: false, check: false, help: false };
@@ -38,7 +44,8 @@ function parseArgs(argv: string[]): Args {
     else if (arg === '--local') args.local = true;
     else if (arg === '--out' || arg === '-o') args.out = argv[++i];
     else if (arg === '--database-url' || arg === '-d') args.databaseUrl = argv[++i];
-    else if (arg === '--wrangler' || arg === '-w') args.wrangler = argv[++i];
+    else if (arg === '--cf-config' || arg === '-w') args.cloudflareConfig = argv[++i];
+    else if (arg === '--wrangler') args.wrangler = argv[++i];
     else if (arg === '--env' || arg === '-e') args.env = argv[++i];
     else if (arg === '--mode') args.mode = argv[++i];
     else if (arg === '--tz') args.tz = argv[++i];
@@ -56,7 +63,7 @@ const HELP = `
     $ sendwend dev [options]
     $ sendwend generate --out <file> [--check] [--config <path>]
     $ sendwend plan --database-url <url> [--config <path>]
-    $ sendwend check-env [--config <path>] [--env <schema>] [--wrangler <path>] [--local]
+    $ sendwend check-env [--config <path>] [--env <schema>] [--cf-config <path>] [--local]
     $ sendwend vapid-keys
 
   Commands
@@ -70,7 +77,8 @@ const HELP = `
     -p, --port <port>      dev: port to listen on (default 4321)
     -s, --stats <path>     dev: custom stats source (default workflow.stats.ts beside config)
     -d, --database-url     dev / plan: Postgres connection string (dev also reads $STATS_DATABASE_URL)
-    -w, --wrangler <path>  dev / check-env: Wrangler config (dev reads hyperdrive.localConnectionString)
+    -w, --cf-config <path> dev / check-env: the Worker's cloudflare.config.ts (dev reads the
+                           Hyperdrive dev.connectionString; check-env finds it by default)
     -e, --env <val>        dev: runtime mode for stats timeScale; check-env: path to Zod envSchema
         --tz <iana>        dev: IANA time zone for built-in stats day buckets
         --open             dev: open the browser on start
@@ -146,12 +154,17 @@ async function main(): Promise<void> {
       console.log(HELP);
       return;
     }
+    if (args.wrangler !== undefined) {
+      console.error(`\n  ${WRANGLER_REMOVED}\n`);
+      process.exitCode = 1;
+      return;
+    }
     try {
       const { checkEnv, formatEnvCheck } = await import('./check-env');
       const report = await checkEnv({
         ...(args.config !== undefined ? { config: args.config } : {}),
         ...(args.env !== undefined ? { envSchema: args.env } : {}),
-        ...(args.wrangler !== undefined ? { wrangler: args.wrangler } : {}),
+        ...(args.cloudflareConfig !== undefined ? { cloudflareConfig: args.cloudflareConfig } : {}),
         ...(args.mode !== undefined ? { mode: args.mode } : {}),
         local: args.local,
       });
@@ -198,6 +211,11 @@ async function main(): Promise<void> {
     console.log(HELP);
     return;
   }
+  if (args.wrangler !== undefined) {
+    console.error(`\n  ${WRANGLER_REMOVED}\n`);
+    process.exitCode = 1;
+    return;
+  }
 
   try {
     const server = await startStudio({
@@ -205,7 +223,7 @@ async function main(): Promise<void> {
       ...(args.config !== undefined ? { config: args.config } : {}),
       ...(args.stats !== undefined ? { stats: args.stats } : {}),
       ...(args.databaseUrl !== undefined ? { databaseUrl: args.databaseUrl } : {}),
-      ...(args.wrangler !== undefined ? { wrangler: args.wrangler } : {}),
+      ...(args.cloudflareConfig !== undefined ? { cloudflareConfig: args.cloudflareConfig } : {}),
       ...(args.env !== undefined ? { environment: args.env } : {}),
       ...(args.tz !== undefined ? { timeZone: args.tz } : {}),
       open: args.open,

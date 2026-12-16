@@ -392,7 +392,7 @@ describe('the config and the stats file are not served to the page', () => {
 });
 
 describe('credentials beside the project are not served to the page', () => {
-  test('wrangler vars, signing keys and platform credentials are denied; source is not', async () => {
+  test('Worker configs, signing keys and platform credentials are denied; source is not', async () => {
     const cwd = tempProject();
     const config = await resolveConfig(
       {
@@ -409,6 +409,8 @@ describe('credentials beside the project are not served to the page', () => {
     const secrets = [
       '.dev.vars',
       'apps/worker/.dev.vars.production',
+      '.secrets.production',
+      'apps/worker/.secrets.production',
       'keys/AuthKey_ABC123.p8',
       'ios/GoogleService-Info.plist',
       'android/app/google-services.json',
@@ -420,6 +422,9 @@ describe('credentials beside the project are not served to the page', () => {
       '.npmrc',
       'apps/worker/.npmrc',
       '.netrc',
+      'cloudflare.config.ts',
+      'apps/worker/cloudflare.config.ts',
+      'apps/worker/.cloudflare/state/v3/d1/db.sqlite',
       'wrangler.toml',
       'apps/worker/wrangler.jsonc',
       'apps/worker/wrangler.json',

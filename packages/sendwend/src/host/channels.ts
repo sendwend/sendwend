@@ -47,7 +47,7 @@ import { routeByChannel, routeByPlatform } from './senders';
  * sender by hand.
  */
 
-/** Which config entry applies: wrangler's `ENVIRONMENT` var, production when unset. */
+/** Which config entry applies: the Worker's `ENVIRONMENT` var, production when unset. */
 export function journeyMode(env: JourneyEnv): JourneyMode {
   return env.ENVIRONMENT ?? 'production';
 }
@@ -66,7 +66,7 @@ function apnsRelayOrigin(env: JourneyEnv, mode: JourneyMode): string | undefined
   if (!relayIgnoredLogged) {
     relayIgnoredLogged = true;
     console.error(
-      `[workflow] APNS_RELAY_ORIGIN (${origin}) is ignored in production: APNs is called directly. The relay is for wrangler dev only; unset it in this environment.`
+      `[workflow] APNS_RELAY_ORIGIN (${origin}) is ignored in production: APNs is called directly. The relay is for cf dev only; unset it in this environment.`
     );
   }
   return undefined;
