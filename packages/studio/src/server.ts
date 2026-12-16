@@ -536,6 +536,7 @@ const VITE_DEFAULT_DENY = ['.env', '.env.*', '*.{crt,pem}', '**/.git/**'];
 export const STUDIO_FS_DENY: readonly string[] = [
   ...VITE_DEFAULT_DENY,
   '**/.dev.vars*',
+  '**/.secrets.*',
   '**/.envrc',
   '**/.npmrc',
   '**/.netrc',

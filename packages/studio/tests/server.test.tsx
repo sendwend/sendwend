@@ -409,6 +409,8 @@ describe('credentials beside the project are not served to the page', () => {
     const secrets = [
       '.dev.vars',
       'apps/worker/.dev.vars.production',
+      '.secrets.production',
+      'apps/worker/.secrets.production',
       'keys/AuthKey_ABC123.p8',
       'ios/GoogleService-Info.plist',
       'android/app/google-services.json',
