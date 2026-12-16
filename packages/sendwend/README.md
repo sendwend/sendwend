@@ -784,27 +784,20 @@ import { emailTransport } from 'sendwend/resend'; // Resend
 | Call                                                                    | Provider         | Import                |
 | ----------------------------------------------------------------------- | ---------------- | --------------------- |
 | `emailTransport({ binding })` — a Worker's `send_email`                 | Cloudflare Email | `sendwend/cloudflare` |
-| `emailTransport({ accountId, apiToken })` — REST, anywhere              | Cloudflare Email | `sendwend/cloudflare` |
+| `emailTransport({ accountId, apiToken })` — Cloudflare's REST API       | Cloudflare Email | `sendwend/cloudflare` |
 | `emailTransport({ region, credentials? })` — SES v2, SigV4 over `fetch` | Amazon SES       | `sendwend/aws`        |
 | `emailTransport({ apiKey })` — Resend's REST API over `fetch`           | Resend           | `sendwend/resend`     |
 
-`sendwend/aws` and `sendwend/cloudflare` also carry their platform's host. To send through
-one provider from the other platform (SES from a Worker, Cloudflare Email's REST API from a
-Lambda), import the transport alone, under the same name: `sendwend/transports/ses` or
-`sendwend/transports/cloudflare-email`. `sendwend/resend` loads nothing platform-specific and
-runs anywhere.
+`sendwend/aws` and `sendwend/cloudflare` also carry their platform's host, so each fits its
+own platform; `sendwend/resend` loads nothing platform-specific and runs anywhere (Worker,
+Lambda, Node).
 
-The SES transport runs in a Worker and in Node alike. Without `credentials` it
-reads `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` at send
-time (a Lambda's execution role); a Worker passes them, or a provider, from its
-env. Neither SES nor Cloudflare Email Service accepts an idempotency key, so the
+Without `credentials` the SES transport reads `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` /
+`AWS_SESSION_TOKEN` at send time (a Lambda's execution role). Neither SES nor Cloudflare Email Service accepts an idempotency key, so the
 engine itself keeps a copy from going out twice — see [Delivery guarantee](#delivery-guarantee).
 Resend does: its transport sends the copy's key as `Idempotency-Key`, so a retry of a send
 Resend already took (its answer lost on the way back) is not delivered again while Resend
 remembers the key (24 hours).
-
-`sesEmailTransport` and `cloudflareEmailTransport`, the names before `emailTransport`, are
-still exported as deprecated aliases of it.
 A host whose workflows send email but that has no `email` option (nor a
 `messages` override) fails when it is created, naming those workflows.
 
@@ -1587,10 +1580,8 @@ database.
 ### Cloudflare deployment notes
 
 - **Email transport.** Pass `email` explicitly: `emailTransport({ binding: env.EMAIL })` from
-  `sendwend/cloudflare` for Cloudflare Email, `emailTransport({ apiKey: env.RESEND_API_KEY })`
-  from `sendwend/resend` for Resend, or `emailTransport({ region, credentials })` from
-  `sendwend/transports/ses` for SES with credentials from the Worker's env, since a Worker has
-  no execution role. A Worker whose workflows email without one
+  `sendwend/cloudflare` for Cloudflare Email, or `emailTransport({ apiKey: env.RESEND_API_KEY })`
+  from `sendwend/resend` for Resend. A Worker whose workflows email without one
   fails at startup.
 - **List-Unsubscribe.** Cloudflare Email rejects a `List-Unsubscribe` header with a non-TLS URI, so
   the one-click header is only sent with an https `WORKFLOW_ORIGIN`. `wrangler dev` on

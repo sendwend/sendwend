@@ -151,36 +151,6 @@
         "default": "./dist/email-sender.cjs"
       }
     },
-    "./transports/ses": {
-      "import": {
-        "types": "./dist/transports/ses.d.mts",
-        "default": "./dist/transports/ses.mjs"
-      },
-      "require": {
-        "types": "./dist/transports/ses.d.cts",
-        "default": "./dist/transports/ses.cjs"
-      }
-    },
-    "./transports/cloudflare-email": {
-      "import": {
-        "types": "./dist/transports/cloudflare-email.d.mts",
-        "default": "./dist/transports/cloudflare-email.mjs"
-      },
-      "require": {
-        "types": "./dist/transports/cloudflare-email.d.cts",
-        "default": "./dist/transports/cloudflare-email.cjs"
-      }
-    },
-    "./transports/resend": {
-      "import": {
-        "types": "./dist/transports/resend.d.mts",
-        "default": "./dist/transports/resend.mjs"
-      },
-      "require": {
-        "types": "./dist/transports/resend.d.cts",
-        "default": "./dist/transports/resend.cjs"
-      }
-    },
     "./push": {
       "import": {
         "types": "./dist/push.d.mts",

@@ -1,5 +1,3 @@
-// The aliases are deprecated on purpose: this file checks they still point at emailTransport.
-// oxlint-disable typescript/no-deprecated
 import { describe, expect, test } from 'vitest';
 import * as aws from '../src/aws/index';
 import * as cloudflare from '../src/cloudflare/index';
@@ -12,7 +10,7 @@ import * as ses from '../src/transports/ses';
 
 /**
  * Resend over plain fetch, and the one name every email transport is exported under: the import
- * path picks the provider, the old provider-named exports stay as aliases.
+ * path picks the provider.
  */
 
 const email: EmailMessage = {
@@ -42,19 +40,14 @@ const answer = (status: number, body: unknown) => () =>
 
 describe('emailTransport, chosen by import path', () => {
   test('sendwend/aws, sendwend/cloudflare and sendwend/resend each export emailTransport', () => {
+    expect(aws).not.toHaveProperty('sesEmailTransport');
+    expect(cloudflare).not.toHaveProperty('cloudflareEmailTransport');
     expect(aws.emailTransport).toBe(ses.emailTransport);
     expect(cloudflare.emailTransport).toBe(cloudflareEmail.emailTransport);
     expect(resend.emailTransport).toBe(emailTransport);
     expect(
       new Set([aws.emailTransport, cloudflare.emailTransport, resend.emailTransport]).size
     ).toBe(3);
-  });
-
-  test('the provider-named exports are aliases of it', () => {
-    expect(aws.sesEmailTransport).toBe(aws.emailTransport);
-    expect(ses.sesEmailTransport).toBe(ses.emailTransport);
-    expect(cloudflare.cloudflareEmailTransport).toBe(cloudflare.emailTransport);
-    expect(cloudflareEmail.cloudflareEmailTransport).toBe(cloudflareEmail.emailTransport);
   });
 });
 

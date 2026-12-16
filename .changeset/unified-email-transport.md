@@ -1,5 +1,7 @@
 ---
-'sendwend': minor
+'sendwend': major
 ---
 
-Every email provider now exports the same `emailTransport`, and the import path picks the provider: `sendwend/aws` (Amazon SES), `sendwend/cloudflare` (Cloudflare Email) and the new `sendwend/resend` (Resend, with the copy's idempotency key sent as `Idempotency-Key`). `sendwend/transports/ses`, `sendwend/transports/cloudflare-email` and `sendwend/transports/resend` export it too, for a host that sends through one provider from another platform. `sesEmailTransport` and `cloudflareEmailTransport` stay as deprecated aliases.
+Email transports share one name, `emailTransport`, and the import path picks the provider: `sendwend/cloudflare` (Cloudflare Email), `sendwend/aws` (Amazon SES) and the new `sendwend/resend` (Resend, with the copy's idempotency key sent as `Idempotency-Key`).
+
+Breaking: `cloudflareEmailTransport` and `sesEmailTransport` are removed, and so are the `sendwend/transports/cloudflare-email` and `sendwend/transports/ses` subpaths. Import `emailTransport` from `sendwend/cloudflare` or `sendwend/aws` instead.

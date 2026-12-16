@@ -4,8 +4,7 @@ import { awaitAnswer, isRetryableStatus } from '../engine/retry';
 import type { EmailAddress } from '../template-rules';
 
 /**
- * `emailTransport` from `sendwend/cloudflare` (also `sendwend/transports/cloudflare-email`,
- * which loads nothing Worker-specific, for REST from a Lambda or Node) — Cloudflare Email Service, through the
+ * `emailTransport` from `sendwend/cloudflare` — Cloudflare Email Service, through the
  * Worker's `send_email` binding or, from anywhere else (a Lambda), its REST API. Both take the
  * same finished email; only the call and the way each reports a failure differ.
  */
@@ -71,7 +70,7 @@ export class CloudflareEmailError extends Error {
   }
 }
 
-/** `emailTransport`'s options under `sendwend/cloudflare` and `sendwend/transports/cloudflare-email`. */
+/** `emailTransport`'s options under `sendwend/cloudflare`. */
 export type EmailTransportOptions = CloudflareEmailTransportOptions;
 
 /**
@@ -151,6 +150,3 @@ export function emailTransport(options: CloudflareEmailTransportOptions): EmailT
     },
   };
 }
-
-/** @deprecated Renamed: use `emailTransport` from `sendwend/cloudflare`. */
-export const cloudflareEmailTransport: typeof emailTransport = emailTransport;

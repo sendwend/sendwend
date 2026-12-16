@@ -9,7 +9,7 @@ import config from '../workflow.config';
  * itself. Email previews: `GET /preview/<key>?props=<JSON>`.
  *
  * The email transport is chosen here, not by the runtime: import `emailTransport` from
- * `sendwend/resend` to send through Resend, or from `sendwend/transports/ses` for SES.
+ * `sendwend/resend` instead to send through Resend.
  */
 interface Env extends JourneyEnv {
   HYPERDRIVE: { connectionString: string };

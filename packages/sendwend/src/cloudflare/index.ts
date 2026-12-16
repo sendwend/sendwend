@@ -84,13 +84,7 @@ export type { ClassifyOptions, ClickFacts, RequestFacts, Verdict } from '../repo
 export type { QueueMessageLike } from '../host/batch';
 export { EnvValidationError, journeyWorker } from './worker';
 export type { ExecutionContextLike, JourneyWorker, JourneyWorkerOptions } from './worker';
-export {
-  CloudflareEmailError,
-  // Deprecated, kept for hosts written before `emailTransport`
-  // oxlint-disable-next-line typescript/no-deprecated
-  cloudflareEmailTransport,
-  emailTransport,
-} from '../transports/cloudflare-email';
+export { CloudflareEmailError, emailTransport } from '../transports/cloudflare-email';
 export type {
   CloudflareEmailTransportOptions,
   EmailTransportOptions,

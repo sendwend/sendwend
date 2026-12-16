@@ -3,7 +3,7 @@ import type { EmailMessage, EmailTransport } from '../email-sender';
 import { awaitAnswer, isRetryableStatus } from '../engine/retry';
 
 /**
- * `emailTransport` from `sendwend/resend` (also `sendwend/transports/resend`) — email through
+ * `emailTransport` from `sendwend/resend` — email through
  * Resend's REST API (`POST /emails`) over plain `fetch`, so the same transport runs in a Worker,
  * a Lambda and Node. Nothing here loads the Resend SDK.
  *

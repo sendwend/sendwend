@@ -385,9 +385,7 @@ export function journeyLambda<Env extends JourneyLambdaEnv = JourneyLambdaEnv>(
 }
 
 export { EnvValidationError } from '../host/journey-host';
-// The provider-named export stays, deprecated, for hosts written before `emailTransport`
-// oxlint-disable-next-line typescript/no-deprecated
-export { SesSendError, emailTransport, sesEmailTransport } from '../transports/ses';
+export { SesSendError, emailTransport } from '../transports/ses';
 export type {
   AwsCredentialProvider,
   AwsCredentials,

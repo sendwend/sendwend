@@ -95,8 +95,7 @@ gets English. In the Studio, open Welcome and pick a language above its preview 
 
 ## Next
 
-- Swap the console transport for `emailTransport` from `sendwend/resend`, or from
-  `sendwend/transports/ses` (SES) or `sendwend/transports/cloudflare-email` (Cloudflare Email), and send events from your api with `JourneyClient` (`sendwend/client`).
+- Swap the console transport for `emailTransport` from `sendwend/resend`, and send events from your api with `JourneyClient` (`sendwend/client`).
 - [Self-hosting](https://sendwend.com/docs/integrations/self-hosting) covers Docker, several
   processes and graceful shutdown; [Installation](https://sendwend.com/docs/get-started/installation)
   the Cloudflare host.
