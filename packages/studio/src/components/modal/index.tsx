@@ -13,7 +13,7 @@ import { superellipse } from '../corner-shape';
 
 /**
  * Same API as the template project's Modal so the two stay diffable, but built
- * on floating-ui (which the studio already ships for the Dropdown) instead of
+ * on floating-ui (which the studio already ships for the Select) instead of
  * headlessui — one positioning library, not two.
  */
 interface Props {

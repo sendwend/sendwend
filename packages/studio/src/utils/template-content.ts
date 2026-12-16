@@ -43,10 +43,6 @@ export interface TemplateFailure {
 /** The channels with a template registry; every other channel's messages have no preview. */
 export type TemplateChannel = 'email' | 'push' | 'discord' | 'slack';
 
-export function isTemplateChannel(channel: string): channel is TemplateChannel {
-  return channel === 'email' || channel === 'push' || channel === 'discord' || channel === 'slack';
-}
-
 /** One registry entry, read from the registry its channel owns — a push key never resolves to an email. */
 export type TemplateEntry =
   | { channel: 'email'; entry: EmailTemplate }

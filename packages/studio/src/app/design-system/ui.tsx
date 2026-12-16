@@ -32,17 +32,3 @@ export function Group({
 export function Mono({ children, className }: { children: ReactNode; className?: string }) {
   return <code className={cn('font-mono text-xs break-all', className)}>{children}</code>;
 }
-
-/** Label / value rows, for facts that would not fit a table at the drawer's width. */
-export function Facts({ rows }: { rows: [string, ReactNode][] }) {
-  return (
-    <dl className="grid grid-cols-[6rem_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
-      {rows.map(([label, value]) => (
-        <div key={label} className="contents">
-          <dt className="text-secondary">{label}</dt>
-          <dd className="min-w-0">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}

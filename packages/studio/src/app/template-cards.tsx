@@ -1,8 +1,8 @@
-import { Bell, type LucideIcon, Mail, MessageCircle, MessagesSquare } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EmailTemplate } from 'sendwend';
 import { Badge } from '../components/badge';
+import { TEMPLATE_ICON } from '../components/channel-icon';
 import { superellipse } from '../components/corner-shape';
 import { DiscordPreview } from '../components/discord-preview';
 import { PushFace } from '../components/push-thumbnail';
@@ -14,6 +14,7 @@ import { cn } from '../utils/cn';
 import { emailDocument } from '../utils/email-document';
 import { displayName } from '../utils/label';
 import {
+  type TemplateChannel,
   type TemplateEntry,
   formatIssues,
   lookupTemplate,
@@ -25,17 +26,14 @@ import {
 import { useEmailPreview } from './email-preview';
 
 /** Template types in the order the page lists and filters them. */
-export const TEMPLATE_TYPES = ['email', 'push', 'slack', 'discord'] as const;
-export type TemplateType = (typeof TEMPLATE_TYPES)[number];
+export const TEMPLATE_TYPES = [
+  'email',
+  'push',
+  'slack',
+  'discord',
+] as const satisfies readonly TemplateChannel[];
 
-export const TEMPLATE_TYPE_ICON: Record<TemplateType, LucideIcon> = {
-  email: Mail,
-  push: Bell,
-  slack: MessagesSquare,
-  discord: MessageCircle,
-};
-
-const typeOf = (channel: string): TemplateType =>
+const typeOf = (channel: string): TemplateChannel =>
   TEMPLATE_TYPES.find((type) => type === channel) ?? 'email';
 
 export interface TemplateItem {
@@ -43,7 +41,7 @@ export interface TemplateItem {
   key: string;
   /** Which registry: one key can name an email and a push. */
   channel: string;
-  type: TemplateType;
+  type: TemplateChannel;
   /** False when a workflow references the key but nothing is registered for it. */
   registered: boolean;
   /** What the project registered. */
@@ -219,7 +217,7 @@ function TemplateCard({
 }) {
   const { t } = useTranslation();
   const { ref, width, near } = useWindow();
-  const Icon = TEMPLATE_TYPE_ICON[item.type];
+  const Icon = TEMPLATE_ICON[item.type];
   const { found } = item;
   const detail =
     item.description ?? (found?.channel === 'email' ? previewSubject(found.entry) : undefined);

@@ -409,7 +409,7 @@ export function TemplatesPage({
 
   return (
     <div className="flex flex-1">
-      {/* Preview; the template list lives on the /emails index and the header dropdown. */}
+      {/* One template; the list of them is the /templates index. */}
       <section className="flex min-w-0 flex-1 flex-col bg-page">
         {active === undefined ? (
           <div className="flex flex-1 items-center justify-center text-sm text-muted">

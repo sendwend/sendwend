@@ -5,7 +5,6 @@ import { Avatar } from '../../components/avatar';
 import { Button, type Size } from '../../components/button';
 import { DateRangePicker, lastDays } from '../../components/date-range';
 import { DiscordPreview } from '../../components/discord-preview';
-import { Dropdown } from '../../components/dropdown';
 import { EmailList } from '../../components/email-list';
 import { Flag } from '../../components/flag';
 import { Input } from '../../components/input';
@@ -168,8 +167,8 @@ function Fields() {
             ]}
           />
         </Specimen>
-        <Specimen title="Dropdown">
-          <Dropdown value={channel} options={CHANNELS} onChange={setChannel} />
+        <Specimen title="Select, small, with icons">
+          <Select size="sm" value={channel} options={CHANNELS} onChange={setChannel} />
         </Specimen>
         <Specimen title="Textarea">
           <Textarea placeholder="Describe the workflow" rows={3} />
@@ -545,12 +544,11 @@ export const ENTRIES: Entry[] = [
     slug: 'fields',
     title: 'Fields',
     area: 'Controls',
-    summary: 'Input at each size, search, select, dropdown and textarea.',
+    summary: 'Input at each size, search, select and textarea.',
     files: [
       `${C}/input/index.tsx`,
       `${C}/input/search-input.tsx`,
       `${C}/select/index.tsx`,
-      `${C}/dropdown/index.tsx`,
       `${C}/textarea/index.tsx`,
     ],
     usedIn: 'list searches, metric controls, template previews',

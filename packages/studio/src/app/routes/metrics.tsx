@@ -12,8 +12,8 @@ import {
   lastDays,
   parseIsoDay,
 } from '../../components/date-range';
-import { Dropdown, type DropdownOption } from '../../components/dropdown';
 import { MetricCard, type MetricSeries, type Trend } from '../../components/metric-card';
+import { Select } from '../../components/select';
 import { findNode } from '../../components/template-refs';
 import {
   type Granularity,
@@ -309,7 +309,7 @@ function MetricsTab() {
 
   /* The same glyphs the message table puts in front of its rows: a channel has
      to read the same in the picker as it does in the data it filters. */
-  const channelOptions: DropdownOption[] = [
+  const channelOptions = [
     { value: ALL, label: t('metrics.channel.all'), icon: ALL_CHANNELS_ICON },
     ...METRIC_CHANNELS.map((value) => ({
       value,
@@ -451,20 +451,24 @@ function MetricsTab() {
     <div className="flex-1 p-6">
       <div className="flex flex-wrap items-center gap-2">
         <DateRangePicker value={range} onChange={setRange} />
-        <Dropdown
+        <Select
+          size="sm"
+          className="w-28"
+          aria-label={t('metrics.granularity.label')}
           value={granularity}
           options={GRANULARITIES.map((value) => ({
             value,
             label: t(`metrics.granularity.${value}`),
           }))}
           onChange={(value) => setGranularity(GRANULARITIES.find((g) => g === value) ?? 'day')}
-          className="w-auto"
         />
-        <Dropdown
+        <Select
+          size="sm"
+          className="w-56"
+          aria-label={t('metrics.channel.label')}
           value={channel ?? ALL}
           options={channelOptions}
           onChange={(value) => setChannel(asChannel(value))}
-          className="w-auto"
         />
       </div>
 
