@@ -3,7 +3,14 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
-import { JourneyClient, JourneyValidationError, cloudflareQueue, sqsQueue } from '../src/client';
+import {
+  type JourneyBatch,
+  JourneyClient,
+  JourneyQueueError,
+  JourneyValidationError,
+  cloudflareQueue,
+  sqsQueue,
+} from '../src/client';
 import { VALIDATED_EVENT, defineContract } from '../src/contract';
 
 const pkgRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -273,6 +280,124 @@ describe('JourneyClient ergonomics & queue (S6a, S6b, S6c)', () => {
       userId: 'u1',
       events: [expect.objectContaining({ event: 'ping', payload: {} })],
     });
+  });
+
+  test('queue([...]) validates every batch first, then uses Cloudflare sendBatch in chunks of 100', async () => {
+    const send = vi.fn<(body: unknown) => Promise<void>>(async () => undefined);
+    const sendBatch = vi.fn<(messages: Iterable<{ body: unknown }>) => Promise<void>>(
+      async () => undefined
+    );
+    const client = new JourneyClient({
+      contract,
+      origin: 'https://wf.example',
+      queue: cloudflareQueue({ send, sendBatch }),
+    });
+
+    await expect(
+      client.queue([
+        { userId: 'u1', events: [{ event: 'ping' }] },
+        { userId: 'u2', events: [{ event: 'purchase', payload: { amount: 'bad' as never } }] },
+      ])
+    ).rejects.toMatchObject({ name: 'JourneyValidationError', index: 1 });
+    expect(sendBatch).not.toHaveBeenCalled();
+
+    const inputs = Array.from({ length: 250 }, (_, i) => ({
+      userId: `u${i}`,
+      events: [{ event: 'ping' as const }],
+    }));
+    await client.queue(inputs);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendBatch.mock.calls.map(([m]) => [...m].length)).toEqual([100, 100, 50]);
+    const first = [...sendBatch.mock.calls[0][0]][0];
+    expect(first.body).toMatchObject({
+      userId: 'u0',
+      events: [expect.objectContaining({ event: 'ping', id: expect.any(String) })],
+    });
+
+    await client.queue([]);
+    expect(sendBatch).toHaveBeenCalledTimes(3);
+  });
+
+  test('queue([...]) splits Cloudflare batches by size (256 KB)', async () => {
+    const sendBatch = vi.fn<(messages: Iterable<{ body: unknown }>) => Promise<void>>(
+      async () => undefined
+    );
+    const client = new JourneyClient({
+      origin: 'https://wf.example',
+      queue: cloudflareQueue({ send: async () => undefined, sendBatch }),
+    });
+    const big = 'x'.repeat(100_000);
+    await client.queue(
+      Array.from({ length: 5 }, (_, i) => ({ userId: `u${i}`, profile: { note: big } }))
+    );
+    expect(sendBatch.mock.calls.map(([m]) => [...m].length)).toEqual([2, 2, 1]);
+  });
+
+  test('queue([...]) calls a plain function transport once per batch, in order', async () => {
+    const seen: string[] = [];
+    const client = new JourneyClient({
+      origin: 'https://wf.example',
+      queue: async (batch: JourneyBatch) => {
+        if (batch.userId === 'u2') throw new Error('boom');
+        seen.push(batch.userId ?? '');
+      },
+    });
+    const error = await client
+      .queue([{ userId: 'u1' }, { userId: 'u2' }, { userId: 'u3' }])
+      .catch((e: unknown) => e);
+    expect(seen).toEqual(['u1']);
+    expect(error).toBeInstanceOf(JourneyQueueError);
+    expect((error as JourneyQueueError).failed.map((b) => b.userId)).toEqual(['u2', 'u3']);
+  });
+
+  test('queue([...]) uses SQS SendMessageBatch in chunks of 10 and reports failed entries', async () => {
+    const calls: {
+      target: string | null;
+      body: { Entries?: { Id: string; MessageBody: string }[] };
+    }[] = [];
+    const client = new JourneyClient({
+      contract,
+      origin: 'https://wf.example',
+      queue: sqsQueue({
+        queueUrl: 'https://sqs.us-east-1.amazonaws.com/123456789012/sendwend-ingest.fifo',
+        region: 'us-east-1',
+        credentials: { accessKeyId: 'AKID', secretAccessKey: 'SECRET' },
+        fetch: async (_url, init) => {
+          const body = JSON.parse(init?.body as string) as (typeof calls)[number]['body'];
+          calls.push({ target: new Headers(init?.headers).get('x-amz-target'), body });
+          const failed =
+            calls.length === 2 ? [{ Id: '1', Code: 'InternalError', SenderFault: false }] : [];
+          return new Response(JSON.stringify({ Successful: [], Failed: failed }), { status: 200 });
+        },
+      }),
+    });
+
+    const error = await client
+      .queue(
+        Array.from({ length: 23 }, (_, i) => ({
+          userId: `u${i}`,
+          events: [{ event: 'ping' as const }],
+        }))
+      )
+      .catch((e: unknown) => e);
+
+    // The second call has a refused entry, so the third chunk is not sent.
+    expect(calls.map((c) => c.target)).toEqual([
+      'AmazonSQS.SendMessageBatch',
+      'AmazonSQS.SendMessageBatch',
+    ]);
+    expect(calls.map((c) => c.body.Entries?.length)).toEqual([10, 10]);
+    expect(calls[0].body.Entries?.[0]).toMatchObject({ Id: '0', MessageGroupId: 'u0' });
+    expect(JSON.parse(calls[0].body.Entries?.[3].MessageBody ?? '{}')).toMatchObject({
+      userId: 'u3',
+    });
+    expect(error).toBeInstanceOf(JourneyQueueError);
+    expect((error as JourneyQueueError).failed.map((b) => b.userId)).toEqual([
+      'u11',
+      'u20',
+      'u21',
+      'u22',
+    ]);
   });
 
   test('S6c: calling queue() without queue configured fails clearly at runtime', async () => {

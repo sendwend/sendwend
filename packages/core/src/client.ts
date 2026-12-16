@@ -26,22 +26,141 @@ import {
  * (`queue`, with helpers for Cloudflare Queues and AWS SQS).
  */
 
-/** Platform-agnostic queue transport: delivers a validated, stamped `JourneyBatch` to a queue. */
+/**
+ * Platform-agnostic queue transport: delivers one validated, stamped `JourneyBatch` to a queue.
+ * With a plain function, `queue([...])` calls it once per batch, in order.
+ */
 export type QueueSend = (batch: JourneyBatch) => Promise<unknown>;
+
+/**
+ * A transport that can also deliver several batches with the platform's native batch send
+ * (`cloudflareQueue` and `sqsQueue` return one). `queue([...])` uses `sendMany` when present.
+ */
+export interface BatchQueueSend extends QueueSend {
+  sendMany(batches: readonly JourneyBatch[]): Promise<unknown>;
+}
+
+/**
+ * `queue([...])` sent some batches and not others. `failed` holds the batches not confirmed sent,
+ * already validated and stamped: resend them through the transport (`sendMany` on the built-in
+ * ones) to keep their event ids, so the retry cannot duplicate events.
+ */
+export class JourneyQueueError extends Error {
+  constructor(
+    message: string,
+    readonly failed: readonly JourneyBatch[],
+    readonly cause?: unknown
+  ) {
+    super(message);
+    this.name = 'JourneyQueueError';
+  }
+}
+
+const byteLength = (text: string): number => new TextEncoder().encode(text).length;
+
+/**
+ * Splits bodies into chunks of at most `maxCount` entries and `maxBytes` bytes in total (each entry
+ * counted as its serialized size plus `overhead`). An entry larger than `maxBytes` on its own gets
+ * a chunk to itself, so the platform reports its size limit rather than this code hiding it.
+ */
+function chunkBySize<T>(
+  items: readonly T[],
+  size: (item: T) => number,
+  maxCount: number,
+  maxBytes: number
+): T[][] {
+  const chunks: T[][] = [];
+  let current: T[] = [];
+  let currentBytes = 0;
+  for (const item of items) {
+    const bytes = size(item);
+    if (current.length > 0 && (current.length >= maxCount || currentBytes + bytes > maxBytes)) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(item);
+    currentBytes += bytes;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * Sends `chunks` one after another; on the first failure throws a `JourneyQueueError` whose
+ * `failed` holds that chunk and every chunk after it.
+ */
+async function sendChunks(
+  name: string,
+  chunks: readonly (readonly JourneyBatch[])[],
+  send: (chunk: readonly JourneyBatch[]) => Promise<void>
+): Promise<void> {
+  for (let i = 0; i < chunks.length; i++) {
+    try {
+      await send(chunks[i]);
+    } catch (error) {
+      if (error instanceof JourneyQueueError) {
+        throw new JourneyQueueError(
+          error.message,
+          [...error.failed, ...chunks.slice(i + 1).flat()],
+          error.cause
+        );
+      }
+      throw new JourneyQueueError(
+        `${name}: ${error instanceof Error ? error.message : String(error)}`,
+        chunks.slice(i).flat(),
+        error
+      );
+    }
+  }
+}
 
 /** The producer side of a Cloudflare Queue (structural subset of Cloudflare's `Queue` binding). */
 export interface JourneyQueueBinding {
   send(body: JourneyBatch): Promise<unknown>;
+  /** Cloudflare's native batch send; used by `queue([...])` when present. */
+  sendBatch?(messages: Iterable<{ body: JourneyBatch }>): Promise<unknown>;
 }
+
+/** Cloudflare Queues `sendBatch` limits: 100 messages and 256 KB (1 KB = 1000 bytes) per call. */
+const CLOUDFLARE_BATCH_MAX_MESSAGES = 100;
+const CLOUDFLARE_BATCH_MAX_BYTES = 256_000;
+/** Cloudflare counts about 100 bytes of metadata per message toward the batch size. */
+const CLOUDFLARE_MESSAGE_OVERHEAD = 100;
 
 /**
  * Builds a `QueueSend` transport over a Cloudflare Queues binding — either a direct binding or a
- * per-request getter (`cloudflareQueue(() => getContext<Env>().env.JOURNEY_QUEUE)`).
+ * per-request getter (`cloudflareQueue(() => getContext<Env>().env.JOURNEY_QUEUE)`). Several
+ * batches go out through `sendBatch`, split into calls of at most 100 messages and 256 KB.
  */
 export function cloudflareQueue(
   binding: JourneyQueueBinding | (() => JourneyQueueBinding)
-): QueueSend {
-  return (batch) => (typeof binding === 'function' ? binding() : binding).send(batch);
+): BatchQueueSend {
+  const resolve = () => (typeof binding === 'function' ? binding() : binding);
+  const send = ((batch) => resolve().send(batch)) as BatchQueueSend;
+  send.sendMany = async (batches) => {
+    const queue = resolve();
+    if (queue.sendBatch === undefined) {
+      await sendChunks(
+        'cloudflareQueue send',
+        batches.map((b) => [b]),
+        async ([b]) => {
+          await queue.send(b);
+        }
+      );
+      return;
+    }
+    const chunks = chunkBySize(
+      batches,
+      (b) => byteLength(JSON.stringify(b)) + CLOUDFLARE_MESSAGE_OVERHEAD,
+      CLOUDFLARE_BATCH_MAX_MESSAGES,
+      CLOUDFLARE_BATCH_MAX_BYTES
+    );
+    await sendChunks('cloudflareQueue sendBatch', chunks, async (chunk) => {
+      await queue.sendBatch?.(chunk.map((body) => ({ body })));
+    });
+  };
+  return send;
 }
 
 export type SqsCredentialProvider = () => SigV4Credentials | Promise<SigV4Credentials>;
@@ -84,11 +203,17 @@ function sqsEnvironmentCredentials(): SigV4Credentials {
   };
 }
 
+/** SQS `SendMessageBatch` limits: 10 entries and 1 MiB of message bodies per call. */
+const SQS_BATCH_MAX_ENTRIES = 10;
+const SQS_BATCH_MAX_BYTES = 1_048_576;
+
 /**
  * Builds a zero-dependency `QueueSend` transport over Amazon SQS (`SendMessage` JSON protocol,
  * SigV4 over WebCrypto). Works in AWS Lambda, Node and Cloudflare Workers without `@aws-sdk/client-sqs`.
+ * Several batches go out through `SendMessageBatch`, split into calls of at most 10 entries and
+ * 1 MiB; an entry SQS refuses fails the call with a `JourneyQueueError` naming what was not sent.
  */
-export function sqsQueue(options: SqsQueueOptions): QueueSend {
+export function sqsQueue(options: SqsQueueOptions): BatchQueueSend {
   const endpoint = (options.endpoint ?? new URL(options.queueUrl).origin).replace(/\/$/, '');
   const doFetch = options.fetch ?? fetch;
   const fifo = options.queueUrl.endsWith('.fifo');
@@ -98,22 +223,24 @@ export function sqsQueue(options: SqsQueueOptions): QueueSend {
     return typeof options.credentials === 'function' ? options.credentials() : options.credentials;
   };
 
-  return async (batch) => {
-    const payload: Record<string, unknown> = {
-      QueueUrl: options.queueUrl,
-      MessageBody: JSON.stringify(batch),
-    };
+  /** The per-message fields of `SendMessage` and of each `SendMessageBatch` entry. */
+  const messageFields = (batch: JourneyBatch, body: string): Record<string, unknown> => {
+    const fields: Record<string, unknown> = { MessageBody: body };
     if (options.messageGroupId !== undefined) {
-      payload.MessageGroupId =
+      fields.MessageGroupId =
         typeof options.messageGroupId === 'function'
           ? options.messageGroupId(batch)
           : options.messageGroupId;
     } else if (fifo) {
-      payload.MessageGroupId = batch.userId ?? batch.visitorId ?? 'default';
+      fields.MessageGroupId = batch.userId ?? batch.visitorId ?? 'default';
     }
     if (options.messageDeduplicationId !== undefined) {
-      payload.MessageDeduplicationId = options.messageDeduplicationId(batch);
+      fields.MessageDeduplicationId = options.messageDeduplicationId(batch);
     }
+    return fields;
+  };
+
+  const call = async (action: string, payload: Record<string, unknown>): Promise<unknown> => {
     const body = JSON.stringify(payload);
     const url = `${endpoint}/`;
     const headers = await signRequest({
@@ -121,7 +248,7 @@ export function sqsQueue(options: SqsQueueOptions): QueueSend {
       url,
       headers: {
         'content-type': 'application/x-amz-json-1.0',
-        'x-amz-target': 'AmazonSQS.SendMessage',
+        'x-amz-target': `AmazonSQS.${action}`,
       },
       body,
       credentials: await resolveCredentials(),
@@ -131,10 +258,50 @@ export function sqsQueue(options: SqsQueueOptions): QueueSend {
     const response = await doFetch(url, { method: 'POST', headers, body });
     if (!response.ok) {
       const text = await response.text().catch(() => '');
-      throw new Error(`sqsQueue SendMessage failed (${response.status}): ${text}`);
+      throw new Error(`sqsQueue ${action} failed (${response.status}): ${text}`);
     }
     return response.json().catch(() => ({}));
   };
+
+  const send = ((batch) =>
+    call('SendMessage', {
+      QueueUrl: options.queueUrl,
+      ...messageFields(batch, JSON.stringify(batch)),
+    })) as BatchQueueSend;
+
+  send.sendMany = async (batches) => {
+    const entries = batches.map((batch) => ({ batch, body: JSON.stringify(batch) }));
+    const chunks = chunkBySize(
+      entries,
+      (e) => byteLength(e.body),
+      SQS_BATCH_MAX_ENTRIES,
+      SQS_BATCH_MAX_BYTES
+    );
+    await sendChunks(
+      'sqsQueue SendMessageBatch',
+      chunks.map((chunk) => chunk.map((e) => e.batch)),
+      async (chunk) => {
+        const result = (await call('SendMessageBatch', {
+          QueueUrl: options.queueUrl,
+          Entries: chunk.map((batch, i) => ({
+            Id: String(i),
+            ...messageFields(batch, JSON.stringify(batch)),
+          })),
+        })) as { Failed?: { Id: string; Code?: string; Message?: string }[] };
+        const failed = result.Failed ?? [];
+        if (failed.length > 0) {
+          throw new JourneyQueueError(
+            `sqsQueue SendMessageBatch: ${failed.length} of ${chunk.length} entries failed: ${failed
+              .map((f) => `${f.Code ?? 'error'}${f.Message ? ` (${f.Message})` : ''}`)
+              .join('; ')}`,
+            failed.flatMap((f) => chunk.slice(Number(f.Id), Number(f.Id) + 1))
+          );
+        }
+      }
+    );
+  };
+
+  return send;
 }
 
 export interface JourneyClientOptions<
@@ -157,7 +324,8 @@ export interface JourneyClientOptions<
   timeoutMs?: number;
   /**
    * Platform-agnostic durable queue transport (`cloudflareQueue(...)`, `sqsQueue(...)`, or any
-   * `(batch: JourneyBatch) => Promise<unknown>`). Enables `client.queue(batch)`.
+   * `(batch: JourneyBatch) => Promise<unknown>`). Enables `client.queue(batch)` and
+   * `client.queue([batch, ...])`.
    */
   queue?: Q;
   /** Fetch implementation (defaults to the global one). */
@@ -180,10 +348,14 @@ export class JourneyValidationError extends Error {
   constructor(
     readonly path: string,
     readonly event: string | undefined,
-    readonly issues: ContractIssue[]
+    readonly issues: ContractIssue[],
+    /** With `queue([...])`: the position of the refused batch in the array. */
+    readonly index?: number
   ) {
     super(
-      `journey ${path}${event === undefined ? '' : ` '${event}'`} refused by the contract: ${issues
+      `journey ${path}${event === undefined ? '' : ` '${event}'`}${
+        index === undefined ? '' : ` (batch ${index})`
+      } refused by the contract: ${issues
         .map((i) => `${i.path || '(root)'} ${i.message}`)
         .join('; ')}`
     );
@@ -324,6 +496,25 @@ function prepareBatch<C extends Contract | undefined>(
   };
 }
 
+/**
+ * Sends already prepared batches: through the transport's `sendMany` when it has one, otherwise
+ * one call per batch, in order. A failure names what was not sent (`JourneyQueueError.failed`).
+ */
+async function enqueue(send: QueueSend, batches: readonly JourneyBatch[]): Promise<void> {
+  if (batches.length === 0) return;
+  if ('sendMany' in send && typeof send.sendMany === 'function') {
+    await (send as BatchQueueSend).sendMany(batches);
+    return;
+  }
+  await sendChunks(
+    'queue',
+    batches.map((b) => [b]),
+    async ([b]) => {
+      await send(b);
+    }
+  );
+}
+
 export class JourneyClient<
   C extends Contract | undefined = undefined,
   Q extends QueueSend | undefined = undefined,
@@ -343,15 +534,39 @@ export class JourneyClient<
    * Durable asynchronous ingest through the configured queue transport (`cloudflareQueue`,
    * `sqsQueue`, or any custom `(batch) => Promise<unknown>`). Validates against the contract and
    * stamps event ids / timestamps before enqueuing so redeliveries stay idempotent.
+   *
+   * Pass one batch (one person: their profile patch and any number of their events), or an array
+   * of batches (many people at once, e.g. a backfill or a fan-out). Every batch in an array is
+   * validated before anything is sent; then they go out with the transport's native batch send
+   * (`sendBatch` on Cloudflare, `SendMessageBatch` on SQS), split to fit the platform's limits.
+   * Each batch is still its own queue message and is consumed exactly as if sent alone.
    */
-  async queue(this: JourneyClient<C, QueueSend>, input: BatchInput<C>): Promise<void> {
+  async queue(
+    this: JourneyClient<C, QueueSend>,
+    input: BatchInput<C> | readonly BatchInput<C>[]
+  ): Promise<void> {
     const send = this.options.queue;
     if (send === undefined) {
       throw new Error(
         'JourneyClient.queue(): no queue transport configured — pass `queue` in JourneyClientOptions'
       );
     }
-    await send(prepareBatch(this.options.contract as C, input));
+    const contract = this.options.contract as C;
+    if (!Array.isArray(input)) {
+      await send(prepareBatch(contract, input as BatchInput<C>));
+      return;
+    }
+    const batches = (input as readonly BatchInput<C>[]).map((entry, index) => {
+      try {
+        return prepareBatch(contract, entry);
+      } catch (error) {
+        if (error instanceof JourneyValidationError) {
+          throw new JourneyValidationError(error.path, error.event, error.issues, index);
+        }
+        throw error;
+      }
+    });
+    await enqueue(send, batches);
   }
 
   /** Register or claim a push token for whoever holds the device now. */
