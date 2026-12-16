@@ -13,6 +13,7 @@ import {
   searchForWorkspaceRoot,
 } from 'vite';
 import svgr from 'vite-plugin-svgr';
+import { readCloudflareConfig } from './cloudflare-config';
 import {
   STATS_METHODS,
   type StatsMethod,
@@ -20,7 +21,6 @@ import {
   ssrModulesOf,
   virtualModule,
 } from './server/project';
-import { readWranglerHyperdriveUrl } from './wrangler';
 
 /**
  * The studio dev server.
@@ -167,12 +167,12 @@ export interface BuiltinStatsOptions {
   timeZone?: string;
 }
 
-/** Resolve built-in Postgres stats from `--database-url`, `STATS_DATABASE_URL`, or `--wrangler`. */
-export function resolveBuiltinStats(
+/** Resolve built-in Postgres stats from `--database-url`, `STATS_DATABASE_URL`, or `--cf-config`. */
+export async function resolveBuiltinStats(
   cwd: string,
-  options: Pick<StartOptions, 'databaseUrl' | 'wrangler' | 'environment' | 'timeZone'>,
+  options: Pick<StartOptions, 'databaseUrl' | 'cloudflareConfig' | 'environment' | 'timeZone'>,
   env: Record<string, string | undefined> = process.env
-): BuiltinStatsOptions | undefined {
+): Promise<BuiltinStatsOptions | undefined> {
   const tz = options.timeZone === undefined ? {} : { timeZone: options.timeZone };
   if (options.databaseUrl !== undefined) {
     return {
@@ -188,18 +188,22 @@ export function resolveBuiltinStats(
       ...tz,
     };
   }
-  if (options.wrangler !== undefined) {
-    const wranglerPath = resolve(cwd, options.wrangler);
-    if (!existsSync(wranglerPath)) {
-      throw new Error(`sendwend: wrangler config not found at ${wranglerPath}`);
+  if (options.cloudflareConfig !== undefined) {
+    const configPath = resolve(cwd, options.cloudflareConfig);
+    if (!existsSync(configPath)) {
+      throw new Error(`sendwend: Cloudflare config not found at ${configPath}`);
     }
-    const connectionString = readWranglerHyperdriveUrl(wranglerPath);
-    if (connectionString === undefined) {
-      throw new Error(`sendwend: no hyperdrive[].localConnectionString found in ${wranglerPath}`);
+    const environment = options.environment ?? 'development';
+    // Evaluated like `cf dev` does, so `ctx.mode` branches pick the local database.
+    const { hyperdriveDevConnectionString } = await readCloudflareConfig(configPath, environment);
+    if (hyperdriveDevConnectionString === undefined) {
+      throw new Error(
+        `sendwend: no bindings.hyperdrive({ dev: { connectionString } }) found in ${configPath}`
+      );
     }
     return {
-      connectionString,
-      environment: options.environment ?? 'development',
+      connectionString: hyperdriveDevConnectionString,
+      environment,
       ...tz,
     };
   }
@@ -523,10 +527,11 @@ const VITE_DEFAULT_DENY = ['.env', '.env.*', '*.{crt,pem}', '**/.git/**'];
  * What `server.fs.deny` refuses whatever the project: Vite's default, plus the credentials a
  * journey project keeps beside its code. `fs.allow` spans the project and its linked workspace
  * packages (see {@link studioFsAllow}), so without these
- * `/@fs/<path>/.dev.vars` (wrangler's secrets), an APNs `.p8` or a Firebase service account would
+ * `/@fs/<path>/.dev.vars` (local Worker secrets), an APNs `.p8` or a Firebase service account would
  * be one request away for any page that can reach the port. The same goes for what sits beside
  * any project: registry and network tokens (`.npmrc`, `.netrc`), direnv's `.envrc` (which
- * `.env.*` does not match), key stores, and the wrangler config with its `vars`.
+ * `.env.*` does not match), key stores, and the Worker's `cloudflare.config.ts` with its
+ * variables (and a leftover Wrangler config).
  */
 export const STUDIO_FS_DENY: readonly string[] = [
   ...VITE_DEFAULT_DENY,
@@ -534,6 +539,8 @@ export const STUDIO_FS_DENY: readonly string[] = [
   '**/.envrc',
   '**/.npmrc',
   '**/.netrc',
+  '**/cloudflare.config.ts',
+  '**/.cloudflare/**',
   '**/wrangler.{toml,json,jsonc}',
   '**/workflow.stats.{ts,tsx,js,mjs}',
   '**/*.p8',
@@ -652,9 +659,9 @@ export interface StartOptions {
   stats?: string;
   /** Built-in Postgres stats connection string (used when no `workflow.stats.ts` is present). */
   databaseUrl?: string;
-  /** Path to `wrangler.jsonc` / `wrangler.toml` to read `hyperdrive[].localConnectionString` for stats. */
-  wrangler?: string;
-  /** Runtime mode for built-in stats timeScale (`development` for `--wrangler`, `production` otherwise). */
+  /** Path to `cloudflare.config.ts`, whose Hyperdrive `dev.connectionString` feeds built-in stats. */
+  cloudflareConfig?: string;
+  /** Runtime mode for built-in stats timeScale (`development` for `--cf-config`, `production` otherwise). */
   environment?: string;
   /** IANA time zone for built-in stats day bucketing. */
   timeZone?: string;
@@ -670,7 +677,8 @@ export async function startStudio(options: StartOptions = {}): Promise<ViteDevSe
   const configPath = findConfig(cwd, options.config);
   const statsPath =
     options.stats !== undefined ? findStats(cwd, options.stats) : findStats(dirname(configPath));
-  const builtinStats = statsPath === undefined ? resolveBuiltinStats(cwd, options) : undefined;
+  const builtinStats =
+    statsPath === undefined ? await resolveBuiltinStats(cwd, options) : undefined;
   const appRoot = resolveAppRoot();
 
   const server = await createServer({

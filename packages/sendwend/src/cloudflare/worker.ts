@@ -26,7 +26,7 @@ export interface ExecutionContextLike {
 export type JourneyWorkerOptions<Env extends JourneyEnv> = JourneyHostOptions<Env>;
 
 export interface JourneyWorker<Env extends JourneyEnv> {
-  /** Export this under the `class_name` of the wrangler `workflows` binding. */
+  /** Export this under the name `cloudflare.config.ts` gives `exports.workflow()` and the `JOURNEY` binding's `exportName`. */
   Runner: new (...args: never[]) => JourneyRunner;
   /** The Worker's fetch handler: `/health`, `/ingest`, `/devices`, `/messages/opened`, `/segments/sweep`, `/t/*` (email tracking), `/deploy`, `/bundle`, `/bundle/deploy` and `/preview/*`. */
   fetch: (request: Request, env: Env, ctx?: ExecutionContextLike) => Promise<Response>;

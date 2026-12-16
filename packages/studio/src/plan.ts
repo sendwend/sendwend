@@ -18,7 +18,7 @@ import { findConfig } from './server';
  * the bundle, with the templates this code would serve, against the workflow versions journeys
  * are still running on in the database (`checkInFlight` in `sendwend`). On Cloudflare a
  * new version's code serves the moment it is published, so the host's own refusal comes too late
- * to protect a running journey from a template change; CI runs this ahead of `wrangler deploy`
+ * to protect a running journey from a template change; CI runs this ahead of `cf deploy`
  * and stops on a non-zero exit.
  */
 

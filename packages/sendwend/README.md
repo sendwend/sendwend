@@ -44,7 +44,8 @@ The peer dependencies are optional; install the ones the subpaths you use need:
 | `postgres`           | `sendwend/postgres-js`                                           |
 
 Email components are usually written with `@react-email/components`, and the
-Worker is deployed with `wrangler`.
+Worker is developed and deployed with Cloudflare's [`cf` CLI](https://www.npmjs.com/package/cf)
+(`cf dev`, `cf deploy`), configured in `cloudflare.config.ts`.
 
 ## Quick start
 
@@ -272,7 +273,7 @@ const journeys = journeyWorker<Env>({
   email: (env) => cloudflareEmailTransport({ binding: env.EMAIL }),
 });
 
-/** The wrangler `workflows` binding's class_name. */
+/** The Workflow class that `cloudflare.config.ts` exports and binds as `JOURNEY`. */
 export const AcmeJourneyRunner = journeys.Runner;
 
 export default { fetch: journeys.fetch, scheduled: journeys.scheduled };
@@ -281,34 +282,49 @@ export default { fetch: journeys.fetch, scheduled: journeys.scheduled };
 `store` names the engine's Postgres (here through Hyperdrive); create its tables
 first (see [Postgres](#postgres)).
 
-```jsonc
-// wrangler.jsonc
-{
-  "name": "acme-workflow",
-  "main": "src/index.ts",
-  "compatibility_date": "2026-09-12",
-  "compatibility_flags": ["nodejs_compat"],
-  "workflows": [
-    { "name": "acme-journey", "binding": "JOURNEY", "class_name": "AcmeJourneyRunner" },
-  ],
-  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "<hyperdrive id>" }],
-  "send_email": [{ "name": "EMAIL" }],
-  "vars": { "ENVIRONMENT": "production", "WORKFLOW_ORIGIN": "https://workflow.acme.test" },
-  "triggers": { "crons": ["*/15 * * * *"] },
-}
+```ts
+// cloudflare.config.ts
+import { bindings, defineConfig, exports, triggers } from 'cf/config';
+import * as entrypoint from './src/index.ts' with { type: 'cf-worker' };
+
+export default defineConfig({
+  worker: {
+    name: 'acme-workflow',
+    compatibilityDate: '2026-09-12',
+    compatibilityFlags: ['nodejs_compat'],
+    entrypoint,
+    triggers: [triggers.scheduled({ schedule: '*/15 * * * *' })],
+    env: {
+      JOURNEY: bindings.workflow({
+        name: 'acme-journey',
+        worker: 'acme-workflow',
+        exportName: 'AcmeJourneyRunner',
+      }),
+      HYPERDRIVE: bindings.hyperdrive({ id: '<hyperdrive id>' }),
+      EMAIL: bindings.sendEmail(),
+      ENVIRONMENT: bindings.text('production'),
+      WORKFLOW_ORIGIN: bindings.text('https://workflow.acme.test'),
+      API_TOKEN: bindings.secret(),
+    },
+    exports: { AcmeJourneyRunner: exports.workflow({ name: 'acme-journey' }) },
+  },
+});
 ```
+
+`cf dev` and `cf build` run Vite with `@cloudflare/vite-plugin` (a `vite.config.ts` with
+`plugins: [cloudflare()]`); `npx cf migrate` converts an existing `wrangler.jsonc`.
 
 ### 6. Deploy
 
 ```bash
-wrangler secret put API_TOKEN
-wrangler deploy
+cf deploy --secrets-file .secrets.production   # holds API_TOKEN=…; keep it out of git
 curl -X POST https://workflow.acme.test/bundle/deploy -H "authorization: Bearer $API_TOKEN"
 ```
 
+Later deploys keep the secret; change it with `cf workers secrets update API_TOKEN`.
 `POST /bundle/deploy` compiles the config the Worker was built with and swaps
 the routing table. Run it after every deploy that changes a journey. Before
-`wrangler deploy`, `sendwend plan --database-url $DATABASE_URL` checks the
+`cf deploy`, `sendwend plan --database-url $DATABASE_URL` checks the
 bundle against the journeys still running (see [Versioning](#versioning)).
 
 ### 7. Send events
@@ -924,14 +940,20 @@ other, and one already stored is settled undelivered and forgotten at its next
 send, without a request being made. `webPush.pushServices` names further hosts
 (`'push.example.com'`, or `'*.example.com'` for its subdomains).
 
-APNs speaks HTTP/2 only, which `wrangler dev` cannot. Locally, run the relay
+APNs speaks HTTP/2 only, which `cf dev` (workerd) cannot. Locally, run the relay
 next to it and point the Worker at it with `APNS_RELAY_ORIGIN`:
 
 ```js
 import { startApnsRelay } from 'sendwend/apns-relay';
 
 const relay = await startApnsRelay({ port: 8280 });
-// wrangler dev --var APNS_RELAY_ORIGIN:http://localhost:8280
+```
+
+```ts
+// cloudflare.config.ts, in env: only while developing
+...(ctx.mode === 'development'
+  ? { APNS_RELAY_ORIGIN: bindings.text('http://localhost:8280') }
+  : {}),
 ```
 
 The relay sees the provider JWT, so production (`ENVIRONMENT` unset or
@@ -1358,7 +1380,7 @@ bundle is applied, and Workflows does not document whether a running instance
 resumes on the version it started on — so run the same check _before_
 publishing: `sendwend plan --database-url …` compiles the project, reads the
 pinned IRs from the database and exits non-zero on a problem — put it in CI
-ahead of `wrangler deploy`. `journeyWorker` runs the check again when a version
+ahead of `cf deploy`. `journeyWorker` runs the check again when a version
 applies its own bundle and leaves the routes alone when it fails (an error is
 logged; `POST /bundle/deploy?force=1` applies it regardless). On AWS the
 platform pins each execution to the published function version, so a template
@@ -1520,7 +1542,7 @@ policy as deployed, so deciding an entry reads no IR.
 
 ## Cloudflare setup
 
-The Worker needs two bindings, named as in `JourneyEnv` and the quick start's `wrangler.jsonc`:
+The Worker needs two bindings, named as in `JourneyEnv` and the quick start's `cloudflare.config.ts`:
 
 | Binding      | Type       | Holds                                                       |
 | ------------ | ---------- | ----------------------------------------------------------- |
@@ -1571,7 +1593,7 @@ database.
   Worker's env, since a Worker has no execution role. A Worker whose workflows email without one
   fails at startup.
 - **List-Unsubscribe.** Cloudflare Email rejects a `List-Unsubscribe` header with a non-TLS URI, so
-  the one-click header is only sent with an https `WORKFLOW_ORIGIN`. `wrangler dev` on
+  the one-click header is only sent with an https `WORKFLOW_ORIGIN`. `cf dev` on
   `http://localhost` sends none.
 - **Workflows limits** (paid plan):
   - An instance's wall time is unlimited.
@@ -1580,11 +1602,12 @@ database.
     wait attempt costs a few steps.
   - A step's result is at most 1 MiB.
   - A completed instance's state is kept 7 days by default, and up to 30 on a paid plan.
-- **Authorization.** Set `API_TOKEN` with `wrangler secret put`, or pass `authorize` (below).
+- **Authorization.** Declare `API_TOKEN: bindings.secret()` and set it with
+  `cf workers secrets update API_TOKEN`, or pass `authorize` (below).
   The tracking routes (`/t/...`) stay public by design.
-- **Deploying.** With the `CF_VERSION_METADATA` binding, each `wrangler deploy` makes its own
+- **Deploying.** With the `CF_VERSION_METADATA` binding, each `cf deploy` makes its own
   bundle live (see [Postgres](#postgres)); `POST /bundle/deploy` forces it.
-- **APNs in development.** `wrangler dev` (workerd) cannot make HTTP/2 subrequests: run
+- **APNs in development.** `cf dev` (workerd) cannot make HTTP/2 subrequests: run
   `sendwend/apns-relay` and point `APNS_RELAY_ORIGIN` at it. A deployed Worker needs no
   relay, and production ignores the variable.
 
@@ -1942,15 +1965,15 @@ data step. Rows from before keep their meaning: a `suppression` row whose
 `topic` is null is an opt-out from the whole channel, which is what every
 unsubscribe recorded before topics was.
 
-### Deploying is `wrangler deploy`
+### Deploying is `cf deploy`
 
 The journeys are compiled into the Worker, so a new version carries its own
 bundle. Add Cloudflare's version metadata binding and each new version makes
-that bundle live by itself, with nothing to call after `wrangler deploy`:
+that bundle live by itself, with nothing to call after `cf deploy`:
 
-```jsonc
-// wrangler.jsonc
-"version_metadata": { "binding": "CF_VERSION_METADATA" }
+```ts
+// cloudflare.config.ts, in worker.env
+CF_VERSION_METADATA: bindings.versionMetadata(),
 ```
 
 The first request or cron run an isolate serves reads which version's bundle
@@ -1964,7 +1987,8 @@ applied, say) is logged and retried a minute later.
 With a gradual deployment the newest version's bundle goes live as soon as
 that version serves its first request, whatever share of traffic it has.
 
-`wrangler rollback` restores an older version, which does not apply itself over
+Rolling back (`cf workers deployments create` with an older version at 100%) restores that
+version, which does not apply itself over
 the newer one. Call `POST /bundle/deploy` after a rollback: it applies the
 running version's bundle whatever is live, and records that version as the live
 one — so a newer version that serves again later puts its own bundle back, as a
@@ -2136,7 +2160,7 @@ the next trigger the policy allows enters again.
 | `sendwend/react-email` | `registryRenderer`, the email renderer over the registry (peers `react`, `react-dom`)              |
 | `sendwend/push`        | `registryPushRenderer`, push content from the registry                                             |
 | `sendwend/apns`        | `ApnsPushSender` over an `ApnsProviderToken`, token-based APNs over HTTP/2                         |
-| `sendwend/apns-relay`  | `startApnsRelay`, the Node HTTP/1.1 to HTTP/2 relay for `wrangler dev`                             |
+| `sendwend/apns-relay`  | `startApnsRelay`, the Node HTTP/1.1 to HTTP/2 relay for `cf dev`                                   |
 | `sendwend/fcm`         | `FcmPushSender` over an `FcmAccessToken`, FCM HTTP v1 for Android                                  |
 | `sendwend/webpush`     | `WebPushSender` over a `VapidSigner`, `generateVapidKeys`; standard Web Push with VAPID            |
 | `sendwend/webhooks`    | `SlackWebhookSender` and `DiscordWebhookSender`                                                    |

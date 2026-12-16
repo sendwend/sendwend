@@ -4,7 +4,7 @@ import { email } from './email';
 
 /**
  * Demo flows on a seconds-long timescale, so the whole pipeline is visible by
- * eye under a local wrangler dev: event → trigger → sleep → branch/wait →
+ * eye under a local `cf dev`: event → trigger → sleep → branch/wait →
  * render and send → goal exit.
  */
 

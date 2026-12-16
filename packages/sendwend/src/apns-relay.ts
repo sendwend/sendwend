@@ -3,7 +3,7 @@ import { http2Sessions } from './http2-client';
 
 /**
  * `sendwend/apns-relay` — a development-only HTTP/1.1 → HTTP/2 relay
- * for APNs, run under Node next to `wrangler dev`.
+ * for APNs, run under Node next to `cf dev`.
  *
  * APNs accepts HTTP/2 only, and workerd (the local Workers runtime) cannot
  * make an HTTP/2 subrequest, so a journey that pushes to an iPhone from a

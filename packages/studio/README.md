@@ -139,7 +139,7 @@ with the templates this code would serve — against them: a segment or action a
 pinned journey names that the bundle drops, a template gone or moved to another
 channel, a new required prop the pinned props never supplied. It prints the
 pinned versions, what the database still lacks (migrations), and what would
-break, and exits non-zero on a problem. Run it in CI ahead of `wrangler deploy`:
+break, and exits non-zero on a problem. Run it in CI ahead of `cf deploy`:
 on Cloudflare a new version's code serves the moment it is published, so the
 host's own refusal (`409` on deploy) comes too late to protect a running
 journey from a template change. See `sendwend`'s README, "Versioning".
