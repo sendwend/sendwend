@@ -4,7 +4,8 @@ import { PermanentError, awaitAnswer, isRetryableStatus } from '../engine/retry'
 import { signRequest } from './sigv4';
 
 /**
- * `emailTransport` from `sendwend/aws` — email through Amazon SES (the v2 `SendEmail` API) over
+ * `emailTransport` from `sendwend/aws` (or `sendwend/transports/ses`, the transport alone, for a
+ * Worker or a Node host) — email through Amazon SES (the v2 `SendEmail` API) over
  * plain `fetch` with a SigV4 signature, so the same transport runs in a Lambda and in a Worker.
  * Nothing here loads the AWS SDK or a Node-only credential chain.
  */

@@ -49,6 +49,11 @@ describe('emailTransport, chosen by import path', () => {
       new Set([aws.emailTransport, cloudflare.emailTransport, resend.emailTransport]).size
     ).toBe(3);
   });
+
+  test('the transport alone, for another platform, is the same function', () => {
+    expect(ses.emailTransport).toBe(aws.emailTransport);
+    expect(cloudflareEmail.emailTransport).toBe(cloudflare.emailTransport);
+  });
 });
 
 describe('emailTransport (Resend)', () => {

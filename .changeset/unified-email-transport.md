@@ -2,6 +2,6 @@
 'sendwend': major
 ---
 
-Email transports share one name, `emailTransport`, and the import path picks the provider: `sendwend/cloudflare` (Cloudflare Email), `sendwend/aws` (Amazon SES) and the new `sendwend/resend` (Resend, with the copy's idempotency key sent as `Idempotency-Key`).
+Email transports share one name, `emailTransport`, and the import path picks the provider: `sendwend/cloudflare` (Cloudflare Email), `sendwend/aws` (Amazon SES) and the new `sendwend/resend` (Resend, with the copy's idempotency key sent as `Idempotency-Key`). `sendwend/transports/ses` and `sendwend/transports/cloudflare-email` export the same `emailTransport` alone, for sending through a provider from another platform.
 
-Breaking: `cloudflareEmailTransport` and `sesEmailTransport` are removed, and so are the `sendwend/transports/cloudflare-email` and `sendwend/transports/ses` subpaths. Import `emailTransport` from `sendwend/cloudflare` or `sendwend/aws` instead.
+Breaking: `cloudflareEmailTransport` and `sesEmailTransport` are removed. Import `emailTransport` instead.
