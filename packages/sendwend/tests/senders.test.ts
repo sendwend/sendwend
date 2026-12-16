@@ -3,7 +3,7 @@ import type { EmailBindingLike } from '../src/cloudflare/bindings';
 import { EmailSender, trackEmail } from '../src/email-sender';
 import { PermanentError, isRetryable } from '../src/engine/retry';
 import { WebhookMessageSender, routeByChannel, routeByPlatform } from '../src/host/senders';
-import { cloudflareEmailTransport } from '../src/transports/cloudflare-email';
+import { emailTransport as cloudflareEmailTransport } from '../src/transports/cloudflare-email';
 
 /** The email channel over the Cloudflare binding transport, as the tests used to build it. */
 class CfEmailSender extends EmailSender {

@@ -10,7 +10,7 @@ import { type ChannelsConfig, channelsFromConfig, createProviderCache } from '..
 import { base64url } from '../src/jwt';
 import { renderPostgresDdl } from '../src/store/tables';
 import { emailTemplate, pushTemplate } from '../src/templates';
-import { cloudflareEmailTransport } from '../src/transports/cloudflare-email';
+import { emailTransport as cloudflareEmailTransport } from '../src/transports/cloudflare-email';
 import { generateVapidKeys } from '../src/webpush';
 import { FakeJourney } from './fake-cloudflare';
 import { type PgliteDatabase, pgliteDatabase } from './pglite';

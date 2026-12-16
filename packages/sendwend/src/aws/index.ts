@@ -48,7 +48,7 @@ import { type LambdaApi, sdkLambdaApi } from './lambda-api';
  *     config,
  *     env,                                        // parsed from process.env (zod)
  *     store: (env, database) => postgresJsStore(env.DATABASE_URL, database),
- *     email: (env) => sesEmailTransport({ region: env.AWS_REGION }),
+ *     email: (env) => emailTransport({ region: env.AWS_REGION }),  // SES
  *   });
  *   export const handler = journeys.handler;
  */
@@ -385,10 +385,11 @@ export function journeyLambda<Env extends JourneyLambdaEnv = JourneyLambdaEnv>(
 }
 
 export { EnvValidationError } from '../host/journey-host';
-export { SesSendError, sesEmailTransport } from '../transports/ses';
+export { SesSendError, emailTransport } from '../transports/ses';
 export type {
   AwsCredentialProvider,
   AwsCredentials,
+  EmailTransportOptions,
   SesEmailTransportOptions,
 } from '../transports/ses';
 export { sqsQueue } from '@sendwend/core/client';

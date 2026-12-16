@@ -256,9 +256,8 @@ export default defineConfig({
 
 ```ts
 // src/index.ts
-import { type JourneyEnv, journeyWorker } from 'sendwend/cloudflare';
+import { type JourneyEnv, emailTransport, journeyWorker } from 'sendwend/cloudflare';
 import { postgresJsStore } from 'sendwend/postgres-js';
-import { cloudflareEmailTransport } from 'sendwend/transports/cloudflare-email';
 import config from '../workflow.config';
 
 interface Env extends JourneyEnv {
@@ -269,7 +268,7 @@ interface Env extends JourneyEnv {
 const journeys = journeyWorker<Env>({
   config,
   store: (env, database) => postgresJsStore(env.HYPERDRIVE.connectionString, database),
-  email: (env) => cloudflareEmailTransport({ binding: env.EMAIL }),
+  email: (env) => emailTransport({ binding: env.EMAIL }),
 });
 
 /** The wrangler `workflows` binding's class_name. */
@@ -774,17 +773,33 @@ The transport is the host's `email` option, chosen independently of where the
 workflow runs. Rendering, tracking and the tracked-link commit happen before it,
 the same for every provider (`EmailSender`):
 
-| Transport                                                                  | Import                                 |
-| -------------------------------------------------------------------------- | -------------------------------------- |
-| `cloudflareEmailTransport({ binding })` — a Worker's `send_email`          | `sendwend/transports/cloudflare-email` |
-| `cloudflareEmailTransport({ accountId, apiToken })` — REST, anywhere       | `sendwend/transports/cloudflare-email` |
-| `sesEmailTransport({ region, credentials? })` — SES v2, SigV4 over `fetch` | `sendwend/transports/ses`              |
+Every provider exports the same `emailTransport`; the import path picks the provider:
 
-`sesEmailTransport` runs in a Worker and in Node alike. Without `credentials` it
-reads `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` at send
-time (a Lambda's execution role); a Worker passes them, or a provider, from its
-env. Neither SES nor Cloudflare Email Service accepts an idempotency key, so the
+```ts
+import { emailTransport } from 'sendwend/aws'; // Amazon SES
+import { emailTransport } from 'sendwend/cloudflare'; // Cloudflare Email
+import { emailTransport } from 'sendwend/resend'; // Resend
+```
+
+| Call                                                                    | Provider         | Import                |
+| ----------------------------------------------------------------------- | ---------------- | --------------------- |
+| `emailTransport({ binding })` — a Worker's `send_email`                 | Cloudflare Email | `sendwend/cloudflare` |
+| `emailTransport({ accountId, apiToken })` — Cloudflare's REST API       | Cloudflare Email | `sendwend/cloudflare` |
+| `emailTransport({ region, credentials? })` — SES v2, SigV4 over `fetch` | Amazon SES       | `sendwend/aws`        |
+| `emailTransport({ apiKey })` — Resend's REST API over `fetch`           | Resend           | `sendwend/resend`     |
+
+`sendwend/aws` and `sendwend/cloudflare` also carry their platform's host, so each fits its
+own platform; `sendwend/resend` loads nothing platform-specific and runs anywhere (Worker,
+Lambda, Node).
+
+See [Email across platforms](#email-across-platforms) for a provider on another platform.
+
+Without `credentials` the SES transport reads `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` /
+`AWS_SESSION_TOKEN` at send time (a Lambda's execution role). Neither SES nor Cloudflare Email Service accepts an idempotency key, so the
 engine itself keeps a copy from going out twice — see [Delivery guarantee](#delivery-guarantee).
+Resend does: its transport sends the copy's key as `Idempotency-Key`, so a retry of a send
+Resend already took (its answer lost on the way back) is not delivered again while Resend
+remembers the key (24 hours).
 A host whose workflows send email but that has no `email` option (nor a
 `messages` override) fails when it is created, naming those workflows.
 
@@ -833,6 +848,83 @@ a patch names it.
 An email step refuses to send when the profile has no `email`.
 `GET /preview/<id>?props=<JSON>` renders a template, with the subject in the
 `x-subject` header.
+
+#### Email across platforms
+
+The provider does not have to match the platform. `sendwend/cloudflare` and `sendwend/aws` also
+carry their platform's host, so a host on the other platform imports the transport alone from
+`sendwend/transports`, where each one is named by its provider:
+
+```ts
+import {
+  cloudflareEmailTransport,
+  resendEmailTransport,
+  sesEmailTransport,
+} from 'sendwend/transports';
+```
+
+| Host               | Provider                | Call                                                |
+| ------------------ | ----------------------- | --------------------------------------------------- |
+| Cloudflare Worker  | Amazon SES              | `sesEmailTransport({ region, credentials })`        |
+| Node or AWS Lambda | Cloudflare Email (REST) | `cloudflareEmailTransport({ accountId, apiToken })` |
+
+Each is the same function as `emailTransport` on its provider's own path, with the same
+options and delivery behaviour. `sendwend/cloudflare` loads `cloudflare:workers`, so it cannot
+be imported outside a Worker; `sendwend/aws` loads the Lambda host and its optional peer
+dependencies, which a Worker does not need. `sendwend/transports` loads neither. Resend needs
+none of this: `sendwend/resend` runs everywhere.
+
+A Worker that sends through SES. It has no execution role, so the credentials come from its
+env (Worker secrets):
+
+```ts
+// src/index.ts (Cloudflare Worker)
+import { type JourneyEnv, journeyWorker } from 'sendwend/cloudflare';
+import { postgresJsStore } from 'sendwend/postgres-js';
+import { sesEmailTransport } from 'sendwend/transports';
+import config from '../workflow.config';
+
+interface Env extends JourneyEnv {
+  HYPERDRIVE: { connectionString: string };
+  AWS_ACCESS_KEY_ID: string;
+  AWS_SECRET_ACCESS_KEY: string;
+}
+
+const journeys = journeyWorker<Env>({
+  config,
+  store: (env, database) => postgresJsStore(env.HYPERDRIVE.connectionString, database),
+  email: (env) =>
+    sesEmailTransport({
+      region: 'eu-west-1',
+      credentials: {
+        accessKeyId: env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+      },
+    }),
+});
+```
+
+A Lambda that sends through Cloudflare Email's REST API, with an API token allowed to send for
+the account:
+
+```ts
+// src/aws.ts (AWS Lambda)
+import { journeyLambda } from 'sendwend/aws';
+import { postgresJsStore } from 'sendwend/postgres-js';
+import { cloudflareEmailTransport } from 'sendwend/transports';
+import config from '../workflow.config';
+import { env } from './env.aws';
+
+const journeys = journeyLambda({
+  config,
+  env,
+  store: (env, database) => postgresJsStore(env.DATABASE_URL, database),
+  email: (env) =>
+    cloudflareEmailTransport({ accountId: env.CF_ACCOUNT_ID, apiToken: env.CF_EMAIL_TOKEN }),
+});
+
+export const handler = journeys.handler;
+```
 
 ### Push
 
@@ -1529,7 +1621,7 @@ The Worker needs two bindings, named as in `JourneyEnv` and the quick start's `w
 
 The Worker needs the `nodejs_compat` compatibility flag (the bearer check uses
 `node:crypto`'s `timingSafeEqual`). Add the `EMAIL` send_email binding
-when it sends through Cloudflare Email (`cloudflareEmailTransport({ binding: env.EMAIL })`), and a `triggers.crons` entry with `scheduled`
+when it sends through Cloudflare Email (`emailTransport({ binding: env.EMAIL })` from `sendwend/cloudflare`), and a `triggers.crons` entry with `scheduled`
 exported to run the segment sweep.
 
 Set `API_TOKEN` in production: a host whose `ENVIRONMENT` resolves to `production` refuses every
@@ -1566,9 +1658,9 @@ database.
 
 ### Cloudflare deployment notes
 
-- **Email transport.** Pass `email` explicitly: `cloudflareEmailTransport({ binding: env.EMAIL })`
-  for Cloudflare Email, or `sesEmailTransport({ region, credentials })` with credentials from the
-  Worker's env, since a Worker has no execution role. A Worker whose workflows email without one
+- **Email transport.** Pass `email` explicitly: `emailTransport({ binding: env.EMAIL })` from
+  `sendwend/cloudflare` for Cloudflare Email, or `emailTransport({ apiKey: env.RESEND_API_KEY })`
+  from `sendwend/resend` for Resend. A Worker whose workflows email without one
   fails at startup.
 - **List-Unsubscribe.** Cloudflare Email rejects a `List-Unsubscribe` header with a non-TLS URI, so
   the one-click header is only sent with an https `WORKFLOW_ORIGIN`. `wrangler dev` on
@@ -1598,9 +1690,8 @@ dependencies (no `skipLibCheck`) also needs `@types/aws-lambda`.
 
 ```ts
 // src/aws.ts
-import { journeyLambda } from 'sendwend/aws';
+import { emailTransport, journeyLambda } from 'sendwend/aws';
 import { postgresJsStore } from 'sendwend/postgres-js';
-import { sesEmailTransport } from 'sendwend/transports/ses';
 import config from '../workflow.config';
 import { env } from './env.aws'; // process.env, parsed with zod
 
@@ -1608,7 +1699,7 @@ const journeys = journeyLambda({
   config,
   env,
   store: (env, database) => postgresJsStore(env.DATABASE_URL, database),
-  email: (env) => sesEmailTransport({ region: env.AWS_REGION }),
+  email: (env) => emailTransport({ region: env.AWS_REGION }), // SES
 });
 
 export const handler = journeys.handler;

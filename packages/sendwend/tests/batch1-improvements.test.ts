@@ -5,10 +5,14 @@ import { z } from 'zod';
 import {
   EnvValidationError as AwsEnvValidationError,
   journeyLambda,
-  sesEmailTransport,
+  emailTransport as sesEmailTransport,
   sqsQueue,
 } from '../src/aws/index';
-import { cloudflareEmailTransport, cloudflareQueue, journeyWorker } from '../src/cloudflare/index';
+import {
+  emailTransport as cloudflareEmailTransport,
+  cloudflareQueue,
+  journeyWorker,
+} from '../src/cloudflare/index';
 import { assertPushConfig, compileConfig, defineConfig } from '../src/config';
 import { defineContract } from '../src/contract';
 import { action, performed, trigger, workflow } from '../src/dsl';
