@@ -1,5 +1,12 @@
 # @sendwend/studio
 
+## 2.6.1
+
+### Patch Changes
+
+- Updated dependencies [ea119c3]
+  - sendwend@14.0.0
+
 ## 2.6.0
 
 ### Minor Changes
