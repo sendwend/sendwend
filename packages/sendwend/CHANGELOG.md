@@ -1,5 +1,16 @@
 # sendwend
 
+## 14.1.0
+
+### Minor Changes
+
+- 99aab35: `JourneyClient.queue()` takes an array of batches as well as one. Every batch is validated before any is sent, then they go out with Cloudflare Queues `sendBatch` (100 messages / 256 KB per call) or SQS `SendMessageBatch` (10 entries / 256 KiB per call), split automatically; custom transports are called once per batch. A send that fails part way throws `JourneyQueueError` with the batches that were not queued.
+
+### Patch Changes
+
+- Updated dependencies [99aab35]
+  - @sendwend/core@0.3.0
+
 ## 14.0.1
 
 ### Patch Changes
