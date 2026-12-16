@@ -60,9 +60,10 @@ export interface JourneyHostOptions<Env extends JourneyEnv> {
    */
   store: (env: Env, database: { schema: string }) => JourneyStore | StoreLease;
   /**
-   * Where journey emails go: a transport built from the validated env — `sesEmailTransport(...)`,
-   * `cloudflareEmailTransport(...)`, or your own. Which one is independent of where the workflow
-   * runs. Without it the email channel fails its sends, saying so.
+   * Where journey emails go: a transport built from the validated env — `emailTransport(...)`
+   * from `sendwend/aws` (SES), `sendwend/cloudflare` (Cloudflare Email) or `sendwend/resend`
+   * (Resend), a provider-named one from `sendwend/transports` for a provider on another
+   * platform, or your own. Which one is independent of where the workflow runs. Without it the email channel fails its sends, saying so.
    */
   email?: (env: Env) => EmailTransport;
   /**
@@ -199,7 +200,7 @@ export function createJourneyHost<Env extends JourneyEnv>(
   if (options.email === undefined && options.messages === undefined && emailing.length > 0) {
     throw new TypeError(
       `workflows ${emailing.map((w) => `'${w.id}'`).join(', ')} send email, but the host has no ` +
-        '`email` transport: pass `email: (env) => cloudflareEmailTransport(...)` or `sesEmailTransport(...)`'
+        '`email` transport: pass `email: (env) => emailTransport(...)`, imported from sendwend/aws, sendwend/cloudflare or sendwend/resend'
     );
   }
   // Checked once per env object: the runtime hands the same one to every request of an isolate

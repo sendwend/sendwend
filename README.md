@@ -82,7 +82,7 @@ and follow [Installation](https://sendwend.com/docs/get-started/installation).
 | [AWS Lambda](https://sendwend.com/docs/integrations/aws-lambda)        | One Lambda durable function behind a Function URL             |
 | [Node + Postgres](https://sendwend.com/docs/integrations/self-hosting) | A Node process; instances are rows, claimed by workers        |
 
-Channels: email (React Email, over Amazon SES or Cloudflare Email), Web Push, APNs, FCM, Slack and
+Channels: email (React Email, over Amazon SES, Cloudflare Email or Resend), Web Push, APNs, FCM, Slack and
 Discord. Sendwend has no visual editor, SMS or in-app messages; if the people building journeys do
 not write code, a SaaS tool is the better fit (see the
 [comparison](https://sendwend.com/docs/get-started/comparison)).
