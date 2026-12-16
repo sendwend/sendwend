@@ -4,7 +4,8 @@ import { PermanentError, awaitAnswer, isRetryableStatus } from '../engine/retry'
 import { signRequest } from './sigv4';
 
 /**
- * `sendwend/transports/ses` — email through Amazon SES (the v2 `SendEmail` API) over
+ * `emailTransport` from `sendwend/aws` (also `sendwend/transports/ses`, which loads nothing
+ * Lambda-specific, for a Worker that sends through SES) — email through Amazon SES (the v2 `SendEmail` API) over
  * plain `fetch` with a SigV4 signature, so the same transport runs in a Lambda and in a Worker.
  * Nothing here loads the AWS SDK or a Node-only credential chain.
  */
@@ -103,7 +104,7 @@ function environmentCredentials(): AwsCredentials {
   const secretAccessKey = env?.AWS_SECRET_ACCESS_KEY?.trim();
   if (!accessKeyId || !secretAccessKey) {
     throw new PermanentError(
-      'sesEmailTransport: no credentials — pass `credentials`, or run where AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are set (a Lambda execution role)',
+      'emailTransport (SES): no credentials — pass `credentials`, or run where AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are set (a Lambda execution role)',
       { reason: 'not_configured' }
     );
   }
@@ -115,7 +116,17 @@ function environmentCredentials(): AwsCredentials {
   };
 }
 
-export function sesEmailTransport(options: SesEmailTransportOptions): EmailTransport {
+/** `emailTransport`'s options under `sendwend/aws` and `sendwend/transports/ses`. */
+export type EmailTransportOptions = SesEmailTransportOptions;
+
+/**
+ * Email through Amazon SES. The same name is exported by `sendwend/cloudflare` (Cloudflare
+ * Email) and `sendwend/resend` (Resend): the import path picks the provider.
+ *
+ *   import { emailTransport } from 'sendwend/aws';
+ *   email: (env) => emailTransport({ region: env.AWS_REGION }),
+ */
+export function emailTransport(options: SesEmailTransportOptions): EmailTransport {
   const endpoint = (options.endpoint ?? `https://email.${options.region}.amazonaws.com`).replace(
     /\/$/,
     ''
@@ -195,3 +206,6 @@ export function sesEmailTransport(options: SesEmailTransportOptions): EmailTrans
     },
   };
 }
+
+/** @deprecated Renamed: use `emailTransport` from `sendwend/aws`. */
+export const sesEmailTransport: typeof emailTransport = emailTransport;

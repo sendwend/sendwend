@@ -20,8 +20,9 @@ export interface ExecutionContextLike {
 
 /**
  * `journeyWorker`'s options: the host's (config, store, email transport, observer, ...). The
- * email transport is the host's choice — `cloudflareEmailTransport({ binding: env.EMAIL })` for
- * Cloudflare Email, `sesEmailTransport(...)` for SES.
+ * email transport is the host's choice — `emailTransport({ binding: env.EMAIL })` from this
+ * module for Cloudflare Email, `emailTransport(...)` from `sendwend/transports/ses` for SES or
+ * from `sendwend/resend` for Resend.
  */
 export type JourneyWorkerOptions<Env extends JourneyEnv> = JourneyHostOptions<Env>;
 

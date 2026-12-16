@@ -11,6 +11,7 @@
     "postgres",
     "push-notifications",
     "react-email",
+    "resend",
     "typescript",
     "workflow"
   ],
@@ -68,6 +69,16 @@
       "require": {
         "types": "./dist/aws/index.d.cts",
         "default": "./dist/aws/index.cjs"
+      }
+    },
+    "./resend": {
+      "import": {
+        "types": "./dist/resend/index.d.mts",
+        "default": "./dist/resend/index.mjs"
+      },
+      "require": {
+        "types": "./dist/resend/index.d.cts",
+        "default": "./dist/resend/index.cjs"
       }
     },
     "./node": {
@@ -158,6 +169,16 @@
       "require": {
         "types": "./dist/transports/cloudflare-email.d.cts",
         "default": "./dist/transports/cloudflare-email.cjs"
+      }
+    },
+    "./transports/resend": {
+      "import": {
+        "types": "./dist/transports/resend.d.mts",
+        "default": "./dist/transports/resend.mjs"
+      },
+      "require": {
+        "types": "./dist/transports/resend.d.cts",
+        "default": "./dist/transports/resend.cjs"
       }
     },
     "./push": {

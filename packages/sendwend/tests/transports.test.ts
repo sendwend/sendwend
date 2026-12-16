@@ -5,8 +5,15 @@ import { mimeAddress } from '../src/email';
 import { type EmailMessage, EmailSender, unsubscribeHeaders } from '../src/email-sender';
 import type { OutboundMessage } from '../src/engine/ports';
 import { isUnanswered } from '../src/engine/retry';
-import { CloudflareEmailError, cloudflareEmailTransport } from '../src/transports/cloudflare-email';
-import { SesSendError, sesEmailTransport, sesErrorType } from '../src/transports/ses';
+import {
+  CloudflareEmailError,
+  emailTransport as cloudflareEmailTransport,
+} from '../src/transports/cloudflare-email';
+import {
+  SesSendError,
+  emailTransport as sesEmailTransport,
+  sesErrorType,
+} from '../src/transports/ses';
 import { signRequest } from '../src/transports/sigv4';
 
 /**

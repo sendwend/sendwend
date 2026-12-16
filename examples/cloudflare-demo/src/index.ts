@@ -1,6 +1,5 @@
-import { type JourneyEnv, journeyWorker } from 'sendwend/cloudflare';
+import { type JourneyEnv, emailTransport, journeyWorker } from 'sendwend/cloudflare';
 import { postgresJsStore } from 'sendwend/postgres-js';
-import { cloudflareEmailTransport } from 'sendwend/transports/cloudflare-email';
 import config from '../workflow.config';
 
 /**
@@ -9,8 +8,8 @@ import config from '../workflow.config';
  * writes them to files), the demo's custom action, and the bundle each version makes live by
  * itself. Email previews: `GET /preview/<key>?props=<JSON>`.
  *
- * The email transport is chosen here, not by the runtime: swap in
- * `sesEmailTransport(...)` from `sendwend/transports/ses` to send through SES.
+ * The email transport is chosen here, not by the runtime: import `emailTransport` from
+ * `sendwend/resend` to send through Resend, or from `sendwend/transports/ses` for SES.
  */
 interface Env extends JourneyEnv {
   HYPERDRIVE: { connectionString: string };
@@ -20,7 +19,7 @@ interface Env extends JourneyEnv {
 const journeys = journeyWorker<Env>({
   config,
   store: (env, database) => postgresJsStore(env.HYPERDRIVE.connectionString, database),
-  email: (env) => cloudflareEmailTransport({ binding: env.EMAIL }),
+  email: (env) => emailTransport({ binding: env.EMAIL }),
 });
 
 export const DemoJourneyRunner = journeys.Runner;

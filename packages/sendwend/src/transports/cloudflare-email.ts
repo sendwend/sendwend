@@ -4,7 +4,8 @@ import { awaitAnswer, isRetryableStatus } from '../engine/retry';
 import type { EmailAddress } from '../template-rules';
 
 /**
- * `sendwend/transports/cloudflare-email` — Cloudflare Email Service, through the
+ * `emailTransport` from `sendwend/cloudflare` (also `sendwend/transports/cloudflare-email`,
+ * which loads nothing Worker-specific, for REST from a Lambda or Node) — Cloudflare Email Service, through the
  * Worker's `send_email` binding or, from anywhere else (a Lambda), its REST API. Both take the
  * same finished email; only the call and the way each reports a failure differ.
  */
@@ -70,7 +71,17 @@ export class CloudflareEmailError extends Error {
   }
 }
 
-export function cloudflareEmailTransport(options: CloudflareEmailTransportOptions): EmailTransport {
+/** `emailTransport`'s options under `sendwend/cloudflare` and `sendwend/transports/cloudflare-email`. */
+export type EmailTransportOptions = CloudflareEmailTransportOptions;
+
+/**
+ * Email through Cloudflare Email Service. The same name is exported by `sendwend/aws` (SES) and
+ * `sendwend/resend` (Resend): the import path picks the provider.
+ *
+ *   import { emailTransport } from 'sendwend/cloudflare';
+ *   email: (env) => emailTransport({ binding: env.EMAIL }),
+ */
+export function emailTransport(options: CloudflareEmailTransportOptions): EmailTransport {
   if (options.binding !== undefined) {
     const { binding } = options;
     return {
@@ -91,7 +102,9 @@ export function cloudflareEmailTransport(options: CloudflareEmailTransportOption
   // Checked at runtime too: a JS caller can pass neither
   const given = options as { accountId?: unknown; apiToken?: unknown };
   if (typeof given.accountId !== 'string' || typeof given.apiToken !== 'string') {
-    throw new TypeError('cloudflareEmailTransport needs { binding } or { accountId, apiToken }');
+    throw new TypeError(
+      'emailTransport (Cloudflare Email) needs { binding } or { accountId, apiToken }'
+    );
   }
   const { accountId, apiToken } = options;
   const endpoint = (options.endpoint ?? 'https://api.cloudflare.com/client/v4').replace(/\/$/, '');
@@ -138,3 +151,6 @@ export function cloudflareEmailTransport(options: CloudflareEmailTransportOption
     },
   };
 }
+
+/** @deprecated Renamed: use `emailTransport` from `sendwend/cloudflare`. */
+export const cloudflareEmailTransport: typeof emailTransport = emailTransport;

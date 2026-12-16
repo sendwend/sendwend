@@ -41,7 +41,7 @@ const journeys = journeyNode({
   // Pushes need a device (POST /devices) and Apple or Google credentials: with no device, none is sent
   env,
   // No email provider needed to try it: print each email instead of sending it.
-  // In production use sesEmailTransport (sendwend/transports/ses) or Cloudflare Email.
+  // In production use emailTransport from sendwend/resend, or from sendwend/transports/ses (SES).
   email: () => ({
     async send(message) {
       console.log(`\n✉️  to ${message.to}: "${message.subject}"`);

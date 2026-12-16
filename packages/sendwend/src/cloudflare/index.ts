@@ -84,8 +84,17 @@ export type { ClassifyOptions, ClickFacts, RequestFacts, Verdict } from '../repo
 export type { QueueMessageLike } from '../host/batch';
 export { EnvValidationError, journeyWorker } from './worker';
 export type { ExecutionContextLike, JourneyWorker, JourneyWorkerOptions } from './worker';
-export { CloudflareEmailError, cloudflareEmailTransport } from '../transports/cloudflare-email';
-export type { CloudflareEmailTransportOptions } from '../transports/cloudflare-email';
+export {
+  CloudflareEmailError,
+  // Deprecated, kept for hosts written before `emailTransport`
+  // oxlint-disable-next-line typescript/no-deprecated
+  cloudflareEmailTransport,
+  emailTransport,
+} from '../transports/cloudflare-email';
+export type {
+  CloudflareEmailTransportOptions,
+  EmailTransportOptions,
+} from '../transports/cloudflare-email';
 export { cloudflareQueue } from '@sendwend/core/client';
 export type { JourneyQueueBinding, QueueSend } from '@sendwend/core/client';
 // The data plane lives in ../store; re-exported here so a Cloudflare host imports one path.
