@@ -162,3 +162,149 @@ describe('JourneyClient subscriptions', () => {
     expect(calls).toHaveLength(3);
   });
 });
+
+describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
+  test('devices.register, unbind and remove post to the device routes', async () => {
+    const { calls, fetchFn } = stub(200, { ok: true, woke: 0 });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+    await client.devices.register({ userId: 'u1', deviceId: 'd1', token: 'tok', platform: 'web' });
+    await client.devices.unbind('tok');
+    await client.devices.remove('tok');
+    expect(calls.map((c) => [c.url, JSON.parse(c.init.body as string)])).toEqual([
+      [
+        'https://wf.example/devices',
+        { userId: 'u1', deviceId: 'd1', token: 'tok', platform: 'web' },
+      ],
+      ['https://wf.example/devices/unbind', { token: 'tok' }],
+      ['https://wf.example/devices/remove', { token: 'tok' }],
+    ]);
+  });
+
+  test('subscriptions.get reads by user id, or by message id', async () => {
+    const { calls, fetchFn } = stub(200, {});
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+    await client.subscriptions.get('a/b');
+    await client.subscriptions.get({ messageId: 'm 1' });
+    expect(calls.map((c) => [c.init.method, c.url])).toEqual([
+      ['GET', 'https://wf.example/subscriptions/a%2Fb'],
+      ['GET', 'https://wf.example/subscriptions/by-message/m%201'],
+    ]);
+  });
+
+  test('unsubscribe and subscribe post every entry as named, one or many', async () => {
+    const { calls, fetchFn } = stub(200, { ok: true, applied: 1, skipped: [] });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+    await client.subscriptions.unsubscribe({ userId: 'u1', channel: 'email' });
+    await client.subscriptions.unsubscribe([
+      { userId: 'u2', channel: 'push', topic: 'tips', at: 5 },
+      { messageId: 'm1', all: true },
+    ]);
+    await client.subscriptions.subscribe({ userId: 'u1', channel: 'email' });
+    expect(calls.map((c) => [c.url, JSON.parse(c.init.body as string)])).toEqual([
+      [
+        'https://wf.example/subscriptions/unsubscribe',
+        { entries: [{ userId: 'u1', channel: 'email' }] },
+      ],
+      [
+        'https://wf.example/subscriptions/unsubscribe',
+        {
+          entries: [
+            { userId: 'u2', channel: 'push', topic: 'tips', at: 5 },
+            { messageId: 'm1', all: true },
+          ],
+        },
+      ],
+      [
+        'https://wf.example/subscriptions/subscribe',
+        { entries: [{ userId: 'u1', channel: 'email' }] },
+      ],
+    ]);
+  });
+
+  test('a long import goes out in requests of 1000, and skipped positions index the whole array', async () => {
+    const calls: unknown[][] = [];
+    const fetchFn: typeof fetch = async (_url, init) => {
+      const { entries } = JSON.parse(init?.body as string) as { entries: unknown[] };
+      calls.push(entries);
+      // The server skips the first entry of each request
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          applied: entries.length - 1,
+          skipped: [{ index: 0, reason: 'erased' }],
+        })
+      );
+    };
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+    const entries = Array.from({ length: 2500 }, (_, i) => ({
+      userId: `u${i}`,
+      channel: 'email' as const,
+    }));
+    const result = await client.subscriptions.unsubscribe(entries);
+    expect(calls.map((c) => c.length)).toEqual([1000, 1000, 500]);
+    expect(result).toEqual({
+      ok: true,
+      applied: 2497,
+      skipped: [
+        { index: 0, reason: 'erased' },
+        { index: 1000, reason: 'erased' },
+        { index: 2000, reason: 'erased' },
+      ],
+    });
+  });
+
+  test('a bad time or id anywhere in a long import refuses it before the first request', async () => {
+    const { calls, fetchFn } = stub(200, { ok: true, applied: 0, skipped: [] });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+    const entries = [
+      ...Array.from({ length: 1000 }, (_, i) => ({ userId: `u${i}`, channel: 'email' as const })),
+      { userId: 'late', channel: 'email' as const, at: -1 },
+      { userId: '', channel: 'push' as const },
+      { messageId: '' },
+      { userId: 'soon', channel: 'email' as const, at: Date.now() + 3_600_000 },
+    ];
+    const error = await client.subscriptions.unsubscribe(entries).catch((e: unknown) => e);
+    expect((error as JourneyValidationError).issues).toEqual([
+      {
+        path: '[1000].at',
+        message: 'must be a non-negative integer no later than 5 minutes in the future',
+      },
+      { path: '[1001].userId', message: 'must be a non-empty string' },
+      { path: '[1002].messageId', message: 'must be a non-empty string' },
+      {
+        path: '[1003].at',
+        message: 'must be a non-negative integer no later than 5 minutes in the future',
+      },
+    ]);
+    const subscribe = await client.subscriptions
+      .subscribe({ userId: 'u1', channel: 'email', at: 1 } as never)
+      .catch((e: unknown) => e);
+    expect((subscribe as JourneyValidationError).issues).toEqual([
+      { path: '[0].at', message: 'only an unsubscribe takes a time' },
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  test('with a contract, an undeclared topic or an unknown channel refuses the whole array before any request', async () => {
+    const contract = defineContract({
+      events: {},
+      profile: z.strictObject({}),
+      subscriptions: { topics: ['promotions', 'newsletter'] },
+    });
+    const { calls, fetchFn } = stub(200, { ok: true, applied: 0, skipped: [] });
+    const client = new JourneyClient({ origin: 'https://wf.example', contract, fetch: fetchFn });
+    const error = await client.subscriptions
+      .unsubscribe([
+        { userId: 'u1', channel: 'email', topic: 'promotions' },
+        { userId: 'u2', channel: 'email', topic: 'digest' as never },
+        { userId: 'u3', channel: 'sms' as never },
+      ])
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(JourneyValidationError);
+    expect((error as JourneyValidationError).issues).toEqual([
+      { path: '[1].topic', message: 'not a declared topic' },
+      { path: '[2].channel', message: 'not a subscription channel' },
+    ]);
+    expect(calls).toEqual([]);
+  });
+});

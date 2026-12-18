@@ -96,7 +96,7 @@ it, and the template says what to show instead. The engine fills no defaults.
 ("offers", "tips"), not channels — ids only (a plain token; the app's i18n gives
 them names). A plain array literal is enough: `defineContract` keeps the
 literals, and the union they form types every email and push template's
-`topic`, the config and `JourneyClient.setSubscriptions`. A user opts out of a
+`topic`, the config and `JourneyClient.subscriptions`. A user opts out of a
 topic per channel (the preference page is topic × channel), or of a whole
 channel; the engine keeps that record and is the one source of truth for it
 (see [Email](#email), [Push](#push) and [`JourneyClient`](#journeyclient)).
@@ -836,12 +836,13 @@ Worker's plain confirmation page settles without the app. The **footer** is for 
 `https://acme.test/settings/email?m=<message id>` (the page's own query is kept, `m` set beside
 it). The message id in `m` is how the page knows the recipient without a login: it is the
 capability, an unguessable UUID that only ever reached that mailbox, the same trust `/t/u` runs
-on. The page's API calls `GET /subscriptions/by-message/<m>` with the bearer
-(`JourneyClient.getSubscriptionsByMessage`), gets the recipient's record plus
+on. The page's API reads with `GET /subscriptions/by-message/<m>` and the bearer
+(`journeys.subscriptions.get({ messageId })`), gets the recipient's record plus
 `message: { channel, topic }` to highlight the topic that email belonged to, and writes with
-`PUT /subscriptions/by-message/<m>` (`setSubscriptionsByMessage`), the same patch as the user
-endpoint. An id that names no copy (never sent, or erased with its user by `/users/forget`) or a
-transactional one answers 404, the rule `/t/u` applies: show the link as expired. The Worker
+`subscriptions.unsubscribe({ messageId })` / `subscriptions.subscribe({ messageId })`, which take
+the copy's user, channel and topic. An id that names no copy (never sent, or erased with its user
+by `/users/forget`) or a transactional one answers 404 on the read and is skipped on a write
+(`unknown_message`), the rule `/t/u` applies: show the link as expired. The Worker
 does not rate-limit these routes; the app's proxy does, as it sees fit. The link is tracked as
 an ordinary click (`/t/l/...`), never as an unsubscribe: `preferencesUrl` must not share its
 origin and path with `unsubscribeUrl` (or a template's own), and the config refuses one that
@@ -854,12 +855,10 @@ skipped while its topic (on email) or all email is opted out, a transactional em
 and `reachable('email')` reads the all-email opt-out only — a user unsubscribed from one topic
 is still reachable, so an `exitWhen: not(reachable('email'))` fires on "all email", not on a
 topic. An email opt-out says nothing about push: the same topic is opted out per channel. The
-app reads and sets the record through `GET` / `PUT /subscriptions/:userId`
-(`JourneyClient.getSubscriptions` / `setSubscriptions`), which is how a signed-in preference
-page is built: the engine holds the truth, the page shows it. The all-email opt-out and the
-topic opt-outs are separate records: `all: false` masks every topic, whatever its own flag says,
-and `all: true` clears only the all-email opt-out — a topic opted out on its own stays off until
-a patch names it.
+app reads and sets the record through `journeys.subscriptions` (`get`, `unsubscribe`,
+`subscribe`; see [Subscriptions](#subscriptions)), which is how a signed-in preference page is
+built: the engine holds the truth, the page shows it. The all-email opt-out masks every topic,
+whatever its own flag says.
 
 An email step refuses to send when the profile has no `email`.
 `GET /preview/<id>?props=<JSON>` renders a template, with the subject in the
@@ -963,17 +962,21 @@ A push is a **topic** push (one of the contract's `subscriptions.topics`) or a
 **transactional** one (`transactional: true`: a code, a receipt, a reply), like
 an email. A topic push is skipped while the user opted out of that topic on
 push, or of all push; a transactional push always goes. The app records the
-opt-outs through `PUT /subscriptions/:userId` (`JourneyClient.setSubscriptions`
-with `{ push: { all?, topics? } }`), which is the in-app switch App Store Review
-Guideline 4.5.4 requires for marketing pushes: `push.all: false` is "no
-promotional notifications", a topic `false` is one category off. The opt-outs are
+opt-outs through `journeys.subscriptions.unsubscribe({ userId, channel: 'push', topic? })`
+(and `subscribe` back), which is the in-app switch App Store Review Guideline 4.5.4
+requires for marketing pushes: the whole channel is "no promotional notifications", a
+topic is one category off. The opt-outs are
 per channel: a topic switched off for push is still sent by email.
 `reachable('push')` is a device plus no all-push opt-out; a topic opt-out leaves
 it true. Changing `push.all` wakes the waits on it, as a device change does.
 
 Pushes go to the devices the engine keeps. The app registers each token with
-`JourneyClient.registerDevice(userId, { token, platform })`, and a token moves
-to the latest user that registers it. Each platform is turned on by the config,
+`journeys.devices.register({ userId, token, platform })`, and a token moves
+to the latest user that registers it. A device is where a push goes, an opt-out
+whether it goes: registering or removing a device never changes an opt-out, so a
+user who turned notifications off in the system settings (the token is removed at
+the next send) and back on registers the token again, and finds their topic
+choices as they left them. Each platform is turned on by the config,
 with its secret in the environment:
 
 | Platform  | Config                                              | Secret                                  | Transport          |
@@ -1239,20 +1242,20 @@ throws `JourneyClientError` with its status and body.
 const journeys = new JourneyClient({ contract, origin, token });
 ```
 
-| Method                                                                | Endpoint                          | Does                                                                               |
-| --------------------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------- |
-| `ingest({ userId?, visitorId?, profile?, events? })`                  | `POST /ingest`                    | The one way in: merge a visitor, then the profile, then record the events in order |
-| `registerDevice({ deviceId?, userId?, visitorId?, token, platform })` | `POST /devices`                   | Register a push token for whoever holds the device now                             |
-| `unbindDevice(token)`                                                 | `POST /devices/unbind`            | Signed out: the token stays, bound to nobody                                       |
-| `removeDevice(token)`                                                 | `POST /devices/remove`            | Forget a token for good                                                            |
-| `messageOpened(userId, messageId)`                                    | `POST /messages/opened`           | A journey push tapped open (the `message_id` it carried)                           |
-| `getSubscriptions(userId)`                                            | `GET /subscriptions/…`            | `{ email, push }`, each `{ all, topics }`, `true` = on                             |
-| `setSubscriptions(userId, patch)`                                     | `PUT /subscriptions/…`            | Change what the patch names; answers the new state                                 |
-| `getSubscriptionsByMessage(messageId)`                                | `GET /subscriptions/by-message/…` | The recipient's record by a copy's id, plus `message: { channel, topic }`          |
-| `setSubscriptionsByMessage(messageId, patch)`                         | `PUT /subscriptions/by-message/…` | The same patch, for the copy's recipient; answers as the GET does                  |
-| `forgetUser(userId)`                                                  | `POST /users/forget`              | Stop the user's journeys and erase their data                                      |
-| `forgetVisitor(visitorId)`                                            | `POST /users/forget`              | The same for a visitor who never signed in                                         |
-| `deploy(bundle)`                                                      | `POST /deploy`                    | Deploy a compiled bundle (development; a production host with its own answers 409) |
+| Method                                                                  | Endpoint                          | Does                                                                                |
+| ----------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------- |
+| `ingest({ userId?, visitorId?, profile?, events? })`                    | `POST /ingest`                    | The one way in: merge a visitor, then the profile, then record the events in order  |
+| `devices.register({ deviceId?, userId?, visitorId?, token, platform })` | `POST /devices`                   | Register a push token for whoever holds the device now                              |
+| `devices.unbind(token)`                                                 | `POST /devices/unbind`            | Signed out: the token stays, bound to nobody                                        |
+| `devices.remove(token)`                                                 | `POST /devices/remove`            | Forget a token for good                                                             |
+| `messageOpened(userId, messageId)`                                      | `POST /messages/opened`           | A journey push tapped open (the `message_id` it carried)                            |
+| `subscriptions.get(userId)`                                             | `GET /subscriptions/…`            | `{ email, push }`, each `{ all, topics }`, `true` = on                              |
+| `subscriptions.get({ messageId })`                                      | `GET /subscriptions/by-message/…` | The recipient's record by a copy's id, plus `message: { channel, topic }`           |
+| `subscriptions.unsubscribe(entry \| entries)`                           | `POST /subscriptions/unsubscribe` | Opt out: `{ userId, channel, topic?, at? }` or `{ messageId, all? }`; never opts in |
+| `subscriptions.subscribe(entry \| entries)`                             | `POST /subscriptions/subscribe`   | Opt back in: the whole channel (every topic), or one topic                          |
+| `forgetUser(userId)`                                                    | `POST /users/forget`              | Stop the user's journeys and erase their data                                       |
+| `forgetVisitor(visitorId)`                                              | `POST /users/forget`              | The same for a visitor who never signed in                                          |
+| `deploy(bundle)`                                                        | `POST /deploy`                    | Deploy a compiled bundle (development; a production host with its own answers 409)  |
 
 Pass each event's `id` whenever a caller may retry; see
 [Give each event an `id`](#give-each-event-an-id).
@@ -1278,7 +1281,7 @@ to a user or a visitor, never to a device: one device can pass between people.
 ```ts
 await journeys.ingest({ visitorId, events }); // not signed in
 await journeys.ingest({ userId, visitorId, profile, events }); // signed in
-await journeys.registerDevice({ deviceId, visitorId, token, platform });
+await journeys.devices.register({ deviceId, visitorId, token, platform });
 ```
 
 Naming both ids says this visitor is this user. Their events, profile, devices and
@@ -1305,7 +1308,7 @@ a journey of theirs is still running. A link to a user is kept, so late reports 
 reach the user and, once the user is erased, are refused.
 
 A device table row holds only the current owner, so after a sign-out the previous user
-can no longer be reached there. `unbindDevice` clears it at sign-out; the client then
+can no longer be reached there. `devices.unbind` clears it at sign-out; the client then
 registers again with its new `visitorId`.
 
 ### `JourneyQueue`
@@ -1345,41 +1348,71 @@ and in no guaranteed order. Batches can arrive out of order, but event ids absor
 repeats and each profile property keeps its latest `at`, so send what must stay
 in order as one batch.
 
-`getSubscriptions` and `setSubscriptions` are typed by the contract's
-`subscriptions.topics`, and a topic it does not declare is refused before the
-request. The record is topic × channel: `email` and `push` each list every
-topic. A preference page is a thin proxy over them:
+### Subscriptions
+
+`journeys.subscriptions` is the user's record of what they opted out of: one read and two
+writes. Topics are typed by the contract's `subscriptions.topics`, and a topic it does not
+declare is refused before the request. The record is topic × channel: `email` and `push`
+each list every topic.
 
 ```ts
-const { email, push } = await journeys.getSubscriptions(userId);
+const { email, push } = await journeys.subscriptions.get(userId);
 // email: { all: false, topics: { promotions: false, newsletter: true, tips: true } }
-// push:  { all: true, topics: { promotions: true, newsletter: true, tips: true } }
-// `all: false` masks every topic: newsletter reads true, but no email is sent until `all` is
-// true again. Each flag is its own record, so a preference page shows `all` as the master
-// switch and the topics as they are. Push is untouched by the email record.
-await journeys.setSubscriptions(userId, { email: { all: true } });
-// email: { all: true, topics: { promotions: false, newsletter: true, tips: true } }
-// `all: true` cleared only the all-email opt-out; promotions stays off until named:
-await journeys.setSubscriptions(userId, { email: { topics: { promotions: true } } });
-await journeys.setSubscriptions(userId, { email: { all: false } }); // unsubscribe from everything
-await journeys.setSubscriptions(userId, { push: { all: false } }); // the in-app "no promotional pushes"
-await journeys.setSubscriptions(userId, { push: { topics: { promotions: false } } }); // one category off, on push only
+// `all: false` masks every topic: no topic email is sent while it holds.
+
+await journeys.subscriptions.unsubscribe({ userId, channel: 'email' }); // all email
+await journeys.subscriptions.unsubscribe({ userId, channel: 'push', topic: 'promotions' }); // one category, push only
+await journeys.subscriptions.subscribe({ userId, channel: 'email' }); // all email again, every topic
+await journeys.subscriptions.subscribe({ userId, channel: 'email', topic: 'tips' }); // just tips
 ```
 
-A "subscribe to all" button sends `all: true` plus every topic `true`; an
-"unsubscribe from all" sends `all: false` and leaves the topics as they are, so
-turning `all` back on restores the user's own choices.
+Every entry names the user and the channel: nothing is a default. Without a `topic` an entry
+is the whole channel. The two writes go one way each:
+
+- `unsubscribe` only ever stops mail. An opt-out already there stays (with the earlier of
+  its two times), so an import, a button or a support tool can call it safely and a rerun
+  changes nothing.
+- `subscribe` with no topic clears every opt-out on the channel, the channel-wide one and
+  each topic's: everything arrives again. With a topic, that topic arrives; under an all-email
+  opt-out the other topics stay off (the channel-wide opt-out becomes one per other topic).
+
+Both take one entry or an array. An array is checked whole before anything is written: one
+wrong entry refuses the request, each issue named by its position (`[3].topic`). The client
+sends 1000 entries a request, in order; every entry is idempotent, so after a failure the
+same array can be sent again. The answer says what landed:
+
+```ts
+// Opt-outs from another system, before its users are imported: an opt-out needs no profile
+const result = await journeys.subscriptions.unsubscribe(
+  oldUnsubscribes.map((row) => ({ userId: row.userId, channel: 'email', at: row.unsubscribedAt }))
+);
+// { ok: true, applied: 41_998, skipped: [{ index: 17, reason: 'erased' }, ...] }
+```
+
+`at` keeps the date the old system recorded. An erased user is skipped (`erased`) and the
+rest lands. Import the opt-outs before the profiles and events that would start journeys, so
+no welcome email gets ahead of them. A transactional message is sent whatever the user opted
+out of. Opt-outs are keyed by user id, not address: map the old system's rows to the ids the
+app reports.
 
 The same page opened from an email's footer, with no session, reads the `m` query parameter the
 `preferencesUrl` link carries and goes by the copy instead of the user (see
-[Email](#email)); a 404 (`JourneyClientError` with `status` 404) is an expired link:
+[Email](#email)). A `{ messageId }` entry takes the copy's user, channel and topic; `all: true`
+takes its whole channel. A read of an id that names no topic copy is a 404
+(`JourneyClientError` with `status` 404), and a write skips it (`unknown_message`): an
+expired link.
 
 ```ts
 // GET /api/email-preferences?m=<message id>, proxied by the app's API, rate-limited there
-const { email, push, message } = await journeys.getSubscriptionsByMessage(m);
+const { email, push, message } = await journeys.subscriptions.get({ messageId: m });
 // message: { channel: 'email', topic: 'promotions' } — the email this page was opened from
-await journeys.setSubscriptionsByMessage(m, { email: { topics: { [message.topic]: false } } });
+await journeys.subscriptions.unsubscribe({ messageId: m }); // this email's topic
+await journeys.subscriptions.unsubscribe({ messageId: m, all: true }); // all email
 ```
+
+`getSubscriptions`, `setSubscriptions`, `getSubscriptionsByMessage`,
+`setSubscriptionsByMessage`, `registerDevice`, `unbindDevice` and `removeDevice` still work
+and are deprecated; they go in 15.0.
 
 ## Compiling and planning
 

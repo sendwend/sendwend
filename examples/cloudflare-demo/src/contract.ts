@@ -4,7 +4,7 @@ import * as z from 'zod/mini';
 /**
  * The demo's contract: its events and profile, and the one topic its offer emails belong to
  * (the welcome is transactional). The Worker validates ingest against it, and
- * `JourneyClient.setSubscriptions` is typed by it.
+ * `JourneyClient.subscriptions` is typed by it.
  */
 export const contract = defineContract({
   events: {

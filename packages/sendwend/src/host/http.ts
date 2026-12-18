@@ -34,6 +34,7 @@ import {
   unbindDevice,
 } from './ingest';
 import type { JourneyEnv } from './platform';
+import { changeSubscriptions, parseSubscriptionEntries } from './subscriptions';
 
 /**
  * The HTTP surface, as one route table: the bare ingest API (`handleRequest`) and the routes
@@ -324,6 +325,17 @@ const routes: readonly Route[] = [
       return found === undefined ? json({ error: 'unknown message' }, 404) : json(found);
     },
   },
+  ...(['unsubscribe', 'subscribe'] as const).map((direction): Route => ({
+    method: 'POST',
+    path: `/subscriptions/${direction}`,
+    auth: 'api',
+    async handle(ctx) {
+      const topics = declaredTopics(ctx);
+      const parsed = parseSubscriptionEntries(await readJson(ctx.request), direction, topics);
+      if (!parsed.ok) return json({ error: `${direction} refused`, issues: parsed.issues }, 400);
+      return json(await changeSubscriptions(ctx.env, ctx.store, direction, parsed.entries, topics));
+    },
+  })),
   {
     method: 'POST',
     path: '/users/forget',
@@ -551,7 +563,7 @@ export async function serve(request: Request, ctx: ServeContext): Promise<Respon
   }
 }
 
-/** The bare ingest API over one store: `/health`, `/ingest`, `/devices*`, `/messages/opened`, `/subscriptions/:userId`, `/subscriptions/by-message/:messageId`, `/users/forget`, `/deploy`. */
+/** The bare ingest API over one store: `/health`, `/ingest`, `/devices*`, `/messages/opened`, `/subscriptions/:userId`, `/subscriptions/by-message/:messageId`, `/subscriptions/unsubscribe`, `/subscriptions/subscribe`, `/users/forget`, `/deploy`. */
 export function handleRequest(
   request: Request,
   env: JourneyEnv,

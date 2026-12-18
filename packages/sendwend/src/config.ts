@@ -275,7 +275,7 @@ export function registryIndex(config: JourneyConfig): RegistryIndex {
 
 /**
  * Every topic template names a topic the contract declares: the engine checks opt-outs by topic,
- * so one the producer cannot set (`JourneyClient.setSubscriptions`) would be a topic nobody
+ * so one the producer cannot set (`JourneyClient.subscriptions`) would be a topic nobody
  * can opt out of through the app.
  */
 function assertTopicsDeclared(

@@ -300,6 +300,11 @@ export interface SuppressionChange {
   suppressed: boolean;
 }
 
+/** Opt-out changes, or how to compute them from the channel's current rows (topic, null = all). */
+export type SuppressionChanges =
+  | readonly SuppressionChange[]
+  | ((current: readonly (string | null)[]) => readonly SuppressionChange[]);
+
 /** What a click is judged by. */
 /** One tracked link of an email: where it goes and what following it means. */
 export interface TrackedLink {
@@ -544,15 +549,18 @@ export interface JourneyStore {
   listSuppressions(userId: string, channel: string): Promise<(string | null)[]>;
   /**
    * Set or clear opt-outs, all in one transaction: a suppressed change inserts the row (keeping
-   * the time of one already there), an unsuppressed one deletes it. Written whatever the user's
+   * the earlier of its time and the one already there), an unsuppressed one deletes it. Written whatever the user's
    * erasure state — the caller refuses an erased user first — since an opt-out is never refused.
+   * `changes` may be a function of the channel's rows as they stand under the user's lock, so a
+   * change that depends on them is computed and written in the same transaction. Answers the
+   * rows as they were before.
    */
   updateSuppressions(
     userId: string,
     channel: string,
-    changes: readonly SuppressionChange[],
+    changes: SuppressionChanges,
     at: number
-  ): Promise<void>;
+  ): Promise<(string | null)[]>;
 
   /**
    * What the live database lacks against the engine's tables (read-only); a deploy refuses to
