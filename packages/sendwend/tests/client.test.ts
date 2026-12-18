@@ -253,6 +253,38 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     });
   });
 
+  test('a bad time or id anywhere in a long import refuses it before the first request', async () => {
+    const { calls, fetchFn } = stub(200, { ok: true, applied: 0, skipped: [] });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+    const entries = [
+      ...Array.from({ length: 1000 }, (_, i) => ({ userId: `u${i}`, channel: 'email' as const })),
+      { userId: 'late', channel: 'email' as const, at: -1 },
+      { userId: '', channel: 'push' as const },
+      { messageId: '' },
+      { userId: 'soon', channel: 'email' as const, at: Date.now() + 3_600_000 },
+    ];
+    const error = await client.subscriptions.unsubscribe(entries).catch((e: unknown) => e);
+    expect((error as JourneyValidationError).issues).toEqual([
+      {
+        path: '[1000].at',
+        message: 'must be a non-negative integer no later than 5 minutes in the future',
+      },
+      { path: '[1001].userId', message: 'must be a non-empty string' },
+      { path: '[1002].messageId', message: 'must be a non-empty string' },
+      {
+        path: '[1003].at',
+        message: 'must be a non-negative integer no later than 5 minutes in the future',
+      },
+    ]);
+    const subscribe = await client.subscriptions
+      .subscribe({ userId: 'u1', channel: 'email', at: 1 } as never)
+      .catch((e: unknown) => e);
+    expect((subscribe as JourneyValidationError).issues).toEqual([
+      { path: '[0].at', message: 'only an unsubscribe takes a time' },
+    ]);
+    expect(calls).toEqual([]);
+  });
+
   test('with a contract, an undeclared topic or an unknown channel refuses the whole array before any request', async () => {
     const contract = defineContract({
       events: {},

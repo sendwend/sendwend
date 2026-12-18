@@ -254,10 +254,16 @@ export async function changeSubscriptions(
       result.skipped.push({ index, reason: 'erased' });
       continue;
     }
-    const current = await store.listSuppressions(userId, channel);
-    const changes = changesFor(direction, topic, current, topics);
+    let current: readonly (string | null)[];
     try {
-      await store.updateSuppressions(userId, channel, changes, entry.at ?? now);
+      // Read and written under the user's lock: two subscribes to different topics under a
+      // channel-wide opt-out each see the other's rows, and neither undoes the other
+      current = await store.updateSuppressions(
+        userId,
+        channel,
+        (rows) => changesFor(direction, topic, rows, topics),
+        entry.at ?? now
+      );
     } catch (error) {
       // Erased between the check and the write
       if (error instanceof UserErasedError) {

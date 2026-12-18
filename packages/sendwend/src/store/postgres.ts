@@ -27,7 +27,7 @@ import type {
   SeedingSegment,
   SegmentCandidate,
   SegmentTriggerRoute,
-  SuppressionChange,
+  SuppressionChanges,
   SweepPass,
   TriggerRoute,
   UnadmittedEntry,
@@ -954,14 +954,24 @@ export class PostgresJourneyStore implements JourneyStore {
   async updateSuppressions(
     userId: string,
     channel: string,
-    changes: readonly SuppressionChange[],
+    changes: SuppressionChanges,
     at: number
-  ): Promise<void> {
-    if (changes.length === 0) return;
-    await this.sql.transaction(async (tx) => {
+  ): Promise<(string | null)[]> {
+    if (Array.isArray(changes) && changes.length === 0) return [];
+    return this.sql.transaction(async (tx) => {
       await this.lockUser(tx, userId);
       await this.refuseIfErased(tx, userId);
-      for (const { topic, suppressed } of changes) {
+      // The rows as they stand under the user's lock: a change computed from them cannot be
+      // overtaken by another request's between the read and the write
+      const before = (
+        await tx.query<{ topic: string | null }>(
+          `SELECT topic FROM ${this.t.suppression} WHERE user_id = $1 AND channel = $2
+           ORDER BY topic NULLS FIRST`,
+          [userId, channel]
+        )
+      ).map((row) => row.topic);
+      const list = typeof changes === 'function' ? changes(before) : changes;
+      for (const { topic, suppressed } of list) {
         if (suppressed) {
           // The earliest opt-out sets the time: a repeat keeps it, and an imported opt-out
           // dated before the one on record moves it back to when the user first opted out
@@ -979,6 +989,7 @@ export class PostgresJourneyStore implements JourneyStore {
           );
         }
       }
+      return before;
     });
   }
 

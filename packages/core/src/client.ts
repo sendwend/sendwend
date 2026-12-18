@@ -60,6 +60,9 @@ export class JourneyQueueError extends Error {
   }
 }
 
+/** How far ahead of the host's clock an `at` may be: clock skew, as the host allows it. */
+const TS_FUTURE_TOLERANCE_MS = 5 * 60_000;
+
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
 /**
@@ -760,8 +763,30 @@ export class JourneyClient<
     const path = `/subscriptions/${direction}`;
     const contract = this.options.contract;
     const issues: ContractIssue[] = [];
+    // What the host checks is checked here first, across the whole array: a long import split
+    // into several requests must not land its first requests and then be refused on a later one
+    const latest = Date.now() + TS_FUTURE_TOLERANCE_MS;
     entries.forEach((entry, index) => {
-      if ('messageId' in entry) return;
+      const { at } = entry as { at?: unknown };
+      if (at !== undefined) {
+        if (direction === 'subscribe') {
+          issues.push({ path: `[${index}].at`, message: 'only an unsubscribe takes a time' });
+        } else if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || at > latest) {
+          issues.push({
+            path: `[${index}].at`,
+            message: 'must be a non-negative integer no later than 5 minutes in the future',
+          });
+        }
+      }
+      if ('messageId' in entry) {
+        if (typeof entry.messageId !== 'string' || entry.messageId === '') {
+          issues.push({ path: `[${index}].messageId`, message: 'must be a non-empty string' });
+        }
+        return;
+      }
+      if (typeof entry.userId !== 'string' || entry.userId === '') {
+        issues.push({ path: `[${index}].userId`, message: 'must be a non-empty string' });
+      }
       if (!(SUBSCRIPTION_CHANNELS as readonly string[]).includes(entry.channel)) {
         issues.push({ path: `[${index}].channel`, message: 'not a subscription channel' });
       }

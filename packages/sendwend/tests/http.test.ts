@@ -1214,6 +1214,16 @@ describe('/subscriptions', () => {
       expect(await database.store.listSuppressions('u1', 'email')).toEqual(['promotions']);
     });
 
+    test('two topics subscribed at once under a whole-channel opt-out both arrive', async () => {
+      const { send } = writes();
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email' }]);
+      await Promise.all([
+        send('subscribe', [{ userId: 'u1', channel: 'email', topic: 'tips' }]),
+        send('subscribe', [{ userId: 'u1', channel: 'email', topic: 'newsletter' }]),
+      ]);
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual(['promotions']);
+    });
+
     test("a message entry takes the copy's user, channel and topic; `all` its whole channel", async () => {
       const { send } = writes();
       const email = await sentCopy('u1', 'promotions');
