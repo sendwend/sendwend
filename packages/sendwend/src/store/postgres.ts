@@ -963,10 +963,12 @@ export class PostgresJourneyStore implements JourneyStore {
       await this.refuseIfErased(tx, userId);
       for (const { topic, suppressed } of changes) {
         if (suppressed) {
-          // The first opt-out sets the time; a repeat keeps it
+          // The earliest opt-out sets the time: a repeat keeps it, and an imported opt-out
+          // dated before the one on record moves it back to when the user first opted out
           await tx.query(
-            `INSERT INTO ${this.t.suppression} (user_id, channel, topic, ts)
-             VALUES ($1, $2, $3::text, ${TS('$4')}) ON CONFLICT DO NOTHING`,
+            `INSERT INTO ${this.t.suppression} AS s (user_id, channel, topic, ts)
+             VALUES ($1, $2, $3::text, ${TS('$4')})
+             ON CONFLICT (user_id, channel, topic) DO UPDATE SET ts = LEAST(s.ts, EXCLUDED.ts)`,
             [userId, channel, topic, at]
           );
         } else {

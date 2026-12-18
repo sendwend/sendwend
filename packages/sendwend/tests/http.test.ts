@@ -1114,6 +1114,231 @@ describe('/subscriptions', () => {
       issues: [{ path: 'email.topics.tips', message: 'not a declared topic' }],
     });
   });
+
+  describe('POST /subscriptions/unsubscribe and /subscriptions/subscribe', () => {
+    function writes() {
+      const host = topicsHost();
+      const send = (direction: 'unsubscribe' | 'subscribe', entries: unknown) =>
+        host.call(`/subscriptions/${direction}`, {
+          method: 'POST',
+          body: JSON.stringify({ entries }),
+        });
+      return { ...host, send };
+    }
+
+    test('an import of opt-outs lands on each user, channel and topic as named', async () => {
+      const { send } = writes();
+      const response = await send('unsubscribe', [
+        { userId: 'u1', channel: 'email' },
+        { userId: 'u2', channel: 'email', topic: 'promotions' },
+        { userId: 'u3', channel: 'push' },
+      ]);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, applied: 3, skipped: [] });
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual([null]);
+      expect(await database.store.listSuppressions('u2', 'email')).toEqual(['promotions']);
+      expect(await database.store.listSuppressions('u3', 'push')).toEqual([null]);
+      expect(await database.store.listSuppressions('u3', 'email')).toEqual([]);
+      // What the engine checks before a send
+      expect(await database.store.isSuppressed('u1', 'email', 'tips')).toBe(true);
+      expect(await database.store.isSuppressed('u2', 'email', 'tips')).toBe(false);
+    });
+
+    test('a user nobody heard of yet can be opted out first, before their profile is imported', async () => {
+      const { send, call } = writes();
+      await send('unsubscribe', [{ userId: 'later', channel: 'email' }]);
+      expect(await (await call('/subscriptions/later')).json()).toMatchObject({
+        email: { all: false },
+      });
+    });
+
+    test("`at` keeps the old system's date, the earliest of two wins, and a rerun changes nothing", async () => {
+      const { send } = writes();
+      const ts = async () =>
+        (
+          await database.client.query<{ ts: number }>(
+            `SELECT (extract(epoch FROM ts) * 1000)::bigint::float8 AS ts
+               FROM workflow.suppression WHERE user_id = 'u1'`
+          )
+        ).map((row) => row.ts);
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email', at: 2_000_000 }]);
+      expect(await ts()).toEqual([2_000_000]);
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email', at: 3_000_000 }]);
+      expect(await ts()).toEqual([2_000_000]);
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email', at: 1_000_000 }]);
+      expect(await ts()).toEqual([1_000_000]);
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email' }]);
+      expect(await ts()).toEqual([1_000_000]);
+    });
+
+    test('unsubscribe never subscribes: an opt-out already there stays whatever an entry says', async () => {
+      const { send } = writes();
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email' }]);
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email', topic: 'tips' }]);
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual([null, 'tips']);
+    });
+
+    test('subscribe to a whole channel clears every opt-out on it, topics included', async () => {
+      const { send, call } = writes();
+      await send('unsubscribe', [
+        { userId: 'u1', channel: 'email' },
+        { userId: 'u1', channel: 'email', topic: 'tips' },
+        { userId: 'u1', channel: 'push', topic: 'tips' },
+      ]);
+      const back = await send('subscribe', [{ userId: 'u1', channel: 'email' }]);
+      expect(await back.json()).toEqual({ ok: true, applied: 1, skipped: [] });
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual([]);
+      // Push is its own record
+      expect(await database.store.listSuppressions('u1', 'push')).toEqual(['tips']);
+      expect(await (await call('/subscriptions/u1')).json()).toMatchObject({
+        email: { all: true, topics: { promotions: true, newsletter: true, tips: true } },
+      });
+    });
+
+    test('subscribe to one topic under a whole-channel opt-out: that topic arrives, the others stay off', async () => {
+      const { send } = writes();
+      await send('unsubscribe', [
+        { userId: 'u1', channel: 'email' },
+        { userId: 'u1', channel: 'email', topic: 'newsletter' },
+      ]);
+      await send('subscribe', [{ userId: 'u1', channel: 'email', topic: 'tips' }]);
+      expect(await database.store.isSuppressed('u1', 'email', 'tips')).toBe(false);
+      expect(await database.store.isSuppressed('u1', 'email', 'promotions')).toBe(true);
+      expect(await database.store.isSuppressed('u1', 'email', 'newsletter')).toBe(true);
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual([
+        'newsletter',
+        'promotions',
+      ]);
+      // Without a channel-wide opt-out, only the topic's row goes
+      await send('subscribe', [{ userId: 'u1', channel: 'email', topic: 'newsletter' }]);
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual(['promotions']);
+    });
+
+    test("a message entry takes the copy's user, channel and topic; `all` its whole channel", async () => {
+      const { send } = writes();
+      const email = await sentCopy('u1', 'promotions');
+      const push = await sentCopy('u2', 'tips', 'push_ios', 'i2:n1');
+      const response = await send('unsubscribe', [
+        { messageId: email },
+        { messageId: push, all: true },
+      ]);
+      expect(await response.json()).toEqual({ ok: true, applied: 2, skipped: [] });
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual(['promotions']);
+      expect(await database.store.listSuppressions('u2', 'push')).toEqual([null]);
+      await send('subscribe', [{ messageId: email }]);
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual([]);
+    });
+
+    test('an erased user, or a message that names no topic copy, is skipped by position; the rest lands', async () => {
+      const { env, send } = writes();
+      await forgetUser(env, 'gone', database.store);
+      const transactional = await sentCopy('u1', null, 'email', 'i3:n1');
+      const response = await send('unsubscribe', [
+        { userId: 'u1', channel: 'email' },
+        { userId: 'gone', channel: 'email' },
+        { messageId: transactional },
+        { messageId: 'nope' },
+        { userId: 'u2', channel: 'push' },
+      ]);
+      expect(await response.json()).toEqual({
+        ok: true,
+        applied: 2,
+        skipped: [
+          { index: 1, reason: 'erased' },
+          { index: 2, reason: 'unknown_message' },
+          { index: 3, reason: 'unknown_message' },
+        ],
+      });
+      expect(await database.store.listSuppressions('gone', 'email')).toEqual([]);
+      expect(await database.store.listSuppressions('u2', 'push')).toEqual([null]);
+    });
+
+    test('one wrong entry refuses the whole request, every issue named by its position', async () => {
+      const { send, call } = writes();
+      const refused = await send('unsubscribe', [
+        { userId: 'u1', channel: 'email' },
+        { userId: 'u2' },
+        { userId: 'u3', channel: 'sms' },
+        { userId: 'u4', channel: 'email', topic: 'digest', extra: 1 },
+        { messageId: 'm1', channel: 'email' },
+        { userId: '', channel: 'push', at: -1 },
+        'u7',
+      ]);
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toEqual({
+        error: 'unsubscribe refused',
+        issues: [
+          { path: '[1].channel', message: "required: 'email' or 'push'" },
+          { path: '[2].channel', message: 'not a subscription channel' },
+          { path: '[3].extra', message: 'unknown field' },
+          { path: '[3].topic', message: 'not a declared topic' },
+          {
+            path: '[4].channel',
+            message: 'the message names it: pass either messageId or userId and channel',
+          },
+          {
+            path: '[5].at',
+            message: 'must be a non-negative integer no later than 5 minutes in the future',
+          },
+          { path: '[5].userId', message: 'must be a non-empty string' },
+          { path: '[6]', message: 'must be an object' },
+        ],
+      });
+      expect(await database.store.listSuppressions('u1', 'email')).toEqual([]);
+      // A subscribe takes no time, and an empty or missing list is refused
+      expect(
+        await (await send('subscribe', [{ userId: 'u1', channel: 'email', at: 1 }])).json()
+      ).toMatchObject({
+        issues: [{ path: '[0].at', message: 'only an unsubscribe takes a time' }],
+      });
+      expect((await send('unsubscribe', [])).status).toBe(400);
+      const bare = await call('/subscriptions/unsubscribe', { method: 'POST', body: '[]' });
+      expect(bare.status).toBe(400);
+      const tooMany = Array.from({ length: 1001 }, (_, i) => ({
+        userId: `u${i}`,
+        channel: 'email',
+      }));
+      expect((await send('unsubscribe', tooMany)).status).toBe(400);
+    });
+
+    test('a change of the whole channel wakes the waits on its reachability; a topic alone does not', async () => {
+      const { journey, send } = writes();
+      journey.known.add('inst-email');
+      journey.known.add('inst-push');
+      await subscribe('inst-email', 'u1', profileUpdatedEvent('email'));
+      await subscribe('inst-push', 'u1', DEVICES_UPDATED_EVENT);
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email', topic: 'tips' }]);
+      expect(journey.wakes).toEqual([]);
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email' }]);
+      expect(journey.wakes.map((w) => w.id)).toEqual(['inst-email']);
+      // Already off: no change, no wake
+      await send('unsubscribe', [{ userId: 'u1', channel: 'email' }]);
+      expect(journey.wakes).toHaveLength(1);
+      await send('subscribe', [{ userId: 'u1', channel: 'email', topic: 'promotions' }]);
+      expect(journey.wakes.map((w) => w.id)).toEqual(['inst-email', 'inst-email']);
+      await send('unsubscribe', [{ userId: 'u1', channel: 'push' }]);
+      expect(journey.wakes.map((w) => w.id)).toEqual(['inst-email', 'inst-email', 'inst-push']);
+    });
+
+    test('the bearer guards both routes', async () => {
+      const { env } = makeEnv({ ENVIRONMENT: 'production', API_TOKEN: 'secret' });
+      const post = (path: string, headers: Record<string, string> = {}) =>
+        handleRequest(
+          new Request(`https://worker.test${path}`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ entries: [{ userId: 'u1', channel: 'email' }] }),
+          }),
+          env,
+          database.store,
+          { contract }
+        );
+      expect((await post('/subscriptions/unsubscribe')).status).toBe(401);
+      expect((await post('/subscriptions/subscribe')).status).toBe(401);
+      const ok = await post('/subscriptions/unsubscribe', { authorization: 'Bearer secret' });
+      expect(ok.status).toBe(200);
+    });
+  });
 });
 
 describe('a deploy that would break running journeys', () => {

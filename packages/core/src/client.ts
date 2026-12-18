@@ -12,11 +12,15 @@ import {
   type BatchResult,
   type DeployResult,
   type JourneyBatch,
+  MAX_SUBSCRIPTION_ENTRIES,
   type MessageSubscriptions,
   type ProfileProps,
   SUBSCRIPTION_CHANNELS,
+  type SubscribeEntry,
+  type SubscriptionChangeResult,
   type Subscriptions,
   type SubscriptionsPatch,
+  type UnsubscribeEntry,
 } from './wire';
 
 /**
@@ -394,11 +398,17 @@ export type {
   IngestResult,
   JourneyBatch,
   MessageOrigin,
+  MessageSubscriptionEntry,
   MessageSubscriptions,
   ProfileProps,
+  SubscribeEntry,
+  SubscriptionChangeResult,
   SubscriptionChannel,
   Subscriptions,
   SubscriptionsPatch,
+  UnsubscribeEntry,
+  UnsubscribedAt,
+  UserSubscriptionEntry,
 } from './wire';
 
 /** Omit `payload` only when `{}` satisfies the event schema (no required fields). */
@@ -520,11 +530,84 @@ async function enqueue(send: QueueSend, batches: readonly JourneyBatch[]): Promi
   );
 }
 
+/** What `devices.register` takes: whose device, its push token, and its platform. */
+export type DeviceRegistration = JourneyIdentity & {
+  /** The device's own stable id, if the app has one. */
+  deviceId?: string;
+  token: string;
+  platform: 'ios' | 'android' | 'web';
+};
+
+/** `JourneyClient.devices`: where pushes go. */
+export interface JourneyDevices {
+  /** Register or claim a push token for whoever holds the device now (`POST /devices`). */
+  register(device: DeviceRegistration): Promise<{ ok: true; woke: number }>;
+  /** The user signed out on that device: the token stays registered, bound to nobody. */
+  unbind(token: string): Promise<{ ok: true; woke: number }>;
+  /** Forget a push token for good (an uninstall or a replaced token). */
+  remove(token: string): Promise<{ ok: true; woke: number }>;
+}
+
+/** `JourneyClient.subscriptions`: whether the user wants a channel, or a topic on it. */
+export interface JourneySubscriptions<T extends string = string> {
+  /** The user's subscriptions, topic × channel plus channel-wide (`GET /subscriptions/:userId`). */
+  get(userId: string): Promise<Subscriptions<T>>;
+  /** The same, for the recipient of one copy, with the copy's channel and topic. */
+  get(target: { messageId: string }): Promise<MessageSubscriptions<T>>;
+  /**
+   * Opt out: a user's whole channel, one topic on it, or the topic of the copy a page was opened
+   * from. One entry or an array (an import), checked whole before anything is sent. `at` keeps
+   * the date another system recorded. Never subscribes anyone: an entry already opted out stays.
+   */
+  unsubscribe(
+    entries: UnsubscribeEntry<T> | readonly UnsubscribeEntry<T>[]
+  ): Promise<SubscriptionChangeResult>;
+  /**
+   * Opt back in. Without a topic every opt-out on the channel goes, so every topic arrives
+   * again; with one, that topic arrives (under a whole-channel opt-out, the other topics stay off).
+   */
+  subscribe(
+    entries: SubscribeEntry<T> | readonly SubscribeEntry<T>[]
+  ): Promise<SubscriptionChangeResult>;
+}
+
 export class JourneyClient<
   C extends Contract | undefined = undefined,
   Q extends QueueSend | undefined = undefined,
 > {
-  constructor(private readonly options: JourneyClientOptions<C, Q>) {}
+  /**
+   * Where messages go: the push tokens of a user's devices. An email address is the profile's;
+   * a device is registered here. Whether the user wants a channel is `subscriptions`' business:
+   * a device that comes or goes never changes an opt-out.
+   */
+  readonly devices: JourneyDevices;
+
+  /**
+   * Whether the user wants a channel, or a topic on it: one read and two writes. `unsubscribe`
+   * only ever stops mail (an import, an unsubscribe button cannot send to anyone again);
+   * `subscribe` is the way back.
+   */
+  readonly subscriptions: JourneySubscriptions<ClientTopic<C>>;
+
+  constructor(private readonly options: JourneyClientOptions<C, Q>) {
+    this.devices = {
+      register: (device) => this.post('/devices', device),
+      unbind: (token) => this.post('/devices/unbind', { token }),
+      remove: (token) => this.post('/devices/remove', { token }),
+    };
+    const get = ((target: string | { messageId: string }) =>
+      typeof target === 'string'
+        ? this.request('GET', subscriptionsPath(target))
+        : this.request(
+            'GET',
+            subscriptionsByMessagePath(target.messageId)
+          )) as JourneySubscriptions<ClientTopic<C>>['get'];
+    this.subscriptions = {
+      get,
+      unsubscribe: (entries) => this.changeSubscriptions('unsubscribe', entries),
+      subscribe: (entries) => this.changeSubscriptions('subscribe', entries),
+    };
+  }
 
   /**
    * Direct synchronous HTTP ingest (`POST /ingest`): merges the visitor (if both ids), merges the
@@ -574,7 +657,10 @@ export class JourneyClient<
     await enqueue(send, batches);
   }
 
-  /** Register or claim a push token for whoever holds the device now. */
+  /**
+   * Register or claim a push token for whoever holds the device now.
+   * @deprecated Use `devices.register`; removed in 15.0.
+   */
   registerDevice(
     device: JourneyIdentity & {
       deviceId?: string;
@@ -600,22 +686,34 @@ export class JourneyClient<
     return this.post('/users/forget', { visitorId });
   }
 
-  /** The user signed out on that device: the token stays registered, bound to nobody. */
+  /**
+   * The user signed out on that device: the token stays registered, bound to nobody.
+   * @deprecated Use `devices.unbind`; removed in 15.0.
+   */
   unbindDevice(token: string): Promise<{ ok: true; woke: number }> {
     return this.post('/devices/unbind', { token });
   }
 
-  /** Forget a push token for good (an uninstall or a replaced token). */
+  /**
+   * Forget a push token for good (an uninstall or a replaced token).
+   * @deprecated Use `devices.remove`; removed in 15.0.
+   */
   removeDevice(token: string): Promise<{ ok: true; woke: number }> {
     return this.post('/devices/remove', { token });
   }
 
-  /** Return the user's subscriptions (topic × channel + channel-wide). */
+  /**
+   * Return the user's subscriptions (topic × channel + channel-wide).
+   * @deprecated Use `subscriptions.get(userId)`; removed in 15.0.
+   */
   getSubscriptions(userId: string): Promise<Subscriptions<ClientTopic<C>>> {
     return this.request('GET', subscriptionsPath(userId));
   }
 
-  /** Patch the user's subscriptions (only what the patch names changes). */
+  /**
+   * Patch the user's subscriptions (only what the patch names changes).
+   * @deprecated Use `subscriptions.unsubscribe` / `subscriptions.subscribe`; removed in 15.0.
+   */
   setSubscriptions(
     userId: string,
     patch: SubscriptionsPatch<ClientTopic<C>>
@@ -625,12 +723,19 @@ export class JourneyClient<
     return this.request('PUT', subscriptionsPath(userId), patch);
   }
 
-  /** `getSubscriptions` for the recipient of one message copy (preference page without sign-in). */
+  /**
+   * `getSubscriptions` for the recipient of one message copy (preference page without sign-in).
+   * @deprecated Use `subscriptions.get({ messageId })`; removed in 15.0.
+   */
   getSubscriptionsByMessage(messageId: string): Promise<MessageSubscriptions<ClientTopic<C>>> {
     return this.request('GET', subscriptionsByMessagePath(messageId));
   }
 
-  /** `setSubscriptions` for the recipient of one message copy. */
+  /**
+   * `setSubscriptions` for the recipient of one message copy.
+   * @deprecated Use `subscriptions.unsubscribe` / `subscriptions.subscribe` with `{ messageId }`;
+   * removed in 15.0.
+   */
   setSubscriptionsByMessage(
     messageId: string,
     patch: SubscriptionsPatch<ClientTopic<C>>
@@ -638,6 +743,47 @@ export class JourneyClient<
     const refused = this.undeclaredTopics(patch);
     if (refused !== undefined) return Promise.reject(refused);
     return this.request('PUT', subscriptionsByMessagePath(messageId), patch);
+  }
+
+  /**
+   * Check every entry against the contract (a refused entry is named by its position), then send
+   * them in requests of at most `MAX_SUBSCRIPTION_ENTRIES`, in order. Every entry is idempotent: a
+   * failure part way can be retried with the same array. `skipped` indexes the array passed here.
+   */
+  private async changeSubscriptions(
+    direction: 'unsubscribe' | 'subscribe',
+    input: UnsubscribeEntry<ClientTopic<C>> | readonly UnsubscribeEntry<ClientTopic<C>>[]
+  ): Promise<SubscriptionChangeResult> {
+    const entries: readonly UnsubscribeEntry<ClientTopic<C>>[] = Array.isArray(input)
+      ? input
+      : [input as UnsubscribeEntry<ClientTopic<C>>];
+    const path = `/subscriptions/${direction}`;
+    const contract = this.options.contract;
+    const issues: ContractIssue[] = [];
+    entries.forEach((entry, index) => {
+      if ('messageId' in entry) return;
+      if (!(SUBSCRIPTION_CHANNELS as readonly string[]).includes(entry.channel)) {
+        issues.push({ path: `[${index}].channel`, message: 'not a subscription channel' });
+      }
+      if (
+        contract !== undefined &&
+        entry.topic !== undefined &&
+        !contract.topics.includes(entry.topic)
+      ) {
+        issues.push({ path: `[${index}].topic`, message: 'not a declared topic' });
+      }
+    });
+    if (issues.length > 0) throw new JourneyValidationError(path, undefined, issues);
+    const result: SubscriptionChangeResult = { ok: true, applied: 0, skipped: [] };
+    for (let start = 0; start < entries.length; start += MAX_SUBSCRIPTION_ENTRIES) {
+      const chunk = entries.slice(start, start + MAX_SUBSCRIPTION_ENTRIES);
+      const answer = await this.post<SubscriptionChangeResult>(path, { entries: chunk });
+      result.applied += answer.applied;
+      for (const skip of answer.skipped) {
+        result.skipped.push({ index: start + skip.index, reason: skip.reason });
+      }
+    }
+    return result;
   }
 
   private undeclaredTopics(

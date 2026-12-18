@@ -588,6 +588,34 @@ void subscriptions.setSubscriptionsByMessage('m', { email: { topics: { promotion
 // @ts-expect-error only declared topics can be set
 void subscriptions.setSubscriptionsByMessage('m', { email: { topics: { digest: false } } });
 
+// The namespaced API: every entry names its channel, topics come from the contract
+expectTypeOf(subscriptions.subscriptions.get('u')).resolves.toEqualTypeOf<{
+  email: { all: boolean; topics: Record<'promotions' | 'newsletter', boolean> };
+  push: { all: boolean; topics: Record<'promotions' | 'newsletter', boolean> };
+}>();
+expectTypeOf(subscriptions.subscriptions.get({ messageId: 'm' })).resolves.toHaveProperty(
+  'message'
+);
+void subscriptions.subscriptions.unsubscribe({ userId: 'u', channel: 'email' });
+void subscriptions.subscriptions.unsubscribe([
+  { userId: 'u', channel: 'push', topic: 'promotions', at: 1 },
+  { messageId: 'm', all: true },
+]);
+void subscriptions.subscriptions.subscribe({ userId: 'u', channel: 'email', topic: 'newsletter' });
+// @ts-expect-error the channel is never a default
+void subscriptions.subscriptions.unsubscribe({ userId: 'u' });
+// @ts-expect-error nor a bare id
+void subscriptions.subscriptions.unsubscribe(['u']);
+// @ts-expect-error only declared topics
+void subscriptions.subscriptions.unsubscribe({ userId: 'u', channel: 'email', topic: 'digest' });
+// @ts-expect-error only email and push carry opt-outs
+void subscriptions.subscriptions.unsubscribe({ userId: 'u', channel: 'sms' });
+// @ts-expect-error only an unsubscribe takes a time
+void subscriptions.subscriptions.subscribe({ userId: 'u', channel: 'email', at: 1 });
+void untyped.devices.register({ userId: 'u', token: 't', platform: 'ios' });
+// @ts-expect-error a device names its platform
+void untyped.devices.register({ userId: 'u', token: 't' });
+
 /* ------------------------------ runtime per mode ------------------------------ */
 
 const runtime = (runtime: JourneyRuntimeConfig) => defineConfig({ workflows: [], runtime });

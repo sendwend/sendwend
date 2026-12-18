@@ -108,3 +108,51 @@ export interface MessageOrigin<T extends string = string> {
 export interface MessageSubscriptions<T extends string = string> extends Subscriptions<T> {
   message: MessageOrigin<T>;
 }
+
+/**
+ * One entry of `subscriptions.unsubscribe` / `subscriptions.subscribe`: a user's channel (or one
+ * topic on it), named in full — the channel is never a default.
+ */
+export interface UserSubscriptionEntry<T extends string = string> {
+  userId: string;
+  channel: SubscriptionChannel;
+  /** A declared topic; omitted for the whole channel. */
+  topic?: T | undefined;
+}
+
+/**
+ * The recipient of one message copy, on the channel and topic that copy went out with (a
+ * preference page opened from an email or a push). `all` takes the copy's whole channel.
+ */
+export interface MessageSubscriptionEntry {
+  messageId: string;
+  all?: boolean | undefined;
+}
+
+/** When the user opted out (epoch ms): an import keeps the old system's date. Unsubscribe only. */
+export interface UnsubscribedAt {
+  at?: number | undefined;
+}
+
+export type UnsubscribeEntry<T extends string = string> =
+  | (UserSubscriptionEntry<T> & UnsubscribedAt)
+  | (MessageSubscriptionEntry & UnsubscribedAt);
+
+export type SubscribeEntry<T extends string = string> =
+  | UserSubscriptionEntry<T>
+  | MessageSubscriptionEntry;
+
+/** What `POST /subscriptions/unsubscribe` and `/subscriptions/subscribe` answer. */
+export interface SubscriptionChangeResult {
+  ok: true;
+  /** Entries applied (one that already held counts). */
+  applied: number;
+  /**
+   * Entries left alone, by position in the array passed to the client: the user was erased, or
+   * the message names no topic copy (never sent, transactional, or erased with its user).
+   */
+  skipped: { index: number; reason: 'erased' | 'unknown_message' }[];
+}
+
+/** The most entries `POST /subscriptions/(un)subscribe` takes; the client splits longer arrays. */
+export const MAX_SUBSCRIPTION_ENTRIES = 1000;

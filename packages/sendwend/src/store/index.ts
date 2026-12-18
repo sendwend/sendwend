@@ -544,7 +544,7 @@ export interface JourneyStore {
   listSuppressions(userId: string, channel: string): Promise<(string | null)[]>;
   /**
    * Set or clear opt-outs, all in one transaction: a suppressed change inserts the row (keeping
-   * the time of one already there), an unsuppressed one deletes it. Written whatever the user's
+   * the earlier of its time and the one already there), an unsuppressed one deletes it. Written whatever the user's
    * erasure state — the caller refuses an erased user first — since an opt-out is never refused.
    */
   updateSuppressions(
