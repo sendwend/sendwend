@@ -1,6 +1,0 @@
----
-'sendwend': minor
-'@sendwend/core': minor
----
-
-`JourneyClient` groups its writes by what they decide: `devices` (`register`, `unbind`, `remove`) says where a push goes, and `subscriptions` (`get`, `unsubscribe`, `subscribe`) says whether the user wants a channel or a topic on it. `subscriptions.unsubscribe` and `subscriptions.subscribe` take one entry or an array, each naming the user and the channel (`{ userId, channel, topic? }`) or the copy a preference page was opened from (`{ messageId, all? }`); a channel is never a default. `unsubscribe` only ever opts out, and takes `at` so an import from another system keeps the date it recorded (the earlier of two times wins, and a rerun changes nothing): it is the way to import an unsubscribe list. `subscribe` without a topic clears every opt-out on the channel, so every topic arrives again. An array is checked whole before anything is written, sent 1000 entries a request, and answers `{ applied, skipped }` with erased users and unknown messages skipped by position. The host serves them as `POST /subscriptions/unsubscribe` and `POST /subscriptions/subscribe`. `registerDevice`, `unbindDevice`, `removeDevice`, `getSubscriptions`, `setSubscriptions`, `getSubscriptionsByMessage` and `setSubscriptionsByMessage` keep working and are deprecated, to be removed in 15.0.
