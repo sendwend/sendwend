@@ -167,6 +167,24 @@ export default {
       status: 'Status',
     },
     status: { inJourney: 'In journey', idle: 'Idle', unreachable: 'Unreachable' },
+    emailStatusFilter: 'Unsubscribe status',
+    emailStatus: {
+      all: 'Unsubscribe status: all',
+      unsubscribed: 'Unsubscribed',
+      subscribed: 'Subscribed',
+      unknown: 'Unknown',
+      label: 'Email',
+      since: 'since {{date}}',
+      hint: {
+        unsubscribed:
+          'They opted out of all email in Sendwend: only transactional email still goes out.',
+        subscribed:
+          'No opt-out of all email in Sendwend, and they have an email address: Sendwend emails them.',
+        unknown: 'No email address, so there is nowhere to send and the status does not apply.',
+      },
+      unsupported:
+        'This stats source does not report unsubscribe status, so the filter may not narrow this list.',
+    },
   },
   timeline: {
     title: 'Timeline',

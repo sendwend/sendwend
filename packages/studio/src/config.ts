@@ -237,6 +237,11 @@ export interface Person extends Profile {
   messages?: { sent: number; opened: number; clicked: number; undelivered?: number };
   /** Topics or channels they opted out of. */
   optedOut?: string[];
+  /**
+   * Whether they can get email, as far as anything recorded can tell (`emailSubscriptionStatus`).
+   * Absent when the source does not report it; the list then shows `optedOut` alone.
+   */
+  emailSubscription?: EmailSubscription;
   /** Segments they are in right now, the latest joined first; `since` is an ISO timestamp. */
   segments?: { id: string; since?: string }[];
 }
@@ -283,12 +288,67 @@ export type TimelineItem =
   | { kind: 'device'; at: string; platform: string; token: string }
   | { kind: 'not_entered'; at: string; workflow: string; name: string; reason: string };
 
-/** A People query: a page, optionally narrowed by text and by segment. */
+/** A People query: a page, optionally narrowed by text, by segment and by email status. */
 export interface PeopleQuery extends ProfileQuery {
   /** Matches name, email or user id. */
   search?: string;
   /** Only members of this segment, by id. */
   segment?: string;
+  /** Only people whose `emailSubscription.status` is this one; everyone when absent. */
+  emailStatus?: EmailSubscriptionStatus;
+}
+
+/* --------------------------- Email subscription --------------------------- */
+
+/**
+ * Where a person stands with email, the whole channel (an opt-out of a single topic leaves it
+ * open; those are in `optedOut`). Sendwend's `suppression` table is the only source:
+ *
+ * - `unsubscribed`: Sendwend holds their opt-out of all email (a `suppression` row for the email
+ *   channel with no topic), so the engine sends them nothing but transactional email.
+ * - `subscribed`: no such opt-out, and their profile has an email address: the engine would email
+ *   them.
+ * - `unknown`: no such opt-out and no email address, so there is nowhere to send and the status
+ *   does not apply.
+ */
+export type EmailSubscriptionStatus = 'unsubscribed' | 'subscribed' | 'unknown';
+
+export const EMAIL_SUBSCRIPTION_STATUSES = [
+  'unsubscribed',
+  'subscribed',
+  'unknown',
+] as const satisfies readonly EmailSubscriptionStatus[];
+
+export interface EmailSubscription {
+  status: EmailSubscriptionStatus;
+  /** ISO time of the opt-out of all email, when `unsubscribed`. */
+  since?: string;
+}
+
+/** The status from the two facts it rests on; `postgresStats` computes the same in SQL. */
+export function emailSubscriptionStatus(facts: {
+  /** Sendwend holds an opt-out of all email for them. */
+  optedOut: boolean;
+  /** Their email address, as the profile holds it. */
+  email: unknown;
+}): EmailSubscriptionStatus {
+  if (facts.optedOut) return 'unsubscribed';
+  return typeof facts.email === 'string' && facts.email !== '' ? 'subscribed' : 'unknown';
+}
+
+/**
+ * The People page's email filter as it arrives (a JSON argument over HTTP): one of the statuses,
+ * or undefined for everyone (`'all'` or absent). Anything else is refused rather than read as
+ * everyone, or as a guess at a status.
+ */
+export function parseEmailStatusFilter(value: unknown): EmailSubscriptionStatus | undefined {
+  if (value === undefined || value === null || value === 'all') return undefined;
+  if ((EMAIL_SUBSCRIPTION_STATUSES as readonly unknown[]).includes(value)) {
+    return value as EmailSubscriptionStatus;
+  }
+  throw new Error(
+    `emailStatus must be one of ${EMAIL_SUBSCRIPTION_STATUSES.join(', ')} or 'all', not ${JSON.stringify(value)}`
+  );
 }
 
 /** One page of people, plus the total that matches the query. */

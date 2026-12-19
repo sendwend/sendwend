@@ -1,23 +1,25 @@
-import type {
-  Granularity,
-  LinkStat,
-  MessageStat,
-  MetricChannel,
-  MetricPoint,
-  MetricsQuery,
-  PeoplePage,
-  PeopleQuery,
-  PerformanceReport,
-  PerformanceTotals,
-  Person,
-  Profile,
-  ProfilePage,
-  SegmentReport,
-  SegmentStats,
-  StatsRange,
-  StatsSource,
-  TimelineItem,
-  WorkflowReport,
+import {
+  type Granularity,
+  type LinkStat,
+  type MessageStat,
+  type MetricChannel,
+  type MetricPoint,
+  type MetricsQuery,
+  type PeoplePage,
+  type PeopleQuery,
+  type PerformanceReport,
+  type PerformanceTotals,
+  type Person,
+  type Profile,
+  type ProfilePage,
+  type SegmentReport,
+  type SegmentStats,
+  type StatsRange,
+  type StatsSource,
+  type TimelineItem,
+  type WorkflowReport,
+  emailSubscriptionStatus,
+  parseEmailStatusFilter,
 } from '@sendwend/studio/config';
 import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from 'sendwend';
 import {
@@ -552,14 +554,25 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
   const first = PERSON_FIRST[pseudoRandom(`${seed}:f`, PERSON_FIRST.length)] ?? 'Finn';
   const last = PERSON_LAST[pseudoRandom(`${seed}:l`, PERSON_LAST.length)] ?? 'Larsen';
   const domain = DOMAINS[pseudoRandom(`${seed}:d`, DOMAINS.length)] ?? 'gmail.com';
-  const base = profileFor('people', i);
+  const { email: _profileEmail, ...base } = profileFor('people', i);
   const total = 1 + pseudoRandom(`${seed}:jt`, 4);
   const sent = pseudoRandom(`${seed}:sent`, 11);
   const opened = Math.min(sent, pseudoRandom(`${seed}:open`, 7));
   const unreachable = sent > 0 && pseudoRandom(`${seed}:bounce`, 40) === 0;
+  /*
+   * Email status, from Sendwend's opt-outs alone: a fifth opted out of all email, a few with no
+   * email address (unknown: nowhere to send), and the rest subscribed.
+   */
+  const draw = pseudoRandom(`${seed}:email`, 20);
+  const optedOutOfEmail = draw < 4;
+  const topicOptOut = pseudoRandom(`${seed}:opt`, 9) === 0 ? ['marketing'] : [];
+  const email =
+    i !== 0 && draw >= 18
+      ? undefined
+      : `${first}.${last}${i === 0 ? '' : i}@${domain}`.toLowerCase();
   return {
     ...base,
-    email: `${first}.${last}${i === 0 ? '' : i}@${domain}`.toLowerCase(),
+    ...(email === undefined ? {} : { email }),
     properties: {
       ...base.properties,
       name: `${first} ${last}`,
@@ -577,7 +590,17 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
       clicked: unreachable ? 0 : Math.min(opened, pseudoRandom(`${seed}:click`, 3)),
       undelivered: unreachable ? sent : 0,
     },
-    optedOut: pseudoRandom(`${seed}:opt`, 9) === 0 ? ['marketing'] : [],
+    optedOut: optedOutOfEmail ? ['email', ...topicOptOut] : topicOptOut,
+    emailSubscription: {
+      status: emailSubscriptionStatus({ optedOut: optedOutOfEmail, email }),
+      ...(optedOutOfEmail
+        ? {
+            since: new Date(
+              Date.now() - (40 + pseudoRandom(`${seed}:since`, 400)) * DAY_MS
+            ).toISOString(),
+          }
+        : {}),
+    },
     segments: SEGMENT_NAMES.filter((name) => pseudoRandom(`${seed}:${name}`, 3) === 0)
       .map((name) => ({
         id: name,
@@ -589,11 +612,13 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
   };
 });
 
-const peopleFor = ({ limit, offset, search, segment }: PeopleQuery): PeoplePage => {
+const peopleFor = ({ limit, offset, search, segment, emailStatus }: PeopleQuery): PeoplePage => {
   const needle = search?.trim().toLowerCase() ?? '';
+  const status = parseEmailStatusFilter(emailStatus);
   const matches = PEOPLE.filter(
     (person) =>
       (segment === undefined || isIn(person, segment)) &&
+      (status === undefined || person.emailSubscription?.status === status) &&
       (needle === '' ||
         [
           person.id,
@@ -711,7 +736,7 @@ const timelineFor = (id: string): TimelineItem[] => {
       kind: 'unsubscribed',
       at: new Date(last - 3_600_000).toISOString(),
       template: 'newsletter',
-      topic: person.optedOut?.[0] ?? null,
+      topic: person.optedOut?.[0] === 'email' ? null : (person.optedOut?.[0] ?? null),
     });
   }
   /* Shift everything back so the newest entry is their last-seen time, never in the future. */

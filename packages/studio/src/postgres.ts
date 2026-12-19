@@ -2,6 +2,7 @@ import postgres from 'postgres';
 import { type JourneyConfig, resolveRuntime } from 'sendwend';
 import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
+  type EmailSubscriptionStatus,
   type Granularity,
   type MetricChannel,
   type PerformanceTotals,
@@ -13,6 +14,7 @@ import {
   type StatsSource,
   type TimelineItem,
   defineStats,
+  parseEmailStatusFilter,
 } from './config';
 
 /** The most rows of each kind a person's timeline reads. */
@@ -235,8 +237,26 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     })
   );
 
-  /** The People filter: name, email or id containing the text, and membership of a segment. */
-  const peopleWhere = (search: string | undefined, segment: string | undefined) => {
+  /**
+   * A profile's email status (`emailSubscriptionStatus` in config.ts, the same rule): `p` is the
+   * profile row. Only the opt-out of all email counts; without it, an email address is enough.
+   */
+  const emailOptOut = sql`(select s.ts from ${t('suppression')} s
+    where s.user_id = p.user_id and s.channel = 'email' and s.topic is null)`;
+  const emailStatus = sql`(case
+    when exists ${emailOptOut} then 'unsubscribed'
+    when jsonb_typeof(p.props->'email') = 'string' and p.props->>'email' <> '' then 'subscribed'
+    else 'unknown' end)`;
+
+  /**
+   * The People filter: name, email or id containing the text, membership of a segment, and an
+   * email status.
+   */
+  const peopleWhere = (
+    search: string | undefined,
+    segment: string | undefined,
+    status: EmailSubscriptionStatus | undefined
+  ) => {
     const needle = search?.trim() ?? '';
     const like = likeContains(needle);
     const text =
@@ -249,7 +269,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         ? sql`true`
         : sql`exists (select 1 from ${t('segment_member')} sm
             where sm.user_id = p.user_id and sm.segment = ${segment})`;
-    return sql`${text} and ${member}`;
+    const email = status === undefined ? sql`true` : sql`${emailStatus} = ${status}`;
+    return sql`${text} and ${member} and ${email}`;
   };
 
   /** The definitions live now: every workflow a trigger routes to, as its stored IR. */
@@ -297,6 +318,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         clicked: number;
         undelivered: number;
         opted_out: string[] | null;
+        email_status: EmailSubscriptionStatus;
+        email_opt_out_at: Date | null;
         segments: { id: string; since: string }[] | null;
       }[]
     >`
@@ -306,11 +329,13 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         coalesce(i.active, 0) as active, coalesce(i.total, 0) as total,
         coalesce(msg.sent, 0) as sent, coalesce(msg.opened, 0) as opened,
         coalesce(msg.clicked, 0) as clicked, coalesce(msg.undelivered, 0) as undelivered,
-        sup.opted_out, seg.segments
+        sup.opted_out, seg.segments, p.email_status,
+        ${onJourneyClock(sql`p.email_opt_out_at`)} as email_opt_out_at
       from (
         -- The page first, by the one thing it is ordered by: the rest is counted for its people only
         select p.user_id, p.props,
-          (select max(ts) from ${t('event')} e where e.user_id = p.user_id) as last_ts
+          (select max(ts) from ${t('event')} e where e.user_id = p.user_id) as last_ts,
+          ${emailStatus} as email_status, ${emailOptOut} as email_opt_out_at
         from ${t('profile')} p
         where ${where}
         order by last_ts desc nulls last, p.user_id
@@ -353,6 +378,12 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           undelivered: row.undelivered,
         },
         optedOut: row.opted_out ?? [],
+        emailSubscription: {
+          status: row.email_status,
+          ...(row.email_opt_out_at === null
+            ? {}
+            : { since: new Date(row.email_opt_out_at).toISOString() }),
+        },
         segments: (row.segments ?? []).map(({ id, since }) => ({
           id,
           since: new Date(since).toISOString(),
@@ -779,9 +810,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       return { now: current, totals, days };
     },
 
-    async people({ limit, offset, search, segment }) {
+    async people({ limit, offset, search, segment, emailStatus: status }) {
       const { onJourneyClock } = await openClock();
-      const where = peopleWhere(search, segment);
+      const where = peopleWhere(search, segment, parseEmailStatusFilter(status));
       const counts = await sql<{ total: number }[]>`
         select count(*)::int as total from ${t('profile')} p where ${where}`;
       const rows = await personRows(onJourneyClock, where, limit, offset);
