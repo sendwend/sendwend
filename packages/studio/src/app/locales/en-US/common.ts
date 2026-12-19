@@ -177,14 +177,11 @@ export default {
       since: 'since {{date}}',
       hint: {
         unsubscribed:
-          'Sendwend holds their opt-out of all email: only transactional email still goes out.',
-        subscribed: 'No opt-out in Sendwend, and their profile says unsubscribed: false.',
-        unknown:
-          'No opt-out in Sendwend, but nothing confirms they are subscribed either: their status may never have been imported.',
+          'They opted out of all email in Sendwend: only transactional email still goes out.',
+        subscribed:
+          'No opt-out of all email in Sendwend, and they have an email address: Sendwend emails them.',
+        unknown: 'No email address, so there is nowhere to send and the status does not apply.',
       },
-      profileConflict: 'Profile says unsubscribed',
-      profileConflictHint:
-        'Their profile has unsubscribed: true, but Sendwend holds no opt-out: the engine does not read that attribute and would still email them. Import it with subscriptions.unsubscribe.',
       unsupported:
         'This stats source does not report unsubscribe status, so the filter may not narrow this list.',
     },

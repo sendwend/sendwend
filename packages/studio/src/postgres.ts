@@ -5,7 +5,6 @@ import {
   type EmailSubscriptionStatus,
   type Granularity,
   type MetricChannel,
-  PROFILE_UNSUBSCRIBED_ATTRIBUTE,
   type PerformanceTotals,
   type Person,
   type SearchKind,
@@ -16,7 +15,6 @@ import {
   type TimelineItem,
   defineStats,
   parseEmailStatusFilter,
-  readUnsubscribedFlag,
 } from './config';
 
 /** The most rows of each kind a person's timeline reads. */
@@ -241,15 +239,13 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
 
   /**
    * A profile's email status (`emailSubscriptionStatus` in config.ts, the same rule): `p` is the
-   * profile row. Only the opt-out of all email counts; a missing one proves nothing by itself.
+   * profile row. Only the opt-out of all email counts; without it, an email address is enough.
    */
   const emailOptOut = sql`(select s.ts from ${t('suppression')} s
     where s.user_id = p.user_id and s.channel = 'email' and s.topic is null)`;
   const emailStatus = sql`(case
     when exists ${emailOptOut} then 'unsubscribed'
-    when jsonb_typeof(p.props->'email') = 'string' and p.props->>'email' <> ''
-      and jsonb_typeof(p.props->${PROFILE_UNSUBSCRIBED_ATTRIBUTE}::text) in ('boolean', 'string')
-      and lower(btrim(p.props->>${PROFILE_UNSUBSCRIBED_ATTRIBUTE}::text)) = 'false' then 'subscribed'
+    when jsonb_typeof(p.props->'email') = 'string' and p.props->>'email' <> '' then 'subscribed'
     else 'unknown' end)`;
 
   /**
@@ -371,7 +367,6 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       order by p.last_ts desc nulls last, p.user_id`;
     return rows.map((row) => {
       const { email, ...properties } = row.props ?? {};
-      const flag = readUnsubscribedFlag(properties[PROFILE_UNSUBSCRIBED_ATTRIBUTE]);
       const person: Person = {
         id: row.id,
         properties,
@@ -388,7 +383,6 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           ...(row.email_opt_out_at === null
             ? {}
             : { since: new Date(row.email_opt_out_at).toISOString() }),
-          ...(flag === undefined ? {} : { profileFlag: flag }),
         },
         segments: (row.segments ?? []).map(({ id, since }) => ({
           id,

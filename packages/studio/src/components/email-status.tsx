@@ -10,7 +10,7 @@ const TONE: Record<EmailSubscriptionStatus, BadgeTone> = {
 
 /**
  * A person's email status as a badge, its one-sentence reason as the tooltip. Unknown is drawn
- * apart from subscribed: nothing recorded says they want email.
+ * apart from subscribed: with no address, there is nowhere to send.
  */
 export function EmailStatusBadge({ subscription }: { subscription: EmailSubscription }) {
   const { t, i18n } = useTranslation();
@@ -25,20 +25,6 @@ export function EmailStatusBadge({ subscription }: { subscription: EmailSubscrip
       <Badge tone={TONE[subscription.status]}>
         {t(`people.emailStatus.${subscription.status}`)}
       </Badge>
-    </span>
-  );
-}
-
-/**
- * The profile says `unsubscribed: true` while Sendwend holds no opt-out: the import brought the
- * flag but not the unsubscribe, and the engine would still send.
- */
-export function ProfileConflictBadge({ subscription }: { subscription: EmailSubscription }) {
-  const { t } = useTranslation();
-  if (subscription.profileFlag !== true || subscription.status === 'unsubscribed') return null;
-  return (
-    <span title={t('people.emailStatus.profileConflictHint')}>
-      <Badge tone="red">{t('people.emailStatus.profileConflict')}</Badge>
     </span>
   );
 }

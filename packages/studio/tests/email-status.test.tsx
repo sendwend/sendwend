@@ -19,7 +19,6 @@ import {
   type ResolvedStudioConfig,
   emailSubscriptionStatus,
   parseEmailStatusFilter,
-  readUnsubscribedFlag,
 } from '../src/config';
 
 afterEach(cleanup);
@@ -40,48 +39,19 @@ describe('the email status rule', () => {
     }
   });
 
-  test("the profile's unsubscribed flag reads booleans and their words only", () => {
-    expect(readUnsubscribedFlag(true)).toBe(true);
-    expect(readUnsubscribedFlag(false)).toBe(false);
-    expect(readUnsubscribedFlag(' TRUE ')).toBe(true);
-    expect(readUnsubscribedFlag('False')).toBe(false);
-    for (const value of [undefined, null, 0, 1, 'yes', 'no', '', {}]) {
-      expect(readUnsubscribedFlag(value)).toBeUndefined();
-    }
+  test('an opt-out of all email is unsubscribed, with or without an address', () => {
+    expect(emailSubscriptionStatus({ optedOut: true, email: 'a@x.io' })).toBe('unsubscribed');
+    expect(emailSubscriptionStatus({ optedOut: true, email: undefined })).toBe('unsubscribed');
   });
 
-  test('an opt-out in Sendwend is unsubscribed, whatever the profile says', () => {
-    for (const profileFlag of [true, false, undefined]) {
-      expect(emailSubscriptionStatus({ optedOut: true, email: 'a@x.io', profileFlag })).toBe(
-        'unsubscribed'
-      );
-    }
-    expect(emailSubscriptionStatus({ optedOut: true, email: undefined, profileFlag: false })).toBe(
-      'unsubscribed'
-    );
+  test('no opt-out and an address is subscribed: the engine would email them', () => {
+    expect(emailSubscriptionStatus({ optedOut: false, email: 'a@x.io' })).toBe('subscribed');
   });
 
-  test('unknown is not subscribed: a missing opt-out alone is never enough', () => {
-    expect(
-      emailSubscriptionStatus({ optedOut: false, email: 'a@x.io', profileFlag: undefined })
-    ).toBe('unknown');
-    // The profile says unsubscribed, Sendwend has no opt-out: not known to be either, and flagged
-    expect(emailSubscriptionStatus({ optedOut: false, email: 'a@x.io', profileFlag: true })).toBe(
-      'unknown'
-    );
-    // No address to be subscribed with
-    expect(emailSubscriptionStatus({ optedOut: false, email: undefined, profileFlag: false })).toBe(
-      'unknown'
-    );
-    expect(emailSubscriptionStatus({ optedOut: false, email: '', profileFlag: false })).toBe(
-      'unknown'
-    );
-    expect(emailSubscriptionStatus({ optedOut: false, email: 'a@x.io', profileFlag: false })).toBe(
-      'subscribed'
-    );
-    expect(
-      emailSubscriptionStatus({ optedOut: false, email: 'a@x.io', profileFlag: 'false' })
-    ).toBe('subscribed');
+  test('no opt-out and no usable address is unknown, never subscribed', () => {
+    for (const email of [undefined, null, '', 42, {}]) {
+      expect(emailSubscriptionStatus({ optedOut: false, email })).toBe('unknown');
+    }
   });
 });
 
@@ -97,19 +67,13 @@ const person = (id: string, extra: Partial<Person>): Person => ({
 
 const UNSUBSCRIBED = person('Una', {
   optedOut: ['email', 'marketing'],
-  emailSubscription: {
-    status: 'unsubscribed',
-    since: '2023-04-05T06:07:08.000Z',
-    profileFlag: true,
-  },
+  emailSubscription: { status: 'unsubscribed', since: '2023-04-05T06:07:08.000Z' },
 });
-const SUBSCRIBED = person('Sam', {
-  emailSubscription: { status: 'subscribed', profileFlag: false },
-});
-const UNKNOWN = person('Uli', { emailSubscription: { status: 'unknown' } });
-const CONFLICT = person('Cora', { emailSubscription: { status: 'unknown', profileFlag: true } });
+const SUBSCRIBED = person('Sam', { emailSubscription: { status: 'subscribed' } });
+const { email: _uliEmail, ...uli } = person('Uli', { emailSubscription: { status: 'unknown' } });
+const UNKNOWN: Person = uli;
 const LEGACY = person('Leo', { optedOut: ['marketing'] });
-const EVERYONE = [UNSUBSCRIBED, SUBSCRIBED, UNKNOWN, CONFLICT, LEGACY];
+const EVERYONE = [UNSUBSCRIBED, SUBSCRIBED, UNKNOWN, LEGACY];
 
 const rowOf = (name: string) => {
   const row = screen.getAllByText(name)[0]?.closest('tr');
@@ -139,17 +103,15 @@ describe('the Opted out column', () => {
       'only transactional email still goes out'
     );
 
-    expect(rowOf('Sam').getByText('Subscribed')).toBeTruthy();
+    expect(
+      rowOf('Sam').getByText('Subscribed').closest('[title]')?.getAttribute('title')
+    ).toContain('they have an email address');
     const uli = rowOf('Uli');
     expect(uli.getByText('Unknown')).toBeTruthy();
     expect(uli.queryByText('Subscribed')).toBeNull();
     expect(uli.getByText('Unknown').closest('[title]')?.getAttribute('title')).toContain(
-      'nothing confirms they are subscribed'
+      'No email address'
     );
-
-    const cora = rowOf('Cora');
-    expect(cora.getByText('Unknown')).toBeTruthy();
-    expect(cora.getByText('Profile says unsubscribed')).toBeTruthy();
 
     // A source without a status keeps the column as it was
     const leo = rowOf('Leo');
@@ -228,10 +190,7 @@ describe('the People page filter', () => {
     await waitFor(() => expect(calls.at(-1)?.emailStatus).toBe('unknown'));
     await waitFor(() => expect(screen.queryByText('Sam')).toBeNull());
     expect(screen.getAllByText('Uli').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Cora').length).toBeGreaterThan(0);
-    expect(screen.getByTestId('email-status-hint').textContent).toContain(
-      'nothing confirms they are subscribed'
-    );
+    expect(screen.getByTestId('email-status-hint').textContent).toContain('No email address');
   });
 
   test('a source that ignores the filter is called out, not trusted', async () => {
@@ -256,12 +215,12 @@ describe('the person page', () => {
     expect(block.textContent).toContain('only transactional email still goes out');
   });
 
-  test('an unknown status with an unsubscribed profile says the engine would still send', async () => {
-    renderStudio('/people/Cora', byStatus);
+  test('a person with no email address is unknown, and says why', async () => {
+    renderStudio('/people/Uli', byStatus);
     const block = await screen.findByTestId('person-email-status');
     expect(within(block).getByText('Unknown')).toBeTruthy();
-    expect(within(block).getByText('Profile says unsubscribed')).toBeTruthy();
-    expect(block.textContent).toContain('would still email them');
+    expect(block.textContent).toContain('nowhere to send');
+    expect(block.textContent).not.toContain('since');
   });
 });
 

@@ -173,13 +173,10 @@ export default {
       label: '邮件',
       since: '{{date}} 起',
       hint: {
-        unsubscribed: 'Sendwend 里有其全部邮件的退订记录：只会再收到事务类邮件。',
-        subscribed: 'Sendwend 里没有退订记录，且其资料写明 unsubscribed: false。',
-        unknown: 'Sendwend 里没有退订记录，但也没有任何依据表明其未退订：其状态可能从未导入。',
+        unsubscribed: '已在 Sendwend 退订全部邮件：只会再收到事务类邮件。',
+        subscribed: 'Sendwend 里没有全部邮件的退订记录，且有邮箱地址：会收到邮件。',
+        unknown: '没有邮箱地址，无处可发，退订状态不适用。',
       },
-      profileConflict: '资料显示已退订',
-      profileConflictHint:
-        '其资料里有 unsubscribed: true，但 Sendwend 没有退订记录：引擎不读这个属性，仍会给其发邮件。请用 subscriptions.unsubscribe 导入。',
       unsupported: '当前数据源不提供退订状态，筛选可能不会生效。',
     },
   },

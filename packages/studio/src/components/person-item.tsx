@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { Person } from '../config';
 import { cn } from '../utils/cn';
 import { Badge } from './badge';
-import { EmailStatusBadge, ProfileConflictBadge, otherOptOuts } from './email-status';
+import { EmailStatusBadge, otherOptOuts } from './email-status';
 
 /**
  * One person in a list, in the two shapes `PeopleList` draws, after Sendwend's console:
@@ -142,10 +142,7 @@ export function PersonRow({ person, onOpen }: { person: Person; onOpen: () => vo
       <td className="px-3 py-2.5">
         <div className="flex flex-wrap gap-1">
           {person.emailSubscription !== undefined && (
-            <>
-              <EmailStatusBadge subscription={person.emailSubscription} />
-              <ProfileConflictBadge subscription={person.emailSubscription} />
-            </>
+            <EmailStatusBadge subscription={person.emailSubscription} />
           )}
           {otherOptOuts(person.optedOut ?? [], person.emailSubscription).map((topic) => (
             <Badge key={topic} tone="amber">

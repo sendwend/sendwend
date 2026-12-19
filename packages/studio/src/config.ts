@@ -302,16 +302,14 @@ export interface PeopleQuery extends ProfileQuery {
 
 /**
  * Where a person stands with email, the whole channel (an opt-out of a single topic leaves it
- * open; those are in `optedOut`):
+ * open; those are in `optedOut`). Sendwend's `suppression` table is the only source:
  *
  * - `unsubscribed`: Sendwend holds their opt-out of all email (a `suppression` row for the email
  *   channel with no topic), so the engine sends them nothing but transactional email.
- * - `subscribed`: no such opt-out, they have an email address, and their profile says so in so
- *   many words: its `unsubscribed` attribute (Customer.io's, carried over by an import) is `false`.
- * - `unknown`: anything else. Sendwend stores no record of anyone subscribing — a subscribe only
- *   deletes the opt-out — so a missing opt-out alone proves nothing: the status may simply never
- *   have been imported. A profile that says `unsubscribed: true` with no opt-out in Sendwend is
- *   unknown too, and flagged: the engine does not read that attribute, and would still send.
+ * - `subscribed`: no such opt-out, and their profile has an email address: the engine would email
+ *   them.
+ * - `unknown`: no such opt-out and no email address, so there is nowhere to send and the status
+ *   does not apply.
  */
 export type EmailSubscriptionStatus = 'unsubscribed' | 'subscribed' | 'unknown';
 
@@ -321,40 +319,21 @@ export const EMAIL_SUBSCRIPTION_STATUSES = [
   'unknown',
 ] as const satisfies readonly EmailSubscriptionStatus[];
 
-/** The profile attribute an imported system's unsubscribe flag lives in (Customer.io's name). */
-export const PROFILE_UNSUBSCRIBED_ATTRIBUTE = 'unsubscribed';
-
 export interface EmailSubscription {
   status: EmailSubscriptionStatus;
   /** ISO time of the opt-out of all email, when `unsubscribed`. */
   since?: string;
-  /** The profile's `unsubscribed` attribute, when it holds a boolean (or `'true'` / `'false'`). */
-  profileFlag?: boolean;
 }
 
-/** A profile's `unsubscribed` attribute read as a boolean: `true`/`false`, or those words in any case. */
-export function readUnsubscribedFlag(value: unknown): boolean | undefined {
-  if (typeof value === 'boolean') return value;
-  if (typeof value !== 'string') return undefined;
-  const word = value.trim().toLowerCase();
-  return word === 'true' ? true : word === 'false' ? false : undefined;
-}
-
-/**
- * The status from the three facts it rests on; `postgresStats` computes the same in SQL. A
- * missing opt-out is never enough for `subscribed`.
- */
+/** The status from the two facts it rests on; `postgresStats` computes the same in SQL. */
 export function emailSubscriptionStatus(facts: {
   /** Sendwend holds an opt-out of all email for them. */
   optedOut: boolean;
   /** Their email address, as the profile holds it. */
   email: unknown;
-  /** Their profile's `unsubscribed` attribute, as it holds it. */
-  profileFlag: unknown;
 }): EmailSubscriptionStatus {
   if (facts.optedOut) return 'unsubscribed';
-  const hasEmail = typeof facts.email === 'string' && facts.email !== '';
-  return hasEmail && readUnsubscribedFlag(facts.profileFlag) === false ? 'subscribed' : 'unknown';
+  return typeof facts.email === 'string' && facts.email !== '' ? 'subscribed' : 'unknown';
 }
 
 /**

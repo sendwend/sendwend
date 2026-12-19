@@ -26,48 +26,43 @@ const CASES: Record<
     status: EmailSubscriptionStatus;
   }
 > = {
-  // Unsubscribed in Sendwend: the opt-out decides, whatever the profile says
+  // Unsubscribed: Sendwend holds the opt-out of all email, with or without an address
   u_unsub: {
     props: { email: 'a@example.com' },
     optOuts: [['email', null]],
     status: 'unsubscribed',
   },
-  u_unsub_flag_false: {
-    props: { email: 'b@example.com', unsubscribed: false },
-    optOuts: [['email', null]],
-    status: 'unsubscribed',
-  },
+  u_unsub_no_email: { props: {}, optOuts: [['email', null]], status: 'unsubscribed' },
   u_unsub_imported: {
-    props: { email: 'c@example.com', unsubscribed: true },
+    props: { email: 'c@example.com' },
     optOuts: [
       ['email', null],
       ['email', 'marketing'],
     ],
     status: 'unsubscribed',
   },
-  // Subscribed: no opt-out, an address, and the profile says unsubscribed: false
-  u_sub: { props: { email: 'd@example.com', unsubscribed: false }, status: 'subscribed' },
-  u_sub_string: {
-    props: { email: 'e@example.com', unsubscribed: ' FALSE ' },
-    status: 'subscribed',
-  },
+  // Subscribed: no opt-out of all email, and an address the engine would send to
+  u_sub: { props: { email: 'd@example.com' }, status: 'subscribed' },
   u_sub_push_off: {
-    props: { email: 'f@example.com', unsubscribed: false },
+    props: { email: 'f@example.com' },
     optOuts: [['push', null]],
     status: 'subscribed',
   },
-  // Unknown: no opt-out, but nothing says subscribed
-  u_plain: { props: { email: 'g@example.com' }, status: 'unknown' },
   u_topic_only: {
     props: { email: 'h@example.com' },
     optOuts: [['email', 'marketing']],
+    status: 'subscribed',
+  },
+  // Unknown: no opt-out and no usable address
+  u_no_email: { props: { name: 'No Email' }, status: 'unknown' },
+  u_empty_email: { props: { email: '' }, status: 'unknown' },
+  u_null_email: { props: { email: null }, status: 'unknown' },
+  u_number_email: { props: { email: 42 }, status: 'unknown' },
+  u_no_email_topic: {
+    props: {},
+    optOuts: [['email', 'marketing']],
     status: 'unknown',
   },
-  u_conflict: { props: { email: 'i@example.com', unsubscribed: true }, status: 'unknown' },
-  u_no_email: { props: { unsubscribed: false }, status: 'unknown' },
-  u_empty_email: { props: { email: '', unsubscribed: false }, status: 'unknown' },
-  u_odd_flag: { props: { email: 'j@example.com', unsubscribed: 0 }, status: 'unknown' },
-  u_null_flag: { props: { email: 'k@example.com', unsubscribed: null }, status: 'unknown' },
 };
 
 let db: PgliteStats;
@@ -142,9 +137,9 @@ describe('postgresStats: the People unsubscribe filter', () => {
     expect(unsubscribed.total + subscribed.total + unknown.total).toBe(all.total);
     const subscribedIds = new Set(ids(subscribed.people));
     for (const id of ids(unknown.people)) expect(subscribedIds.has(id)).toBe(false);
-    // A profile with no opt-out and no word on its status is not subscribed
-    expect(subscribedIds.has('u_plain')).toBe(false);
-    expect(subscribedIds.has('u_topic_only')).toBe(false);
+    // A profile with no address is not subscribed, opt-out or not
+    expect(subscribedIds.has('u_no_email')).toBe(false);
+    expect(subscribedIds.has('u_no_email_topic')).toBe(false);
   });
 
   test('pages and counts stay right under the filter', async () => {
@@ -180,24 +175,22 @@ describe('postgresStats: the People unsubscribe filter', () => {
       const rule = emailSubscriptionStatus({
         optedOut: optOuts.some(([channel, topic]) => channel === 'email' && topic === null),
         email: props.email,
-        profileFlag: props.unsubscribed,
       });
       expect(person.emailSubscription?.status).toBe(rule);
     }
   });
 
-  test('a person carries the opt-out time and the profile flag', async () => {
+  test('a person carries the opt-out time, and nothing else from the profile', async () => {
     const imported = await stats.person?.('u_unsub_imported');
     expect(imported?.emailSubscription).toEqual({
       status: 'unsubscribed',
       since: new Date(IMPORTED_AT).toISOString(),
-      profileFlag: true,
     });
     expect(imported?.optedOut).toEqual(expect.arrayContaining(['email', 'marketing']));
-    const conflict = await stats.person?.('u_conflict');
-    expect(conflict?.emailSubscription).toEqual({ status: 'unknown', profileFlag: true });
-    const plain = await stats.person?.('u_plain');
-    expect(plain?.emailSubscription).toEqual({ status: 'unknown' });
+    const subscribed = await stats.person?.('u_sub');
+    expect(subscribed?.emailSubscription).toEqual({ status: 'subscribed' });
+    const noEmail = await stats.person?.('u_no_email');
+    expect(noEmail?.emailSubscription).toEqual({ status: 'unknown' });
   });
 
   test('a filter value that is not a status is refused, not read as everyone', async () => {

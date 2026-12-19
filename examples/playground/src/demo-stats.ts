@@ -554,27 +554,27 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
   const first = PERSON_FIRST[pseudoRandom(`${seed}:f`, PERSON_FIRST.length)] ?? 'Finn';
   const last = PERSON_LAST[pseudoRandom(`${seed}:l`, PERSON_LAST.length)] ?? 'Larsen';
   const domain = DOMAINS[pseudoRandom(`${seed}:d`, DOMAINS.length)] ?? 'gmail.com';
-  const base = profileFor('people', i);
+  const { email: _profileEmail, ...base } = profileFor('people', i);
   const total = 1 + pseudoRandom(`${seed}:jt`, 4);
   const sent = pseudoRandom(`${seed}:sent`, 11);
   const opened = Math.min(sent, pseudoRandom(`${seed}:open`, 7));
   const unreachable = sent > 0 && pseudoRandom(`${seed}:bounce`, 40) === 0;
   /*
-   * Email status, as an import from another system leaves it: a fifth opted out in Sendwend, a
-   * few whose profile still says unsubscribed without the opt-out (the import's mistake the
-   * People page flags), some with unsubscribed: false, and the rest with no word either way.
+   * Email status, from Sendwend's opt-outs alone: a fifth opted out of all email, a few with no
+   * email address (unknown: nowhere to send), and the rest subscribed.
    */
   const draw = pseudoRandom(`${seed}:email`, 20);
   const optedOutOfEmail = draw < 4;
-  const profileFlag = draw < 4 || draw === 19 ? true : draw < 12 ? false : undefined;
   const topicOptOut = pseudoRandom(`${seed}:opt`, 9) === 0 ? ['marketing'] : [];
-  const email = `${first}.${last}${i === 0 ? '' : i}@${domain}`.toLowerCase();
+  const email =
+    i !== 0 && draw >= 18
+      ? undefined
+      : `${first}.${last}${i === 0 ? '' : i}@${domain}`.toLowerCase();
   return {
     ...base,
-    email,
+    ...(email === undefined ? {} : { email }),
     properties: {
       ...base.properties,
-      ...(profileFlag === undefined ? {} : { unsubscribed: profileFlag }),
       name: `${first} ${last}`,
       first_name: first.toLowerCase(),
       last_name: last.toLowerCase(),
@@ -592,7 +592,7 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
     },
     optedOut: optedOutOfEmail ? ['email', ...topicOptOut] : topicOptOut,
     emailSubscription: {
-      status: emailSubscriptionStatus({ optedOut: optedOutOfEmail, email, profileFlag }),
+      status: emailSubscriptionStatus({ optedOut: optedOutOfEmail, email }),
       ...(optedOutOfEmail
         ? {
             since: new Date(
@@ -600,7 +600,6 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
             ).toISOString(),
           }
         : {}),
-      ...(profileFlag === undefined ? {} : { profileFlag }),
     },
     segments: SEGMENT_NAMES.filter((name) => pseudoRandom(`${seed}:${name}`, 3) === 0)
       .map((name) => ({
