@@ -1,5 +1,12 @@
 # @sendwend/studio
 
+## 3.2.1
+
+### Patch Changes
+
+- ffd3e47: The People page reads the next 50 people as the end of the list scrolls into view, in place of the Previous and Next pager. A Load more button under the list does the same, and someone who moved between two reads shows once.
+- ffd3e47: Size the property-name column of an opened timeline entry to its longest name, so long names no longer run into their values. A value too long for its row now ends with an ellipsis, with the full value on hover.
+
 ## 3.2.0
 
 ### Minor Changes
