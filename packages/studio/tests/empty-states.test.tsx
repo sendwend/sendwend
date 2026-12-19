@@ -70,7 +70,9 @@ const CODE = {
 const EMPTY = { ...CODE, workflows: {}, segments: [] } as ResolvedStudioConfig;
 
 function open(path: string, stats?: StatsSource, config = CODE) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+  });
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
@@ -266,6 +268,23 @@ describe('something that is not there', () => {
       expect(screen.getByRole('link', { name: back })).toBeTruthy();
     }
   );
+
+  test('an unknown segment opened from another never borrows its members', async () => {
+    let answer = () => {};
+    const { router } = open('/segments/buyers', {
+      people: ({ segment: id }) =>
+        id === 'buyers'
+          ? { people: [{ id: 'ada' }], total: 1 }
+          : new Promise((resolve) => {
+              answer = () => resolve({ people: [], total: 0 });
+            }),
+    });
+    expect((await screen.findAllByText('ada')).length).toBeGreaterThan(0);
+    await act(() => router.navigate({ to: '/segments/$id', params: { id: 'nope' } }));
+    expect(screen.queryByText('ada')).toBeNull();
+    await act(async () => answer());
+    expect(await screen.findByText('No segment with id nope')).toBeTruthy();
+  });
 
   test('a segment known only by its members keeps its page', async () => {
     open('/segments/legacy', { people: () => ({ people: [{ id: 'ada' }], total: 1 }) });

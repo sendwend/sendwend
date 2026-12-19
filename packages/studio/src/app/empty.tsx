@@ -131,7 +131,7 @@ function Steps({
  * address is written out: a variable that is not set would reach the command as nothing.
  */
 const CONNECT = `npx sendwend dev \\
-  --database-url "postgres://user:password@host:5432/database"`;
+  --database-url "postgres://user:pass@host/db"`;
 
 /**
  * What gives a view its numbers. A project with no source yet starts with its database; one that

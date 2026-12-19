@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,7 @@ function People() {
   const [emailStatus, setEmailStatus] = useState<EmailSubscriptionStatus | typeof ALL>(ALL);
   const [page, setPage] = useState(0);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const open = (id: string) => void navigate({ to: '/people/$id', params: { id } });
 
   const segmentOptions = useMemo(
@@ -189,6 +190,10 @@ function People() {
             pageSize={PAGE_SIZE}
             empty={t(settled ? 'people.emptyPage' : 'common.loading')}
             onPage={setPage}
+            onPastEnd={(last) => {
+              setPage(last);
+              void queryClient.invalidateQueries({ queryKey: ['people'] });
+            }}
             onOpen={(person) => open(person.id)}
           />
         )}

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +34,7 @@ function SegmentOverview() {
   const { t } = useTranslation();
 
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Profile | undefined>(undefined);
   const hasMembers = config.stats?.people !== undefined || config.stats?.profiles !== undefined;
@@ -86,7 +87,8 @@ function SegmentOverview() {
       return { people: found?.profiles ?? [], total: found?.total ?? 0 };
     },
     enabled: hasMembers,
-    placeholderData: keepPreviousData,
+    /* The page before, while the next one loads; never another segment's members. */
+    placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
   });
 
   const members = membersQuery.data;
@@ -263,6 +265,10 @@ function SegmentOverview() {
               )
             }
             onPage={setPage}
+            onPastEnd={(last) => {
+              setPage(last);
+              void queryClient.invalidateQueries({ queryKey: ['segment-members', id] });
+            }}
             onOpen={(person) => {
               if (hasPage) void navigate({ to: '/people/$id', params: { id: person.id } });
               else setSelected(person);

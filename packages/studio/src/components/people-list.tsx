@@ -17,6 +17,11 @@ interface Props {
   /** Shown in place of the rows when there are none: loading, or nobody. */
   empty: ReactNode;
   onPage: (page: number) => void;
+  /**
+   * The list got shorter and this page is past its end: go to `lastPage`, and read it again, since a
+   * copy kept from before would still count the people who left. `onPage` alone by default.
+   */
+  onPastEnd?: (lastPage: number) => void;
   onOpen: (person: Person) => void;
 }
 
@@ -32,6 +37,7 @@ export function PeopleList({
   title,
   empty,
   onPage,
+  onPastEnd = onPage,
   onOpen,
 }: Props) {
   const { t, i18n } = useTranslation();
@@ -42,8 +48,8 @@ export function PeopleList({
   /* Someone left since the page before was read, and this one is now past the end. */
   const pastEnd = rows?.length === 0 && page > lastPage;
   useEffect(() => {
-    if (pastEnd) onPage(lastPage);
-  }, [pastEnd, lastPage, onPage]);
+    if (pastEnd) onPastEnd(lastPage);
+  }, [pastEnd, lastPage, onPastEnd]);
 
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl border border-transparent bg-card ring-1 ring-edge">
