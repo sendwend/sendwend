@@ -1,5 +1,11 @@
 # @sendwend/studio
 
+## 3.2.2
+
+### Patch Changes
+
+- bb6a7e3: Give every row of the people list the same height. A row with a picture stood 3px taller than one with initials, so a row grew or shrank as its picture loaded or failed and fell back to initials.
+
 ## 3.2.1
 
 ### Patch Changes
