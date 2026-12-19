@@ -1,0 +1,247 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import {
+  compileConfig,
+  defineConfig,
+  defineContract,
+  performed,
+  segment,
+  trigger,
+  workflow,
+} from 'sendwend';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { looseObject, strictObject } from 'zod/mini';
+import { ThemeProvider } from '../src/app/integrations/theme/root-provider';
+import { routeTree } from '../src/app/routes';
+import type { ResolvedStudioConfig, StatsSource } from '../src/config';
+
+/* The pages as the Studio routes them, each asked the same question in its four ways of being empty. */
+
+/* Drawn from SVG files, which jsdom cannot load; no page here is about the logo. */
+vi.mock(import('../src/components/logo'), () => ({
+  Brand: () => <></>,
+  Logo: () => <></>,
+  Mark: () => <></>,
+  Wordmark: () => <></>,
+}));
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  vi.stubGlobal('scrollTo', () => {});
+  vi.stubGlobal('fetch', () => Promise.reject(new Error('offline')));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const { events: e } = defineContract({
+  events: { sign_up: looseObject({}), purchased: looseObject({}) },
+  profile: strictObject({}),
+});
+const buyers = segment({ id: 'buyers', name: 'Buyers', condition: performed(e.purchased) });
+const project = compileConfig(
+  defineConfig({
+    workflows: [
+      workflow({
+        id: 'welcome',
+        name: 'Welcome',
+        trigger: trigger.event(e.sign_up),
+        reentry: { mode: 'never' },
+      }).delay('1 day'),
+    ],
+    segments: [buyers],
+  })
+);
+const CODE = {
+  workflows: Object.fromEntries(project.workflows.map((ir) => [ir.id, ir])),
+  segments: project.segments,
+  emails: {},
+  pushes: {},
+  slacks: {},
+  discords: {},
+} as unknown as ResolvedStudioConfig;
+const EMPTY = { ...CODE, workflows: {}, segments: [] } as ResolvedStudioConfig;
+
+function open(path: string, stats?: StatsSource, config = CODE) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+    context: {
+      queryClient,
+      i18n: i18next,
+      config: stats === undefined ? config : { ...config, stats },
+    },
+  });
+  render(
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router as never} />
+      </QueryClientProvider>
+    </ThemeProvider>
+  );
+  return router;
+}
+
+const down = () => Promise.reject(new Error('db down'));
+const alerts = async () => (await screen.findAllByRole('alert')).map((node) => node.textContent);
+
+describe('no source: how to connect one, by the function the view needs', () => {
+  test.each([
+    ['/', 'reports'],
+    ['/people', 'people'],
+    ['/people/ada', 'person'],
+    ['/workflows/welcome', 'metrics'],
+  ])('%s starts with the database, and names %s for a source of its own', async (path, name) => {
+    open(path);
+    expect(await screen.findByText(/sendwend dev --database-url/)).toBeTruthy();
+    expect(screen.getByText(name, { selector: 'code' })).toBeTruthy();
+    expect(screen.queryByText(/No person with id/)).toBeNull();
+  });
+
+  test('a source without the function is told to add it: the built-in one is not used beside it', async () => {
+    open('/people', { reports: () => [] });
+    expect(await screen.findByText('people', { selector: 'code' })).toBeTruthy();
+    expect(screen.queryByText(/--database-url/)).toBeNull();
+  });
+
+  test('lists keep their definitions and say the numbers are missing', async () => {
+    open('/segments');
+    expect(await screen.findByText('Sizes are not connected.')).toBeTruthy();
+    expect(screen.getByText('Buyers')).toBeTruthy();
+    cleanup();
+    open('/segments/buyers');
+    expect(await screen.findByText('Numbers and members are not connected.')).toBeTruthy();
+    expect(screen.getByText(/performed\(purchased\)/)).toBeTruthy();
+  });
+});
+
+describe('a source with nothing to say', () => {
+  test('People says how people get in, with nothing to search yet', async () => {
+    open('/people', { people: () => ({ people: [], total: 0 }) });
+    expect(await screen.findByText('No people yet')).toBeTruthy();
+    expect(screen.getByText(/journeys\.queue/)).toBeTruthy();
+    expect(screen.queryByRole('searchbox')).toBeNull();
+  });
+
+  test('a workflow nobody entered counts 0, and its rates are dashes that say why', async () => {
+    open('/workflows', { reports: () => [] });
+    expect(await screen.findAllByText('0')).toHaveLength(2);
+    expect(screen.getByTitle('Nothing delivered yet').textContent).toBe('—');
+    cleanup();
+    open('/', { reports: () => [] });
+    expect(await screen.findByText('nothing delivered yet')).toBeTruthy();
+  });
+
+  test('a rate over nothing is no rate: never 0%', async () => {
+    const point = { sent: 0, delivered: 0, opened: 0, clicked: 0, entered: 0, converted: 0 };
+    open('/workflows/welcome', { metrics: () => [{ date: '2026-12-01', ...point }] });
+    expect(await screen.findAllByText('nothing delivered in this range')).toHaveLength(2);
+    expect(screen.getByText('nobody entered in this range')).toBeTruthy();
+    expect(screen.queryByText(/0\.0%/)).toBeNull();
+  });
+});
+
+describe('a search that finds nothing', () => {
+  test('People names the search, and clearing it brings everyone back', async () => {
+    const ada = { id: 'ada', email: 'ada@example.com' };
+    open('/people', {
+      people: ({ search }) =>
+        search === undefined ? { people: [ada], total: 1 } : { people: [], total: 0 },
+    });
+    expect((await screen.findAllByText('ada@example.com')).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } });
+    expect(await screen.findByText('No people match “zzz”')).toBeTruthy();
+    // Not the project's own emptiness: the search stays to be changed
+    expect(screen.queryByText('No people yet')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search and filters' }));
+    expect((await screen.findAllByText('ada@example.com')).length).toBeGreaterThan(0);
+  });
+
+  test('a list page clears the same way', async () => {
+    open('/workflows', { reports: () => [] });
+    fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'zzz' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear search' }));
+    expect(await screen.findByText('Welcome')).toBeTruthy();
+  });
+});
+
+describe('a source that fails', () => {
+  test.each([
+    ['/', { reports: down }, 'Could not load the totals. db down'],
+    ['/workflows', { reports: down }, 'Could not load the numbers. db down'],
+    ['/segments', { segments: down }, 'Could not load the sizes. db down'],
+    ['/segments/buyers', { segment: down }, 'Could not load the numbers. db down'],
+    [
+      '/people/ada',
+      { person: () => ({ id: 'ada' }), timeline: down },
+      'Could not load the timeline. db down',
+    ],
+  ] satisfies [string, StatsSource, string][])(
+    '%s keeps the failure on the page',
+    async (path, stats, message) => {
+      open(path, stats);
+      expect(await alerts()).toContain(message);
+      expect(screen.getAllByRole('button', { name: 'Try again' }).length).toBeGreaterThan(0);
+    }
+  );
+
+  test('trying again recovers in place', async () => {
+    let up = false;
+    open('/segments', {
+      segments: () => (up ? [{ id: 'buyers', size: 42 }] : down()),
+    });
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.getByText('Buyers')).toBeTruthy();
+    up = true;
+    fireEvent.click(retry);
+    expect(await screen.findByText('42')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+});
+
+describe('something that is not there', () => {
+  test.each([
+    ['/people/nope', { person: () => null }, 'No person with id nope', 'Back to People'],
+    ['/segments/nope', undefined, 'No segment with id nope', 'Back to Segments'],
+    ['/workflows/nope', undefined, 'No workflow with id nope', 'Back to Workflows'],
+    ['/templates/nope', undefined, 'No template with key nope', 'Back to Templates'],
+    ['/nope', undefined, 'Page not found', 'Go to Overview'],
+  ] satisfies [string, StatsSource | undefined, string, string][])(
+    '%s says so, with the way back',
+    async (path, stats, title, back) => {
+      open(path, stats);
+      expect(await screen.findByText(title)).toBeTruthy();
+      expect(screen.getByRole('link', { name: back })).toBeTruthy();
+    }
+  );
+
+  test('a segment only the source still holds keeps its page', async () => {
+    open('/segments/legacy', { segments: () => [{ id: 'legacy', size: 7 }] });
+    expect(await screen.findByText('7')).toBeTruthy();
+    expect(screen.queryByText('No segment with id legacy')).toBeNull();
+  });
+});
+
+describe('a project with nothing in it yet', () => {
+  test.each(['/', '/workflows'])('%s shows how the first workflow is written', async (path) => {
+    open(path, undefined, EMPTY);
+    expect(await screen.findByText('Write your first workflow')).toBeTruthy();
+    expect(screen.getByText('Not connected')).toBeTruthy();
+  });
+
+  test('Segments and Templates say what they are for', async () => {
+    open('/segments', undefined, EMPTY);
+    expect(await screen.findByText('No segments yet')).toBeTruthy();
+    cleanup();
+    open('/templates', undefined, EMPTY);
+    expect(await screen.findByText('No templates yet')).toBeTruthy();
+  });
+});

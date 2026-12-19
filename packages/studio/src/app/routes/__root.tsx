@@ -11,6 +11,7 @@ import { Brand } from '../../components/logo';
 import { NavDrawer } from '../../components/nav-drawer';
 import { SidebarToggle } from '../../components/sidebar-toggle';
 import type { ResolvedStudioConfig, StudioError } from '../../config';
+import { Missing } from '../empty';
 import { ToastProvider } from '../integrations/toast/toast-provider';
 import { PageChromeProvider, useBarSlotRef } from '../page-chrome';
 import { PageHeader } from '../page-header';
@@ -110,6 +111,18 @@ function ProjectError({ error }: { error: StudioError }) {
         </div>
       </div>
     </>
+  );
+}
+
+/** An address no page answers to. */
+function UnknownPage() {
+  const { t } = useTranslation();
+  return (
+    <div className="flex-1 pt-4">
+      <Missing title={t('empty.unknownPage')} to="/" back={t('empty.toHome')}>
+        {t('empty.unknownPageHint')}
+      </Missing>
+    </div>
   );
 }
 
@@ -249,4 +262,5 @@ function Shell() {
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: RootLayout,
+  notFoundComponent: UnknownPage,
 });

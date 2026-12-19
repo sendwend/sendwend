@@ -74,6 +74,16 @@ const VARIANT_STYLE = {
 /** With `secondary`, the studio's earlier name, drawn as `outline`. */
 const VARIANTS = { ...VARIANT_STYLE, secondary: VARIANT_STYLE.outline };
 
+/** A button's look, for a link that acts as one. */
+export const buttonClass = (variant: keyof typeof VARIANTS, size: Size) =>
+  cn(
+    SIZE_STYLE[size],
+    VARIANTS[variant],
+    'inline-flex items-center justify-center',
+    'text-center font-medium transition-all duration-100 focus:outline-none',
+    'disabled:pointer-events-none disabled:opacity-50'
+  );
+
 export function Button({
   children,
   className,
@@ -86,14 +96,7 @@ export function Button({
     <button
       // oxlint-disable-next-line react/button-has-type
       type={type}
-      className={cn(
-        SIZE_STYLE[size],
-        VARIANTS[variant],
-        'inline-flex items-center justify-center',
-        'text-center font-medium transition-all duration-100 focus:outline-none',
-        'disabled:pointer-events-none disabled:opacity-50',
-        className
-      )}
+      className={cn(buttonClass(variant, size), className)}
       {...props}
     >
       {children}

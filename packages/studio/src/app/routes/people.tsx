@@ -6,10 +6,10 @@ import { SearchInput } from '../../components/input/search-input';
 import { PeopleList } from '../../components/people-list';
 import { Select } from '../../components/select';
 import { EMAIL_SUBSCRIPTION_STATUSES, type EmailSubscriptionStatus } from '../../config';
+import { ImportPeople, LoadFailure, MissingSource, NoMatches } from '../empty';
 import { PageHeader } from '../page-header';
 import { useDebounced } from '../use-debounced';
 import { Route as rootRoute } from './__root';
-import { errorMessage } from './metrics';
 import { collectSegments } from './segments';
 
 const PAGE_SIZE = 50;
@@ -53,7 +53,7 @@ function People() {
   );
 
   const search = useDebounced(query.trim());
-  const { data, isPending, isError, error } = useQuery({
+  const peopleQuery = useQuery({
     queryKey: ['people', search, segment, emailStatus, page],
     queryFn: async () =>
       (await config.stats?.people?.({
@@ -67,21 +67,61 @@ function People() {
     placeholderData: keepPreviousData,
   });
 
+  const { data, isPending, isError } = peopleQuery;
+
   const number = (value: number) => value.toLocaleString(i18n.language);
   const total = data?.total ?? 0;
   /* A source that ignores the filter answers people without a status: say so, never imply it held. */
   const unsupported =
     emailStatus !== ALL && (data?.people ?? []).some((person) => !person.emailSubscription);
 
+  const clear = () => {
+    setQuery('');
+    setSegment(ALL);
+    setEmailStatus(ALL);
+    setPage(0);
+  };
+  const narrowed = query.trim() !== '' || segment !== ALL || emailStatus !== ALL;
+  /* The answer to what is typed and picked now: not the one before it, kept on show meanwhile. */
+  const settled = data !== undefined && !peopleQuery.isPlaceholderData && search === query.trim();
+  const nobody = settled && total === 0;
+
+  if (config.stats?.people === undefined) {
+    return (
+      <div className="flex-1">
+        <PageHeader title={t('people.title')} />
+        <div className="px-6 pb-6">
+          <MissingSource
+            stats={config.stats}
+            functions={['people']}
+            title={t('people.noSource')}
+            withPeople
+          />
+        </div>
+      </div>
+    );
+  }
+  /* Nobody at all: nothing to search or to narrow yet. */
+  if (nobody && !narrowed) {
+    return (
+      <div className="flex-1">
+        <PageHeader title={t('people.title')} description={t('people.nobody')} />
+        <div className="px-6 pb-6">
+          <ImportPeople />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex-1">
       <PageHeader
         title={t('people.title')}
         description={
-          config.stats?.people === undefined
-            ? t('people.noSource')
-            : isError
-              ? undefined
+          isError || isPending
+            ? undefined
+            : total === 0
+              ? t('people.nobody')
               : t('people.description', { count: total, total: number(total) })
         }
       >
@@ -124,19 +164,26 @@ function People() {
               : t(`people.emailStatus.hint.${emailStatus}`)}
           </p>
         )}
-        {config.stats?.people !== undefined && (
+        {isError ? (
+          <LoadFailure title={t('people.failed')} query={peopleQuery} />
+        ) : nobody ? (
+          <NoMatches
+            title={
+              query.trim() === ''
+                ? t('people.noneFiltered')
+                : t('people.noMatches', { query: query.trim() })
+            }
+            searched={query.trim() !== ''}
+            filters
+            onClear={clear}
+          />
+        ) : (
           <PeopleList
             people={data?.people}
             total={total}
             page={page}
             pageSize={PAGE_SIZE}
-            empty={
-              isError
-                ? t('common.failed', { message: errorMessage(error) })
-                : isPending
-                  ? t('common.loading')
-                  : t('people.empty')
-            }
+            empty={t('common.loading')}
             onPage={setPage}
             onOpen={(person) => open(person.id)}
           />

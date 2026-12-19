@@ -11,9 +11,9 @@ import { Timeline } from '../../components/timeline';
 import type { Person } from '../../config';
 import { cn } from '../../utils/cn';
 import { displayName } from '../../utils/label';
+import { LoadError, LoadFailure, Missing, MissingSource } from '../empty';
 import { PageHeader } from '../page-header';
 import { Route as rootRoute } from './__root';
-import { errorMessage } from './metrics';
 
 /**
  * One person, on a page of their own, after Sendwend's console person page: who they are
@@ -26,12 +26,9 @@ function PersonPage() {
   const { t, i18n } = useTranslation();
   const ago = useAgo();
 
-  const {
-    data: person,
-    isPending,
-    isError,
-    error,
-  } = useQuery({
+  /* Whether the source can look anyone up at all. */
+  const known = config.stats?.person !== undefined || config.stats?.people !== undefined;
+  const personQuery = useQuery({
     queryKey: ['person', id],
     queryFn: async (): Promise<Person | null> => {
       if (config.stats?.person !== undefined) return (await config.stats.person(id)) ?? null;
@@ -39,31 +36,48 @@ function PersonPage() {
       const page = await config.stats?.people?.({ limit: 1, offset: 0, search: id });
       return page?.people.find((candidate) => candidate.id === id) ?? null;
     },
-    enabled: config.stats?.person !== undefined || config.stats?.people !== undefined,
+    enabled: known,
   });
 
-  const { data: timeline } = useQuery({
+  const person = personQuery.data;
+
+  const timelineQuery = useQuery({
     queryKey: ['timeline', id],
     queryFn: async () => (await config.stats?.timeline?.(id)) ?? [],
     enabled: config.stats?.timeline !== undefined,
   });
 
+  const timeline = timelineQuery.data;
+
   const name = person ? personName(person) : id;
   const number = (value: number) => value.toLocaleString(i18n.language);
+
+  if (person === null) {
+    return (
+      <div className="flex-1">
+        <PageHeader parent={{ label: t('nav.people'), to: '/people' }} title={name} />
+        <Missing title={t('people.notFound', { id })} to="/people" back={t('people.backTo')}>
+          {t('people.notFoundHint')}
+        </Missing>
+      </div>
+    );
+  }
 
   return (
     <div className="flex-1">
       <PageHeader parent={{ label: t('nav.people'), to: '/people' }} title={name} />
       <div className="px-6 pt-2 pb-6">
-        {person === undefined || person === null ? (
-          <Card>
-            <div className="px-5 py-10 text-center text-sm text-secondary">
-              {isError
-                ? t('common.failed', { message: errorMessage(error) })
-                : isPending && (config.stats?.person ?? config.stats?.people) !== undefined
-                  ? t('common.loading')
-                  : t('people.notFound', { id })}
-            </div>
+        {!known ? (
+          <MissingSource
+            stats={config.stats}
+            functions={['person', 'timeline']}
+            title={t('people.noSource')}
+          />
+        ) : personQuery.isError ? (
+          <LoadFailure title={t('people.personFailed')} query={personQuery} />
+        ) : person === undefined ? (
+          <Card className="px-5 py-10 text-center text-sm text-secondary">
+            {t('common.loading')}
           </Card>
         ) : (
           <>
@@ -193,6 +207,9 @@ function PersonPage() {
                     </div>
                   </Card>
                 </div>
+                {timelineQuery.isError && (
+                  <LoadError title={t('timeline.failed')} query={timelineQuery} />
+                )}
                 {timeline !== undefined && <Timeline items={timeline} />}
               </div>
               {/* The profile in a side column: compact, collapsible groups, as in the drawer, and

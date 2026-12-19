@@ -50,6 +50,12 @@ function sparkOf(report: WorkflowReport | undefined, column: Column): number[] {
 
 export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
   const { t } = useTranslation();
+  /* Reported on and not in the report: nobody has entered it yet. Without a report, not known. */
+  const whyNone: Partial<Record<Column, string>> = {
+    opened: t('workflows.nothingDelivered'),
+    converted: t('workflows.nobodyEntered'),
+  };
+  const none = reports === undefined ? '—' : '0';
   const byId = new Map((reports ?? []).map((report) => [report.id, report]));
 
   return (
@@ -57,8 +63,13 @@ export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
       {items.map(({ key, ir }) => {
         const report = byId.get(ir.id);
         const values: Record<Column, string> = {
-          entered: report === undefined ? '—' : compact(report.entered),
-          delivered: report?.delivered === undefined ? '—' : compact(report.delivered),
+          entered: report === undefined ? none : compact(report.entered),
+          delivered:
+            report === undefined
+              ? none
+              : report.delivered === undefined
+                ? '—'
+                : compact(report.delivered),
           opened: rate(report?.opened, report?.delivered),
           converted: rate(report?.converted, report?.entered),
         };
@@ -107,7 +118,16 @@ export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
                     <dt className="truncate text-xs text-secondary">
                       {t(`workflows.columns.${column}`)}
                     </dt>
-                    <dd className="mt-0.5 font-semibold tabular-nums">{values[column]}</dd>
+                    <dd
+                      className="mt-0.5 font-semibold tabular-nums"
+                      title={
+                        reports !== undefined && values[column] === '—'
+                          ? whyNone[column]
+                          : undefined
+                      }
+                    >
+                      {values[column]}
+                    </dd>
                     <Spark values={sparkOf(report, column).slice(-SPARK_DAYS)} className="mt-2" />
                   </div>
                 ))}

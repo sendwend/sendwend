@@ -141,7 +141,7 @@ describe('failures and registration', () => {
         preview={{ loading: false }}
       />
     );
-    expect(screen.getByText('No template gone here.')).toBeDefined();
+    expect(screen.getByText('No template with key gone')).toBeDefined();
     expect(screen.queryByText('Welcome aboard')).toBeNull();
   });
 

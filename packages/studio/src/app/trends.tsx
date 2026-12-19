@@ -27,6 +27,8 @@ export interface TrendCard<T> {
   read: Read<T>;
   /** Named lines in place of the one: the headline's own first, then its parts. */
   lines?: { label: string; read: Read<T> }[];
+  /** Why the headline has no value, where it can have none. */
+  none?: string;
   /** How a value prints; a whole number by default. */
   format?: (value: number) => string;
   lowerIsBetter?: boolean;
@@ -96,6 +98,9 @@ export function Trends<T extends object>({
         key={card.label}
         label={card.label}
         value={value === null ? '—' : format(value)}
+        {...(value === null && report !== undefined && card.none !== undefined
+          ? { note: card.none }
+          : {})}
         {...(delta === undefined
           ? {}
           : {
@@ -150,12 +155,7 @@ export function Trends<T extends object>({
           {cards.map(draw)}
         </div>
       ) : (
-        <StatsNotice
-          status={status}
-          error={query.error}
-          empty={t('trends.empty')}
-          className="text-sm"
-        />
+        <StatsNotice status={status} query={query} empty={t('trends.empty')} className="text-sm" />
       )}
     </section>
   );

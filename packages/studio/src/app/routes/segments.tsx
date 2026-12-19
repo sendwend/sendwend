@@ -3,9 +3,12 @@ import { Outlet, createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConditionIR, WorkflowIR } from 'sendwend';
+import { EmptyState } from '../../components/empty-state';
+import { NoSegments } from '../../components/illustration/spots';
 import { SearchInput } from '../../components/input/search-input';
 import { SegmentList } from '../../components/segment-list';
 import { displayName } from '../../utils/label';
+import { DocsLink, LoadError, NoMatches, SourceNotice } from '../empty';
 import { PageHeader } from '../page-header';
 import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
@@ -119,18 +122,26 @@ function Segments() {
   const matches = useSearch(config.stats, 'segments', query);
   const filtered = items.filter((item) => matches(item.id, item.label, item.description));
 
-  const { data: reports } = useQuery({
+  const reportsQuery = useQuery({
     queryKey: ['segment-reports'],
     queryFn: async () => (await config.stats?.segments?.()) ?? [],
     enabled: config.stats?.segments !== undefined,
   });
+  const reports = reportsQuery.data;
 
   if (refs.length === 0) {
     return (
       <>
         <PageHeader title={t('segments.title')} />
-        <div className="flex flex-1 items-center justify-center text-sm text-muted">
-          {t('segments.empty')}
+        <div className="flex flex-1 flex-col px-6 pb-6">
+          <EmptyState
+            fill
+            art={<NoSegments />}
+            title={t('segments.none')}
+            actions={<DocsLink page="segments">{t('empty.docs.segments')}</DocsLink>}
+          >
+            {t('segments.noneText')}
+          </EmptyState>
         </div>
       </>
     );
@@ -139,7 +150,14 @@ function Segments() {
   return (
     /* Nothing here scrolls: the shell's content column is the one scrollport. */
     <div className="flex-1">
-      <PageHeader title={t('segments.title')} description={t('segments.listDescription')}>
+      <PageHeader
+        title={t('segments.title')}
+        description={t(
+          config.stats?.segments === undefined
+            ? 'segments.listDescriptionCode'
+            : 'segments.listDescription'
+        )}
+      >
         <SearchInput
           size="md"
           className="sm:flex-1"
@@ -149,10 +167,21 @@ function Segments() {
         />
       </PageHeader>
       <div className="px-6 pb-6">
+        {config.stats?.segments === undefined && (
+          <SourceNotice
+            stats={config.stats}
+            functions={['segments']}
+            title={t('segments.noSizes')}
+          />
+        )}
+        {reportsQuery.isError && (
+          <LoadError title={t('segments.sizesFailed')} query={reportsQuery} className="mb-3" />
+        )}
         {filtered.length === 0 ? (
-          <div className="flex items-center justify-center py-24 text-sm text-muted">
-            {t('segments.noMatches', { query: query.trim() })}
-          </div>
+          <NoMatches
+            title={t('segments.noMatches', { query: query.trim() })}
+            onClear={() => setQuery('')}
+          />
         ) : (
           <SegmentList
             items={filtered}

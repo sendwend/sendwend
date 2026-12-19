@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Person } from '../config';
 import { Button } from './button';
@@ -14,7 +15,7 @@ interface Props {
   /** A heading inside the card, where the page's own title does not name the list. */
   title?: string;
   /** Shown in place of the rows when there are none: loading, or nobody. */
-  empty: string;
+  empty: ReactNode;
   onPage: (page: number) => void;
   onOpen: (person: Person) => void;
 }
@@ -73,35 +74,37 @@ export function PeopleList({
           </ul>
         </>
       )}
-      <div className="flex items-center justify-between gap-3 border-t px-5 py-2.5 text-xs text-secondary">
-        <span className="tabular-nums">
-          {t('people.showing', {
-            from: number(total === 0 ? 0 : page * pageSize + 1),
-            to: number(Math.min((page + 1) * pageSize, total)),
-            total: number(total),
-          })}
-        </span>
-        {total > pageSize && (
-          <div className="flex gap-2">
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={page === 0}
-              onClick={() => onPage(page - 1)}
-            >
-              {t('common.previous')}
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={page >= lastPage}
-              onClick={() => onPage(page + 1)}
-            >
-              {t('common.next')}
-            </Button>
-          </div>
-        )}
-      </div>
+      {total > 0 && (
+        <div className="flex items-center justify-between gap-3 border-t px-5 py-2.5 text-xs text-secondary">
+          <span className="tabular-nums">
+            {t('people.showing', {
+              from: number(total === 0 ? 0 : page * pageSize + 1),
+              to: number(Math.min((page + 1) * pageSize, total)),
+              total: number(total),
+            })}
+          </span>
+          {total > pageSize && (
+            <div className="flex gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={page === 0}
+                onClick={() => onPage(page - 1)}
+              >
+                {t('common.previous')}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={page >= lastPage}
+                onClick={() => onPage(page + 1)}
+              >
+                {t('common.next')}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

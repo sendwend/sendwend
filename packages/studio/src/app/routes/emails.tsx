@@ -4,7 +4,9 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TEMPLATE_ICON } from '../../components/channel-icon';
 import { EmailList } from '../../components/email-list';
+import { EmptyState } from '../../components/empty-state';
 import { IconSwitch } from '../../components/icon-switch';
+import { NoTemplates } from '../../components/illustration/spots';
 import { SearchInput } from '../../components/input/search-input';
 import { Select } from '../../components/select';
 import { collectTemplates } from '../../components/template-refs';
@@ -12,6 +14,7 @@ import { TemplatesPage } from '../../components/templates-page';
 import { displayName } from '../../utils/label';
 import { type Props, lookupTemplate } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
+import { DocsLink, Missing, NoMatches } from '../empty';
 import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
 import { TEMPLATE_TYPES, TemplateCards, templateItems } from '../template-cards';
@@ -70,8 +73,15 @@ function EmailsIndex() {
     return (
       <>
         <PageHeader title={t('emails.title')} />
-        <div className="flex flex-1 items-center justify-center text-sm text-muted">
-          {t('emails.empty')}
+        <div className="flex flex-1 flex-col px-6 pb-6">
+          <EmptyState
+            fill
+            art={<NoTemplates />}
+            title={t('emails.none')}
+            actions={<DocsLink page="templates">{t('empty.docs.templates')}</DocsLink>}
+          >
+            {t('emails.noneText')}
+          </EmptyState>
         </div>
       </>
     );
@@ -116,11 +126,19 @@ function EmailsIndex() {
       </PageHeader>
       <div className="px-6 pb-6">
         {filtered.length === 0 ? (
-          <div className="flex items-center justify-center py-24 text-sm text-muted">
-            {query.trim() === ''
-              ? t('emails.noneOfType')
-              : t('emails.noMatches', { query: query.trim() })}
-          </div>
+          <NoMatches
+            title={
+              query.trim() === ''
+                ? t('emails.noneOfType')
+                : t('emails.noMatches', { query: query.trim() })
+            }
+            searched={query.trim() !== ''}
+            filters
+            onClear={() => {
+              setQuery('');
+              setType(ALL_TYPES);
+            }}
+          />
         ) : view === 'grid' ? (
           <TemplateCards
             items={filtered}
@@ -174,6 +192,18 @@ function EmailView() {
   const found = lookupTemplate(config, activeChannel, key);
   const selected = found?.channel === 'email' ? found.entry : undefined;
   const { data, error, isPending } = useEmailPreview(selected, key, config.email, previewProps);
+
+  /* Neither registered nor sent by any workflow; one only referenced still has its own page. */
+  if (ref === undefined && found === undefined) {
+    return (
+      <div className="flex-1">
+        <PageHeader parent={{ label: t('nav.templates'), to: '/templates' }} title={key} />
+        <Missing title={t('emails.notFound', { key })} to="/templates" back={t('emails.backTo')}>
+          {t('emails.notFoundHint')}
+        </Missing>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-1 flex-col">
