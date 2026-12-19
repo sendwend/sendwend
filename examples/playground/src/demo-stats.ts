@@ -1,23 +1,25 @@
-import type {
-  Granularity,
-  LinkStat,
-  MessageStat,
-  MetricChannel,
-  MetricPoint,
-  MetricsQuery,
-  PeoplePage,
-  PeopleQuery,
-  PerformanceReport,
-  PerformanceTotals,
-  Person,
-  Profile,
-  ProfilePage,
-  SegmentReport,
-  SegmentStats,
-  StatsRange,
-  StatsSource,
-  TimelineItem,
-  WorkflowReport,
+import {
+  type Granularity,
+  type LinkStat,
+  type MessageStat,
+  type MetricChannel,
+  type MetricPoint,
+  type MetricsQuery,
+  type PeoplePage,
+  type PeopleQuery,
+  type PerformanceReport,
+  type PerformanceTotals,
+  type Person,
+  type Profile,
+  type ProfilePage,
+  type SegmentReport,
+  type SegmentStats,
+  type StatsRange,
+  type StatsSource,
+  type TimelineItem,
+  type WorkflowReport,
+  emailSubscriptionStatus,
+  parseEmailStatusFilter,
 } from '@sendwend/studio/config';
 import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from 'sendwend';
 import {
@@ -557,11 +559,22 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
   const sent = pseudoRandom(`${seed}:sent`, 11);
   const opened = Math.min(sent, pseudoRandom(`${seed}:open`, 7));
   const unreachable = sent > 0 && pseudoRandom(`${seed}:bounce`, 40) === 0;
+  /*
+   * Email status, as an import from another system leaves it: a fifth opted out in Sendwend, a
+   * few whose profile still says unsubscribed without the opt-out (the import's mistake the
+   * People page flags), some with unsubscribed: false, and the rest with no word either way.
+   */
+  const draw = pseudoRandom(`${seed}:email`, 20);
+  const optedOutOfEmail = draw < 4;
+  const profileFlag = draw < 4 || draw === 19 ? true : draw < 12 ? false : undefined;
+  const topicOptOut = pseudoRandom(`${seed}:opt`, 9) === 0 ? ['marketing'] : [];
+  const email = `${first}.${last}${i === 0 ? '' : i}@${domain}`.toLowerCase();
   return {
     ...base,
-    email: `${first}.${last}${i === 0 ? '' : i}@${domain}`.toLowerCase(),
+    email,
     properties: {
       ...base.properties,
+      ...(profileFlag === undefined ? {} : { unsubscribed: profileFlag }),
       name: `${first} ${last}`,
       first_name: first.toLowerCase(),
       last_name: last.toLowerCase(),
@@ -577,7 +590,18 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
       clicked: unreachable ? 0 : Math.min(opened, pseudoRandom(`${seed}:click`, 3)),
       undelivered: unreachable ? sent : 0,
     },
-    optedOut: pseudoRandom(`${seed}:opt`, 9) === 0 ? ['marketing'] : [],
+    optedOut: optedOutOfEmail ? ['email', ...topicOptOut] : topicOptOut,
+    emailSubscription: {
+      status: emailSubscriptionStatus({ optedOut: optedOutOfEmail, email, profileFlag }),
+      ...(optedOutOfEmail
+        ? {
+            since: new Date(
+              Date.now() - (40 + pseudoRandom(`${seed}:since`, 400)) * DAY_MS
+            ).toISOString(),
+          }
+        : {}),
+      ...(profileFlag === undefined ? {} : { profileFlag }),
+    },
     segments: SEGMENT_NAMES.filter((name) => pseudoRandom(`${seed}:${name}`, 3) === 0)
       .map((name) => ({
         id: name,
@@ -589,11 +613,13 @@ const PEOPLE: Person[] = Array.from({ length: PEOPLE_TOTAL }, (_, i) => {
   };
 });
 
-const peopleFor = ({ limit, offset, search, segment }: PeopleQuery): PeoplePage => {
+const peopleFor = ({ limit, offset, search, segment, emailStatus }: PeopleQuery): PeoplePage => {
   const needle = search?.trim().toLowerCase() ?? '';
+  const status = parseEmailStatusFilter(emailStatus);
   const matches = PEOPLE.filter(
     (person) =>
       (segment === undefined || isIn(person, segment)) &&
+      (status === undefined || person.emailSubscription?.status === status) &&
       (needle === '' ||
         [
           person.id,
@@ -711,7 +737,7 @@ const timelineFor = (id: string): TimelineItem[] => {
       kind: 'unsubscribed',
       at: new Date(last - 3_600_000).toISOString(),
       template: 'newsletter',
-      topic: person.optedOut?.[0] ?? null,
+      topic: person.optedOut?.[0] === 'email' ? null : (person.optedOut?.[0] ?? null),
     });
   }
   /* Shift everything back so the newest entry is their last-seen time, never in the future. */

@@ -3,6 +3,11 @@ import { Link, createRoute } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { Badge } from '../../components/badge';
 import { Card, CardHeader } from '../../components/card';
+import {
+  EmailStatusBadge,
+  ProfileConflictBadge,
+  otherOptOuts,
+} from '../../components/email-status';
 import { PersonAvatar, PersonStatus, personName, useAgo } from '../../components/person-item';
 import { ProfileSections } from '../../components/profile-drawer';
 import { Stat } from '../../components/stat';
@@ -156,15 +161,45 @@ function PersonPage() {
                       title={t('people.columns.optedOut')}
                       description={t('people.optedOutHint')}
                     />
+                    {person.emailSubscription !== undefined && (
+                      <div className="border-b px-4 py-3 sm:px-5" data-testid="person-email-status">
+                        <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                          <span className="font-medium">{t('people.emailStatus.label')}</span>
+                          <EmailStatusBadge subscription={person.emailSubscription} />
+                          <ProfileConflictBadge subscription={person.emailSubscription} />
+                          {person.emailSubscription.since !== undefined && (
+                            <span className="text-xs text-secondary">
+                              {t('people.emailStatus.since', {
+                                date: new Date(person.emailSubscription.since).toLocaleDateString(
+                                  i18n.language
+                                ),
+                              })}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-xs text-secondary">
+                          {t(`people.emailStatus.hint.${person.emailSubscription.status}`)}
+                        </p>
+                        {person.emailSubscription.profileFlag === true &&
+                          person.emailSubscription.status !== 'unsubscribed' && (
+                            <p className="mt-1 text-xs text-red-700 dark:text-red-300">
+                              {t('people.emailStatus.profileConflictHint')}
+                            </p>
+                          )}
+                      </div>
+                    )}
                     <div className="flex flex-wrap gap-1.5 px-4 py-3 sm:px-5">
-                      {(person.optedOut ?? []).length === 0 ? (
+                      {otherOptOuts(person.optedOut ?? [], person.emailSubscription).length ===
+                      0 ? (
                         <span className="text-sm text-secondary">{t('people.noOptOuts')}</span>
                       ) : (
-                        (person.optedOut ?? []).map((topic) => (
-                          <Badge key={topic} tone="amber">
-                            {topic}
-                          </Badge>
-                        ))
+                        otherOptOuts(person.optedOut ?? [], person.emailSubscription).map(
+                          (topic) => (
+                            <Badge key={topic} tone="amber">
+                              {topic}
+                            </Badge>
+                          )
+                        )
                       )}
                     </div>
                   </Card>

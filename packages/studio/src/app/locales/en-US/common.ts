@@ -167,6 +167,27 @@ export default {
       status: 'Status',
     },
     status: { inJourney: 'In journey', idle: 'Idle', unreachable: 'Unreachable' },
+    emailStatusFilter: 'Unsubscribe status',
+    emailStatus: {
+      all: 'Unsubscribe status: all',
+      unsubscribed: 'Unsubscribed',
+      subscribed: 'Subscribed',
+      unknown: 'Unknown',
+      label: 'Email',
+      since: 'since {{date}}',
+      hint: {
+        unsubscribed:
+          'Sendwend holds their opt-out of all email: only transactional email still goes out.',
+        subscribed: 'No opt-out in Sendwend, and their profile says unsubscribed: false.',
+        unknown:
+          'No opt-out in Sendwend, but nothing confirms they are subscribed either: their status may never have been imported.',
+      },
+      profileConflict: 'Profile says unsubscribed',
+      profileConflictHint:
+        'Their profile has unsubscribed: true, but Sendwend holds no opt-out: the engine does not read that attribute and would still email them. Import it with subscriptions.unsubscribe.',
+      unsupported:
+        'This stats source does not report unsubscribe status, so the filter may not narrow this list.',
+    },
   },
   timeline: {
     title: 'Timeline',

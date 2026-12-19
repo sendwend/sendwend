@@ -237,6 +237,11 @@ export interface Person extends Profile {
   messages?: { sent: number; opened: number; clicked: number; undelivered?: number };
   /** Topics or channels they opted out of. */
   optedOut?: string[];
+  /**
+   * Whether they can get email, as far as anything recorded can tell (`emailSubscriptionStatus`).
+   * Absent when the source does not report it; the list then shows `optedOut` alone.
+   */
+  emailSubscription?: EmailSubscription;
   /** Segments they are in right now, the latest joined first; `since` is an ISO timestamp. */
   segments?: { id: string; since?: string }[];
 }
@@ -283,12 +288,88 @@ export type TimelineItem =
   | { kind: 'device'; at: string; platform: string; token: string }
   | { kind: 'not_entered'; at: string; workflow: string; name: string; reason: string };
 
-/** A People query: a page, optionally narrowed by text and by segment. */
+/** A People query: a page, optionally narrowed by text, by segment and by email status. */
 export interface PeopleQuery extends ProfileQuery {
   /** Matches name, email or user id. */
   search?: string;
   /** Only members of this segment, by id. */
   segment?: string;
+  /** Only people whose `emailSubscription.status` is this one; everyone when absent. */
+  emailStatus?: EmailSubscriptionStatus;
+}
+
+/* --------------------------- Email subscription --------------------------- */
+
+/**
+ * Where a person stands with email, the whole channel (an opt-out of a single topic leaves it
+ * open; those are in `optedOut`):
+ *
+ * - `unsubscribed`: Sendwend holds their opt-out of all email (a `suppression` row for the email
+ *   channel with no topic), so the engine sends them nothing but transactional email.
+ * - `subscribed`: no such opt-out, they have an email address, and their profile says so in so
+ *   many words: its `unsubscribed` attribute (Customer.io's, carried over by an import) is `false`.
+ * - `unknown`: anything else. Sendwend stores no record of anyone subscribing — a subscribe only
+ *   deletes the opt-out — so a missing opt-out alone proves nothing: the status may simply never
+ *   have been imported. A profile that says `unsubscribed: true` with no opt-out in Sendwend is
+ *   unknown too, and flagged: the engine does not read that attribute, and would still send.
+ */
+export type EmailSubscriptionStatus = 'unsubscribed' | 'subscribed' | 'unknown';
+
+export const EMAIL_SUBSCRIPTION_STATUSES = [
+  'unsubscribed',
+  'subscribed',
+  'unknown',
+] as const satisfies readonly EmailSubscriptionStatus[];
+
+/** The profile attribute an imported system's unsubscribe flag lives in (Customer.io's name). */
+export const PROFILE_UNSUBSCRIBED_ATTRIBUTE = 'unsubscribed';
+
+export interface EmailSubscription {
+  status: EmailSubscriptionStatus;
+  /** ISO time of the opt-out of all email, when `unsubscribed`. */
+  since?: string;
+  /** The profile's `unsubscribed` attribute, when it holds a boolean (or `'true'` / `'false'`). */
+  profileFlag?: boolean;
+}
+
+/** A profile's `unsubscribed` attribute read as a boolean: `true`/`false`, or those words in any case. */
+export function readUnsubscribedFlag(value: unknown): boolean | undefined {
+  if (typeof value === 'boolean') return value;
+  if (typeof value !== 'string') return undefined;
+  const word = value.trim().toLowerCase();
+  return word === 'true' ? true : word === 'false' ? false : undefined;
+}
+
+/**
+ * The status from the three facts it rests on; `postgresStats` computes the same in SQL. A
+ * missing opt-out is never enough for `subscribed`.
+ */
+export function emailSubscriptionStatus(facts: {
+  /** Sendwend holds an opt-out of all email for them. */
+  optedOut: boolean;
+  /** Their email address, as the profile holds it. */
+  email: unknown;
+  /** Their profile's `unsubscribed` attribute, as it holds it. */
+  profileFlag: unknown;
+}): EmailSubscriptionStatus {
+  if (facts.optedOut) return 'unsubscribed';
+  const hasEmail = typeof facts.email === 'string' && facts.email !== '';
+  return hasEmail && readUnsubscribedFlag(facts.profileFlag) === false ? 'subscribed' : 'unknown';
+}
+
+/**
+ * The People page's email filter as it arrives (a JSON argument over HTTP): one of the statuses,
+ * or undefined for everyone (`'all'` or absent). Anything else is refused rather than read as
+ * everyone, or as a guess at a status.
+ */
+export function parseEmailStatusFilter(value: unknown): EmailSubscriptionStatus | undefined {
+  if (value === undefined || value === null || value === 'all') return undefined;
+  if ((EMAIL_SUBSCRIPTION_STATUSES as readonly unknown[]).includes(value)) {
+    return value as EmailSubscriptionStatus;
+  }
+  throw new Error(
+    `emailStatus must be one of ${EMAIL_SUBSCRIPTION_STATUSES.join(', ')} or 'all', not ${JSON.stringify(value)}`
+  );
 }
 
 /** One page of people, plus the total that matches the query. */

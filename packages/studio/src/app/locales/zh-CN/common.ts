@@ -164,6 +164,24 @@ export default {
       status: '状态',
     },
     status: { inJourney: '流程中', idle: '空闲', unreachable: '无法触达' },
+    emailStatusFilter: '退订状态',
+    emailStatus: {
+      all: '退订状态：全部',
+      unsubscribed: '已退订',
+      subscribed: '未退订',
+      unknown: '未知',
+      label: '邮件',
+      since: '{{date}} 起',
+      hint: {
+        unsubscribed: 'Sendwend 里有其全部邮件的退订记录：只会再收到事务类邮件。',
+        subscribed: 'Sendwend 里没有退订记录，且其资料写明 unsubscribed: false。',
+        unknown: 'Sendwend 里没有退订记录，但也没有任何依据表明其未退订：其状态可能从未导入。',
+      },
+      profileConflict: '资料显示已退订',
+      profileConflictHint:
+        '其资料里有 unsubscribed: true，但 Sendwend 没有退订记录：引擎不读这个属性，仍会给其发邮件。请用 subscriptions.unsubscribe 导入。',
+      unsupported: '当前数据源不提供退订状态，筛选可能不会生效。',
+    },
   },
   timeline: {
     title: '时间线',
