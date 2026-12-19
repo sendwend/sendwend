@@ -102,10 +102,11 @@ export function PersonRow({ person, onOpen }: { person: Person; onOpen: () => vo
   return (
     <tr className="cursor-pointer hover:bg-hover" onClick={onOpen}>
       <td className="px-5 py-2.5">
-        {/* The row opens on a click anywhere; this button is the keyboard's way in. */}
+        {/* The row opens on a click anywhere; this button is the keyboard's way in. Capped at
+            20rem, so one long name or email cannot widen the column for everyone: it truncates. */}
         <button
           type="button"
-          className="block min-w-0 text-left focus:outline-none"
+          className="block max-w-xs min-w-0 text-left focus:outline-none"
           onClick={(event) => {
             event.stopPropagation();
             onOpen();
@@ -197,8 +198,10 @@ function PersonIdentity({
     <div className={cn('flex min-w-0 items-center gap-3', className)}>
       <PersonAvatar name={name} picture={person.properties?.picture} />
       <div className="min-w-0">
-        <div className="truncate font-medium">{name}</div>
-        <div className="truncate text-xs text-secondary">
+        <div className="truncate font-medium" title={name}>
+          {name}
+        </div>
+        <div className="truncate text-xs text-secondary" title={person.email}>
           {person.email ?? t('people.noEmail')}
           {detail !== undefined && <> · {detail}</>}
         </div>
