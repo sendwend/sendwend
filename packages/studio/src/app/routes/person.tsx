@@ -52,7 +52,7 @@ function PersonPage() {
   const name = person ? personName(person) : id;
   const number = (value: number) => value.toLocaleString(i18n.language);
 
-  if (person === null) {
+  if (person === null && !personQuery.isError) {
     return (
       <div className="flex-1">
         <PageHeader parent={{ label: t('nav.people'), to: '/people' }} title={name} />
@@ -73,9 +73,9 @@ function PersonPage() {
             functions={['person', 'timeline']}
             title={t('people.noSource')}
           />
-        ) : person === undefined && personQuery.isError ? (
+        ) : !person && personQuery.isError ? (
           <LoadFailure title={t('people.personFailed')} query={personQuery} />
-        ) : person === undefined ? (
+        ) : !person ? (
           <Card className="px-5 py-10 text-center text-sm text-secondary">
             {t('common.loading')}
           </Card>

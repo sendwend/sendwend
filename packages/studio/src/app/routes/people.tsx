@@ -85,7 +85,7 @@ function People() {
   const narrowed = query.trim() !== '' || segment !== ALL || emailStatus !== ALL;
   /* The answer to what is typed and picked now: not the one before it, kept on show meanwhile. */
   const settled = data !== undefined && !peopleQuery.isPlaceholderData && search === query.trim();
-  const nobody = settled && total === 0;
+  const nobody = settled && total === 0 && !isError;
 
   if (config.stats?.people === undefined) {
     return (
@@ -119,7 +119,7 @@ function People() {
       <PageHeader
         title={t('people.title')}
         description={
-          data === undefined
+          data === undefined || (isError && total === 0)
             ? undefined
             : total === 0
               ? t('people.nobody')
@@ -166,10 +166,10 @@ function People() {
           </p>
         )}
         {/* A refresh that failed: the people read before stay. */}
-        {isError && data !== undefined && (
+        {isError && total > 0 && (
           <LoadError title={t('people.failed')} query={peopleQuery} className="mb-3" />
         )}
-        {isError && data === undefined ? (
+        {isError && total === 0 ? (
           <LoadFailure title={t('people.failed')} query={peopleQuery} />
         ) : nobody ? (
           <NoMatches

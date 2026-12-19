@@ -225,6 +225,25 @@ describe('a refresh that fails keeps what was read before', () => {
   });
 });
 
+describe('a refresh that fails after an empty answer is a failure, not emptiness', () => {
+  test.each([
+    ['/people', 'No people yet', 'Could not load people'],
+    ['/people/ada', 'No person with id ada', 'Could not load this person'],
+  ])('%s', async (path, empty, failed) => {
+    let up = true;
+    const { queryClient } = open(path, {
+      people: () => (up ? { people: [], total: 0 } : down()),
+      person: () => (up ? null : down()),
+    });
+    expect(await screen.findByText(empty)).toBeTruthy();
+    up = false;
+    await act(() => queryClient.refetchQueries());
+    expect(await screen.findByText(failed)).toBeTruthy();
+    expect(screen.queryByText(empty)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+  });
+});
+
 describe('a source that reports only part', () => {
   test('what it leaves out is unknown, not explained as nothing', async () => {
     const reports = () => [{ id: 'welcome', entered: 9, active: 0, completed: 0, converted: 3 }];
