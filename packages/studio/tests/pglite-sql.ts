@@ -46,14 +46,37 @@ export interface PgliteStats {
   close(): Promise<void>;
 }
 
-export async function pgliteStatsDatabase(schema = 'workflow'): Promise<PgliteStats> {
+/**
+ * Array type oids. postgres.js 3.x with `fetch_types: false` (what `postgresStats` passes) does not
+ * know them and hands each array back as Postgres's text literal, `{a,b}`; 4.x parses them.
+ */
+const ARRAY_OIDS = [
+  1000, 1005, 1007, 1009, 1015, 1016, 1021, 1022, 1115, 1182, 1185, 199, 2951, 3807,
+];
+
+export interface PgliteStatsOptions {
+  /**
+   * How array columns come back: `parsed` as postgres.js 4.x does, `text` as postgres.js 3.x does
+   * without fetched types. Default `parsed`.
+   */
+  arrays?: 'parsed' | 'text';
+}
+
+export async function pgliteStatsDatabase(
+  schema = 'workflow',
+  { arrays = 'parsed' }: PgliteStatsOptions = {}
+): Promise<PgliteStats> {
   const pg = await PGlite.create();
+  const parsers =
+    arrays === 'text'
+      ? Object.fromEntries(ARRAY_OIDS.map((oid) => [oid, (value: string) => value]))
+      : undefined;
   await pg.exec(renderPostgresDdl(schema));
   const query = (fragment: Fragment) => {
     const run = () => {
       const params: unknown[] = [];
       const text = render(fragment, params);
-      return pg.query(text, params).then((result) => result.rows);
+      return pg.query(text, params, { parsers }).then((result) => result.rows);
     };
     return {
       [FRAGMENT]: fragment,

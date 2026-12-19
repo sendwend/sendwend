@@ -356,7 +356,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         from ${t('message')} m where m.user_id = p.user_id and ${toPerson}
       ) msg on true
       left join lateral (
-        select array_agg(coalesce(topic, channel) order by ts) as opted_out
+        select json_agg(coalesce(topic, channel) order by ts) as opted_out
         from ${t('suppression')} s where s.user_id = p.user_id
       ) sup on true
       left join lateral (
@@ -688,7 +688,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
 
     async search(kind, text) {
       const rows = await sql<{ id: string; texts: string[]; matched: boolean }[]>`
-        select id, texts, exists (
+        select id, to_json(texts) as texts, exists (
           select 1 from unnest(texts) held where held ilike ${likeContains(text.trim())}) as matched
         from (${searchable[kind]}) s`;
       return {
