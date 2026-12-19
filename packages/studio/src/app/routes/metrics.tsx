@@ -24,6 +24,7 @@ import {
 } from '../../config';
 import { lookup } from '../../utils/lookup';
 import { lookupTemplate } from '../../utils/template-content';
+import { MissingSource, Retry } from '../empty';
 import { workflowDetailRoute } from './workflows';
 
 /** Sentinel for "no channel filter" — a `<select>` value cannot be undefined. */
@@ -39,11 +40,14 @@ const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 const signed = (value: number, format: (value: number) => string) =>
   `${value > 0 ? '+' : ''}${format(value)}`;
 
-/** A rate with no denominator is 0, not NaN — an empty bucket is still a bucket. */
-const rate = (part: number, whole: number) => (whole > 0 ? part / whole : 0);
+/** A rate with no denominator is no rate: 0% would read as a send nobody opened. */
+const rate = (part: number, whole: number) => (whole > 0 ? part / whole : null);
 
 /** The share one funnel stage keeps of the one before it, ready to print. */
-const share = (part: number, whole: number) => percent(rate(part, whole));
+const share = (part: number, whole: number) => {
+  const value = rate(part, whole);
+  return value === null ? '—' : percent(value);
+};
 
 /**
  * Sent is its own denominator, so its rate is a foregone conclusion — but it
@@ -91,12 +95,13 @@ export function errorMessage(error: unknown): string {
  */
 export function StatsNotice({
   status,
-  error,
+  query,
   empty,
   className = 'mt-6 text-sm',
 }: {
   status: Exclude<StatsStatus, 'ready'>;
-  error?: unknown;
+  /** The query behind the panel: a failure says why, and can be tried again. */
+  query?: { error: unknown; isFetching: boolean; refetch: () => unknown };
   /** The empty-state copy: panels word theirs differently. */
   empty: string;
   className?: string;
@@ -111,9 +116,12 @@ export function StatsNotice({
   }
   if (status === 'error') {
     return (
-      <p role="alert" className={`${className} text-red-700 dark:text-red-300`}>
-        {t('metrics.error', { message: errorMessage(error) })}
-      </p>
+      <div className={`${className} flex flex-wrap items-center gap-x-3 gap-y-2`}>
+        <p role="alert" className="text-red-700 dark:text-red-300">
+          {t('metrics.error', { message: errorMessage(query?.error) })}
+        </p>
+        {query !== undefined && <Retry query={query} />}
+      </div>
     );
   }
   return <p className={`${className} text-muted`}>{empty}</p>;
@@ -175,7 +183,7 @@ type CardKey = (typeof CARD_KEYS)[number];
  * stop being comparable across cards, and comparing them is the point of
  * putting the four side by side.
  */
-const SERIES: Record<CardKey, (point: MetricPoint) => number> = {
+const SERIES: Record<CardKey, (point: MetricPoint) => number | null> = {
   sent: (point) => point.sent,
   opened: (point) => rate(point.opened, point.delivered),
   clicked: (point) => rate(point.clicked, point.delivered),
@@ -184,7 +192,7 @@ const SERIES: Record<CardKey, (point: MetricPoint) => number> = {
 };
 
 /** The card headline: one number for the whole range, the same rate a chart point uses. */
-const TOTAL: Record<CardKey, (points: readonly MetricPoint[]) => number> = {
+const TOTAL: Record<CardKey, (points: readonly MetricPoint[]) => number | null> = {
   sent: (points) => sum(points, 'sent'),
   opened: (points) => rate(sum(points, 'opened'), sum(points, 'delivered')),
   clicked: (points) => rate(sum(points, 'clicked'), sum(points, 'delivered')),
@@ -341,14 +349,12 @@ function MetricsTab() {
 
   if (config.stats?.metrics === undefined) {
     return (
-      <div className="flex flex-1 items-center justify-center p-8">
-        <div
-          className="max-w-md rounded-2xl border border-dashed border-border bg-card p-8 text-center"
-          style={superellipse}
-        >
-          <p className="text-sm font-medium">{t('metrics.noSource')}</p>
-          <p className="mt-2 text-sm text-muted">{t('metrics.noSourceHint')}</p>
-        </div>
+      <div className="flex-1 px-6 pt-2 pb-6">
+        <MissingSource
+          stats={config.stats}
+          functions={['metrics', 'messages', 'links']}
+          title={t('metrics.noSource')}
+        />
       </div>
     );
   }
@@ -413,12 +419,16 @@ function MetricsTab() {
     const format = key === 'sent' ? number : percent;
     const current = TOTAL[key](buckets);
     const before = previousPoints === undefined ? undefined : TOTAL[key](previousPoints);
-    const delta = before === undefined ? undefined : current - before;
+    const delta =
+      before === undefined || before === null || current === null ? undefined : current - before;
     return (
       <MetricCard
         key={key}
         label={t(`metrics.${key}`)}
-        value={buckets.length === 0 ? '—' : format(current)}
+        value={buckets.length === 0 || current === null ? '—' : format(current)}
+        {...(current === null
+          ? { note: t(key === 'converted' ? 'metrics.nobodyEntered' : 'metrics.nothingDelivered') }
+          : {})}
         delta={
           delta === undefined
             ? undefined
@@ -475,7 +485,7 @@ function MetricsTab() {
       {cardsStatus === 'ready' ? (
         <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{CARD_KEYS.map(cardOf)}</div>
       ) : (
-        <StatsNotice status={cardsStatus} error={pointsQuery.error} empty={t('metrics.noData')} />
+        <StatsNotice status={cardsStatus} query={pointsQuery} empty={t('metrics.noData')} />
       )}
 
       {config.stats.messages !== undefined && (
@@ -510,8 +520,12 @@ function MetricsTab() {
                   <td className="px-4 py-4" colSpan={MESSAGE_COLUMNS.length + 1}>
                     <StatsNotice
                       status={messagesStatus}
-                      error={messagesQuery.error}
-                      empty={t('metrics.messages.empty')}
+                      query={messagesQuery}
+                      empty={t(
+                        channel === undefined
+                          ? 'metrics.messages.empty'
+                          : 'metrics.messages.emptyChannel'
+                      )}
                       className="text-sm"
                     />
                   </td>
@@ -635,7 +649,7 @@ function MetricsTab() {
                   <td className="px-5 py-4" colSpan={2}>
                     <StatsNotice
                       status={linksStatus}
-                      error={linksQuery.error}
+                      query={linksQuery}
                       empty={t('metrics.links.empty')}
                       className="text-sm"
                     />

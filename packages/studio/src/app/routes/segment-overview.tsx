@@ -1,9 +1,8 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card } from '../../components/card';
-import { superellipse } from '../../components/corner-shape';
 import { lastDays } from '../../components/date-range';
 import { PeopleList } from '../../components/people-list';
 import { ProfileDrawer } from '../../components/profile-drawer';
@@ -12,6 +11,7 @@ import { Stat } from '../../components/stat';
 import type { PeoplePage, Profile, SegmentTotals } from '../../config';
 import { conditionText } from '../../utils/condition-text';
 import { displayName } from '../../utils/label';
+import { LoadError, Missing, Retry, SourceNotice } from '../empty';
 import { DEFAULT_RANGE, Trends, percent } from '../trends';
 import { errorMessage } from './metrics';
 import { collectSegments, segmentDetailRoute } from './segments';
@@ -34,6 +34,7 @@ function SegmentOverview() {
   const { t } = useTranslation();
 
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Profile | undefined>(undefined);
   const hasMembers = config.stats?.people !== undefined || config.stats?.profiles !== undefined;
@@ -41,26 +42,29 @@ function SegmentOverview() {
      list already has. */
   const hasPage = config.stats?.person !== undefined || config.stats?.people !== undefined;
 
-  const { data: reports } = useQuery({
+  const reportsQuery = useQuery({
     queryKey: ['segment-reports'],
     queryFn: async () => (await config.stats?.segments?.()) ?? [],
     enabled: config.stats?.segments !== undefined,
   });
-  const report = reports?.find((row) => row.id === id);
+  const report = reportsQuery.data?.find((row) => row.id === id);
 
   const source = config.stats?.segment;
   /* The trends below open on this same range and key, so the two share one request. */
   const range = lastDays(Number(DEFAULT_RANGE));
-  const { data: stats } = useQuery({
+  const statsQuery = useQuery({
     queryKey: ['segment', id, range.from, range.to],
     queryFn: async () => source?.(id, range),
     enabled: source !== undefined,
   });
-  const now = stats?.now;
+  const now = statsQuery.data?.now;
   const share = (part: number, whole: number) => {
     const value = rate(part, whole);
     return value === null ? '—' : percent(value);
   };
+
+  const ofMembers = (part: number, size: number) =>
+    size === 0 ? t('segments.noMembersYet') : t('segments.ofMembers', { rate: share(part, size) });
 
   const definition = config.segments.find((segment) => segment.id === id);
   const usedBy = useMemo(() => {
@@ -74,12 +78,7 @@ function SegmentOverview() {
 
   /* The same people, columns and all, as the People page narrowed to this segment. A source without
      `people` still lists its members from `profiles`, with nothing in the columns it cannot fill. */
-  const {
-    data: members,
-    isPending,
-    isError,
-    error,
-  } = useQuery({
+  const membersQuery = useQuery({
     queryKey: ['segment-members', id, page],
     queryFn: async (): Promise<PeoplePage> => {
       const query = { limit: PAGE_SIZE, offset: page * PAGE_SIZE };
@@ -88,24 +87,38 @@ function SegmentOverview() {
       return { people: found?.profiles ?? [], total: found?.total ?? 0 };
     },
     enabled: hasMembers,
-    placeholderData: keepPreviousData,
+    /* The page before, while the next one loads; never another segment's members. */
+    placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
   });
 
+  const members = membersQuery.data;
   const total = members?.total ?? 0;
 
-  if (config.stats?.segments === undefined && source === undefined && !hasMembers) {
+  /*
+   * Neither in the code nor used by it. The source may still hold it, deployed from elsewhere (a
+   * person's page links to those), so it is missing only once the source has not heard of it either.
+   */
+  const inCode = definition !== undefined || usedBy.length > 0;
+  const queries = [reportsQuery, statsQuery, membersQuery];
+  const held = report !== undefined || (now?.size ?? 0) > 0 || total > 0;
+  if (!inCode && !held && queries.some((query) => query.isLoading)) {
     return (
-      <div className="flex flex-1 items-center justify-center p-8">
-        <div
-          className="max-w-md rounded-2xl border border-dashed border-border bg-card p-8 text-center"
-          style={superellipse}
-        >
-          <p className="text-sm font-medium">{t('segments.noSource')}</p>
-          <p className="mt-2 text-sm text-muted">{t('segments.noSourceHint')}</p>
-        </div>
-      </div>
+      <p role="status" className="px-6 pt-2 text-sm text-muted">
+        {t('common.loading')}
+      </p>
     );
   }
+  if (!inCode && !held && !queries.some((query) => query.isError)) {
+    return (
+      <Missing title={t('segments.notFound', { id })} to="/segments" back={t('segments.backTo')}>
+        {t('segments.notFoundHint')}
+      </Missing>
+    );
+  }
+
+  /* The four figures come from `segment`; an older source has the size alone, from `segments`. */
+  const numbersQuery = source === undefined ? reportsQuery : statsQuery;
+  const unconnected = config.stats?.segments === undefined && source === undefined && !hasMembers;
 
   return (
     /* The drawer is fixed to the viewport, so it can sit outside the flow here
@@ -152,40 +165,51 @@ function SegmentOverview() {
             </dl>
           </Card>
 
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat
-              label={t('segments.size')}
-              value={now ? number(now.size) : report ? number(report.size) : '—'}
-              {...(now
-                ? { hint: t('segments.ofEveryone', { rate: share(now.size, now.everyone) }) }
-                : {})}
+          {unconnected && (
+            <SourceNotice
+              stats={config.stats}
+              functions={['segment', 'people']}
+              title={t('segments.noSource')}
             />
-            {source !== undefined && (
-              <>
-                <Stat
-                  label={t('segments.reachable')}
-                  value={now ? number(now.reachable) : '—'}
-                  {...(now
-                    ? { hint: t('segments.ofMembers', { rate: share(now.reachable, now.size) }) }
-                    : {})}
-                />
-                <Stat
-                  label={t('segments.active')}
-                  value={now ? number(now.active) : '—'}
-                  {...(now
-                    ? { hint: t('segments.ofMembers', { rate: share(now.active, now.size) }) }
-                    : {})}
-                />
-                <Stat
-                  label={t('segments.optedOut')}
-                  value={now ? number(now.optedOut) : '—'}
-                  {...(now
-                    ? { hint: t('segments.ofMembers', { rate: share(now.optedOut, now.size) }) }
-                    : {})}
-                />
-              </>
-            )}
-          </div>
+          )}
+          {numbersQuery.isError && (
+            <LoadError title={t('segments.numbersFailed')} query={numbersQuery} />
+          )}
+          {!unconnected && (
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat
+                label={t('segments.size')}
+                value={now ? number(now.size) : report ? number(report.size) : '—'}
+                {...(now
+                  ? {
+                      hint:
+                        now.everyone === 0
+                          ? t('segments.noMembersYet')
+                          : t('segments.ofEveryone', { rate: share(now.size, now.everyone) }),
+                    }
+                  : {})}
+              />
+              {source !== undefined && (
+                <>
+                  <Stat
+                    label={t('segments.reachable')}
+                    value={now ? number(now.reachable) : '—'}
+                    {...(now ? { hint: ofMembers(now.reachable, now.size) } : {})}
+                  />
+                  <Stat
+                    label={t('segments.active')}
+                    value={now ? number(now.active) : '—'}
+                    {...(now ? { hint: ofMembers(now.active, now.size) } : {})}
+                  />
+                  <Stat
+                    label={t('segments.optedOut')}
+                    value={now ? number(now.optedOut) : '—'}
+                    {...(now ? { hint: ofMembers(now.optedOut, now.size) } : {})}
+                  />
+                </>
+              )}
+            </div>
+          )}
         </div>
 
         {source !== undefined ? (
@@ -203,6 +227,7 @@ function SegmentOverview() {
               {
                 label: t('segments.openRate'),
                 read: (row) => rate(row.opened, row.delivered),
+                none: t('metrics.nothingDelivered'),
                 format: percent,
               },
             ]}
@@ -226,13 +251,24 @@ function SegmentOverview() {
             page={page}
             pageSize={PAGE_SIZE}
             empty={
-              isError
-                ? t('common.failed', { message: errorMessage(error) })
-                : isPending
-                  ? t('common.loading')
-                  : t('segments.noProfiles')
+              membersQuery.isError ? (
+                <div className="flex flex-col items-center gap-3">
+                  <p role="alert">
+                    {t('common.failed', { message: errorMessage(membersQuery.error) })}
+                  </p>
+                  <Retry query={membersQuery} />
+                </div>
+              ) : membersQuery.isPending ? (
+                t('common.loading')
+              ) : (
+                t('segments.noProfiles')
+              )
             }
             onPage={setPage}
+            onPastEnd={(last) => {
+              setPage(last);
+              void queryClient.invalidateQueries({ queryKey: ['segment-members', id] });
+            }}
             onOpen={(person) => {
               if (hasPage) void navigate({ to: '/people/$id', params: { id: person.id } });
               else setSelected(person);

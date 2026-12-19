@@ -6,7 +6,9 @@ import { TEMPLATE_ICON } from '../../components/channel-icon';
 import { DateRangePicker, lastDays } from '../../components/date-range';
 import { DiscordPreview } from '../../components/discord-preview';
 import { EmailList } from '../../components/email-list';
+import { EmptyState } from '../../components/empty-state';
 import { Flag } from '../../components/flag';
+import { SPOTS } from '../../components/illustration/spots';
 import { Input } from '../../components/input';
 import { SearchInput } from '../../components/input/search-input';
 import { Logo, Mark, Wordmark } from '../../components/logo';
@@ -36,7 +38,15 @@ import { CopyDark } from './state';
  * workflows the studio was started with, and its reports when a stats source is configured).
  */
 
-export const AREAS = ['Brand', 'Controls', 'Data', 'Lists', 'Canvas', 'Messages'] as const;
+export const AREAS = [
+  'Brand',
+  'Controls',
+  'Data',
+  'Lists',
+  'Canvas',
+  'Messages',
+  'Illustrations',
+] as const;
 
 export type Area = (typeof AREAS)[number];
 
@@ -521,6 +531,68 @@ function Previews({ samples }: { samples: Samples }) {
   );
 }
 
+/* ------------------------------- Illustrations ------------------------------ */
+
+/** Where each spot goes: the kind of empty it says. */
+const SPOT_USE: Record<keyof typeof SPOTS, string> = {
+  NotConnected: 'A view whose stats function is not in workflow.stats.ts',
+  NoPeople: 'People, when the source returns no one: with how to import them',
+  FirstWorkflow: 'A new project: no workflows yet',
+  NoResults: 'A search or a filter that matches nothing',
+  LoadFailed: 'A whole page whose stats could not be loaded',
+  NotFound: 'A person, segment, workflow, template or page that is not there',
+  NoTemplates: 'A new project: no templates yet',
+  NoSegments: 'A new project: no segments yet',
+};
+
+function Spots() {
+  return (
+    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      {Object.entries(SPOTS).map(([name, Art]) => (
+        <li
+          key={name}
+          className="rounded-2xl border border-transparent bg-card p-5 ring-1 ring-edge"
+        >
+          <Art className="mx-auto max-w-64" />
+          <div className="mt-3 font-mono text-xs">{name}</div>
+          <div className="text-xs text-secondary">{SPOT_USE[name as keyof typeof SPOTS]}</div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function EmptyStates() {
+  return (
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <EmptyState
+        art={<SPOTS.NoResults />}
+        title="No workflows match “welcome”"
+        actions={<Button variant="outline">Clear search</Button>}
+      >
+        Check the spelling, or search for something shorter.
+      </EmptyState>
+      <EmptyState
+        art={<SPOTS.NotFound />}
+        title="No segment with id vip"
+        actions={<Button variant="outline">Back to Segments</Button>}
+      >
+        It is not in workflow.config.ts and no workflow uses it.
+      </EmptyState>
+      <EmptyState
+        art={<SPOTS.LoadFailed />}
+        title="Could not load people"
+        actions={<Button variant="outline">Try again</Button>}
+      >
+        connect ECONNREFUSED 127.0.0.1:5432
+      </EmptyState>
+      <EmptyState title="Without a picture" actions={<Button variant="outline">An action</Button>}>
+        Where the page is small, the card goes without one.
+      </EmptyState>
+    </div>
+  );
+}
+
 /* ---------------------------------- Entries --------------------------------- */
 
 export const ENTRIES: Entry[] = [
@@ -673,6 +745,27 @@ export const ENTRIES: Entry[] = [
     usedIn: '/templates and the node inspector',
     frame: 'page',
     render: (samples) => <Previews samples={samples} />,
+  },
+  {
+    slug: 'illustrations',
+    title: 'Spot illustrations',
+    area: 'Illustrations',
+    summary:
+      'Isometric line drawings for empty states, one per kind of empty. They take the text and card colors, so they turn with the theme.',
+    files: [`${C}/illustration/spots.tsx`, `${C}/illustration/iso.tsx`],
+    usedIn: 'empty states that fill a page or a panel, never a table',
+    frame: 'page',
+    render: () => <Spots />,
+  },
+  {
+    slug: 'empty-states',
+    title: 'Empty states',
+    area: 'Illustrations',
+    summary: 'A card with a picture, what is empty and the way out. One action, two at most.',
+    files: [`${C}/empty-state.tsx`],
+    usedIn: 'pages and panels with nothing to show',
+    frame: 'page',
+    render: () => <EmptyStates />,
   },
 ];
 

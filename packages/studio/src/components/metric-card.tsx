@@ -45,6 +45,8 @@ export interface MetricCardProps {
   /** Period-over-period change, already formatted and signed. */
   /** `lowerIsBetter` swaps the colours, for a latency or a failure count. */
   delta?: { text: string; trend: Trend; lowerIsBetter?: boolean };
+  /** Beside a value that is a dash: why there is nothing to measure. */
+  note?: string;
   /**
    * Bucket dates, oldest first, already formatted: the card has no business
    * knowing the locale, and the hover readout is the only place they are read.
@@ -143,6 +145,7 @@ export function MetricCard({
   label,
   value,
   delta,
+  note,
   dates,
   series,
   format,
@@ -217,6 +220,7 @@ export function MetricCard({
             {delta.text}
           </span>
         )}
+        {note !== undefined && <span className="text-xs text-secondary">{note}</span>}
       </div>
 
       {/* On the card's floor: a neighbour whose delta wraps makes the whole row taller. */}

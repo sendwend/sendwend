@@ -1,3 +1,4 @@
+import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Person } from '../config';
 import { Button } from './button';
@@ -14,8 +15,13 @@ interface Props {
   /** A heading inside the card, where the page's own title does not name the list. */
   title?: string;
   /** Shown in place of the rows when there are none: loading, or nobody. */
-  empty: string;
+  empty: ReactNode;
   onPage: (page: number) => void;
+  /**
+   * The list got shorter and this page is past its end: go to `lastPage`, and read it again, since a
+   * copy kept from before would still count the people who left. `onPage` alone by default.
+   */
+  onPastEnd?: (lastPage: number) => void;
   onOpen: (person: Person) => void;
 }
 
@@ -24,18 +30,27 @@ interface Props {
  * on a phone, and the pager under either. The People page and a segment's members are this list.
  */
 export function PeopleList({
-  people = [],
+  people: rows,
   total,
   page,
   pageSize,
   title,
   empty,
   onPage,
+  onPastEnd = onPage,
   onOpen,
 }: Props) {
   const { t, i18n } = useTranslation();
   const number = (value: number) => value.toLocaleString(i18n.language);
   const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
+  const people = rows ?? [];
+
+  /* Someone left since the page before was read, and this one is now past the end. */
+  const pastEnd = rows?.length === 0 && page > lastPage;
+  useEffect(() => {
+    if (pastEnd) onPastEnd(lastPage);
+  }, [pastEnd, lastPage, onPastEnd]);
+
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl border border-transparent bg-card ring-1 ring-edge">
       {title !== undefined && <h2 className="border-b px-5 py-3 text-sm font-semibold">{title}</h2>}
@@ -73,35 +88,37 @@ export function PeopleList({
           </ul>
         </>
       )}
-      <div className="flex items-center justify-between gap-3 border-t px-5 py-2.5 text-xs text-secondary">
-        <span className="tabular-nums">
-          {t('people.showing', {
-            from: number(total === 0 ? 0 : page * pageSize + 1),
-            to: number(Math.min((page + 1) * pageSize, total)),
-            total: number(total),
-          })}
-        </span>
-        {total > pageSize && (
-          <div className="flex gap-2">
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={page === 0}
-              onClick={() => onPage(page - 1)}
-            >
-              {t('common.previous')}
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={page >= lastPage}
-              onClick={() => onPage(page + 1)}
-            >
-              {t('common.next')}
-            </Button>
-          </div>
-        )}
-      </div>
+      {total > 0 && (
+        <div className="flex items-center justify-between gap-3 border-t px-5 py-2.5 text-xs text-secondary">
+          <span className="tabular-nums">
+            {t('people.showing', {
+              from: number(total === 0 ? 0 : page * pageSize + 1),
+              to: number(Math.min((page + 1) * pageSize, total)),
+              total: number(total),
+            })}
+          </span>
+          {total > pageSize && (
+            <div className="flex gap-2">
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={page === 0}
+                onClick={() => onPage(page - 1)}
+              >
+                {t('common.previous')}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={page >= lastPage}
+                onClick={() => onPage(page + 1)}
+              >
+                {t('common.next')}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

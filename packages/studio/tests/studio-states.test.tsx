@@ -66,11 +66,12 @@ describe('a stats panel tells loading, failure and emptiness apart', () => {
   });
 
   test('loading is announced as status, a failure as an alert carrying its message', () => {
+    const failed = { error: new Error('db down'), isFetching: false, refetch: () => {} };
     const { rerender } = render(<StatsNotice status="pending" empty="Nothing here" />);
     expect(screen.getByRole('status').textContent).toBe('Loading…');
     expect(screen.queryByText('Nothing here')).toBeNull();
 
-    rerender(<StatsNotice status="error" error={new Error('db down')} empty="Nothing here" />);
+    rerender(<StatsNotice status="error" query={failed} empty="Nothing here" />);
     expect(screen.getByRole('alert').textContent).toBe('Could not load metrics: db down');
 
     rerender(<StatsNotice status="empty" empty="Nothing here" />);

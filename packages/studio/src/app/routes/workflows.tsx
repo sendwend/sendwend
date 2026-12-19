@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, Outlet, createRoute, useLocation, useNavigate } from '@tanstack/react-router';
+import { Outlet, createRoute, useLocation, useNavigate } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +15,7 @@ import { displayName } from '../../utils/label';
 import { lookup } from '../../utils/lookup';
 import { formatIssues, resolvePush } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
+import { FirstRun, LoadError, Missing, NoMatches, SourceNotice } from '../empty';
 import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
 import { studioGet } from '../studio';
@@ -38,20 +39,21 @@ function WorkflowsIndex() {
   const matches = useSearch(config.stats, 'workflows', query);
   const filtered = items.filter(({ key, ir }) => matches(key, ir.meta?.name, ir.meta?.description));
 
-  const { data: reports } = useQuery({
+  const reportsQuery = useQuery({
     queryKey: ['reports'],
     queryFn: async () => (await config.stats?.reports?.()) ?? [],
     enabled: config.stats?.reports !== undefined,
   });
+  const reports = reportsQuery.data;
 
   if (items.length === 0) {
     return (
-      <>
+      <div className="flex-1">
         <PageHeader title={t('workflows.title')} />
-        <div className="flex flex-1 items-center justify-center text-sm text-muted">
-          {t('workflows.empty')}
+        <div className="px-6 pb-6">
+          <FirstRun config={config} />
         </div>
-      </>
+      </div>
     );
   }
 
@@ -71,10 +73,21 @@ function WorkflowsIndex() {
         />
       </PageHeader>
       <div className="px-6 pb-6">
+        {config.stats?.reports === undefined && (
+          <SourceNotice
+            stats={config.stats}
+            functions={['reports']}
+            title={t('workflows.noSource')}
+          />
+        )}
+        {reportsQuery.isError && (
+          <LoadError title={t('workflows.numbersFailed')} query={reportsQuery} className="mb-3" />
+        )}
         {filtered.length === 0 ? (
-          <div className="flex items-center justify-center py-24 text-sm text-muted">
-            {t('workflows.noMatches', { query: query.trim() })}
-          </div>
+          <NoMatches
+            title={t('workflows.noMatches', { query: query.trim() })}
+            onClear={() => setQuery('')}
+          />
         ) : (
           <WorkflowList
             items={filtered}
@@ -115,12 +128,13 @@ function WorkflowDetail() {
     return (
       <>
         <PageHeader parent={{ label: t('nav.workflows'), to: '/workflows' }} title={id} />
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 text-sm text-muted">
-          <p>{t('workflows.notFound', { id })}</p>
-          <Link to="/workflows" className="text-primary underline">
-            {t('common.back')}
-          </Link>
-        </div>
+        <Missing
+          title={t('workflows.notFound', { id })}
+          to="/workflows"
+          back={t('workflows.backTo')}
+        >
+          {t('workflows.notFoundHint')}
+        </Missing>
       </>
     );
   }
@@ -176,6 +190,7 @@ export function rememberSelection(workflowId: string, nodeId: string | undefined
 }
 
 function CanvasTab() {
+  const { t } = useTranslation();
   const { id } = workflowDetailRoute.useParams();
   const { config } = workflowDetailRoute.useRouteContext();
   const navigate = useNavigate();
@@ -199,11 +214,12 @@ function CanvasTab() {
     ir !== undefined && selectedId !== undefined ? findNode(ir, selectedId) : undefined;
   const loc = selected?.meta?.loc;
 
-  const { data: stats } = useQuery({
+  const statsQuery = useQuery({
     queryKey: ['node-stats', ir?.id],
     queryFn: async () => (await config.stats?.nodeStats?.(ir?.id ?? '')) ?? {},
     enabled: ir !== undefined && config.stats?.nodeStats !== undefined,
   });
+  const stats = statsQuery.data;
 
   /*
    * The DSL records where each node was built, but in the position of the
@@ -296,6 +312,14 @@ function CanvasTab() {
           onSelectNode={select}
         />
       </div>
+      {/* The graph is the code's and stays; only the count of people on each step is missing. */}
+      {statsQuery.isError && (
+        <LoadError
+          title={t('workflows.waitingFailed')}
+          query={statsQuery}
+          className="absolute bottom-4 left-16 z-10 max-w-sm shadow-lg dark:bg-red-950"
+        />
+      )}
       {/*
         Floating, not docked: a docked column resizes the canvas every time a
         node is picked, which shifts the drawing under the cursor. Over the

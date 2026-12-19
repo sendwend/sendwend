@@ -18,7 +18,11 @@ const failures = (row: PerformanceTotals) => row.undelivered + row.failedRuns;
  */
 export function Performance({ source }: { source: NonNullable<StatsSource['performance']> }) {
   const { t } = useTranslation();
-  const latency = { format: duration, lowerIsBetter: true };
+  const latency = {
+    format: duration,
+    lowerIsBetter: true,
+    none: t('home.performance.notMeasured'),
+  };
   return (
     <Trends<PerformanceTotals>
       title={t('home.performance.title')}
