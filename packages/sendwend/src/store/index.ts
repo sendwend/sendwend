@@ -486,6 +486,22 @@ export interface DateCandidate {
 export interface SegmentCandidate {
   userId: string;
   segments: string[];
+  /**
+   * For each named segment with no start pending, what SQL says of the condition: `true` or
+   * `false` where it decided — the membership differs from it, that being why the segment is
+   * named, so `true` is an entry and `false` a leave — and `null` where only the evaluator can.
+   * A segment with a start pending is left out, and the whole field by a store that does not
+   * compile conditions to SQL.
+   */
+  verdicts?: Record<string, boolean | null> | undefined;
+  /** Of the segments in `verdicts`, those the user is a member of now. */
+  members?: string[] | undefined;
+}
+
+/** One membership the segment sweep settled without the evaluator (`applySegmentVerdicts`). */
+export interface SegmentVerdict {
+  segment: string;
+  userId: string;
 }
 
 export interface JourneyStore {
@@ -628,6 +644,8 @@ export interface JourneyStore {
 
   /* --------------------------------- profiles -------------------------------- */
   getProfile(userId: string): Promise<ProfileProps | undefined>;
+  /** Several users' profiles in one read; those without one are left out. Optional: `getProfile` each otherwise. */
+  getProfiles?(userIds: readonly string[]): Promise<Map<string, ProfileProps>>;
   /**
    * Merge-patch `props` into the stored profile (a null removes the property) and return the
    * result, atomically: two concurrent identifies cannot lose each other's keys. `at` is when the
@@ -775,6 +793,17 @@ export interface JourneyStore {
   completeSegmentStart(segment: string, userId: string, workflow: string): Promise<void>;
   /** Drop the membership and any start it still owed. */
   removeSegmentMember(segment: string, userId: string): Promise<void>;
+  /**
+   * A sweep page's memberships at once, in one transaction under every named user's lock:
+   * `enter` as `addSegmentMember(segment, user, ts, [])` would (an entry that owes no start: the
+   * segment has no routed workflow or is being seeded), `leave` as `removeSegmentMember`. What a
+   * per-user call costs in round trips, this costs once a page. Optional: without it the sweep
+   * makes the per-user calls.
+   */
+  applySegmentVerdicts?(
+    verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },
+    ts: number
+  ): Promise<void>;
 
   /* ------------------------------- entry ledger ------------------------------- */
   /**

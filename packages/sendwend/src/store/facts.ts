@@ -1,7 +1,7 @@
 import { matchesWhere } from '../engine/condition';
 import type { FactSource, PushDevice } from '../engine/ports';
 import type { ConditionIR, ScalarIR } from '../ir';
-import type { EventCursor, JourneyStore } from './index';
+import type { EventCursor, JourneyStore, ProfileProps } from './index';
 
 /** The profile path that reads the user's own id (`u.userId`). */
 export const USER_ID_PROPERTY = 'userId';
@@ -15,7 +15,12 @@ export class JourneyFactSource implements FactSource {
     private readonly store: JourneyStore,
     private readonly userId: string,
     /** Who the facts are about now, for a journey that can change hands; `userId` otherwise. */
-    private readonly owner: () => Promise<string> = () => Promise.resolve(userId)
+    private readonly owner: () => Promise<string> = () => Promise.resolve(userId),
+    /**
+     * The profile, when the caller already read it: the segment sweep reads a page's profiles in
+     * one statement. Read from the store on every call otherwise.
+     */
+    private readonly profile?: () => Promise<ProfileProps | undefined>
   ) {}
 
   async countEvents(
@@ -70,7 +75,8 @@ export class JourneyFactSource implements FactSource {
     // The system field: the request's identity, never stored in the profile (contract.user.userId)
     const userId = await this.owner();
     if (path === USER_ID_PROPERTY) return userId;
-    const props: Record<string, unknown> | undefined = await this.store.getProfile(userId);
+    const props: Record<string, unknown> | undefined =
+      this.profile === undefined ? await this.store.getProfile(userId) : await this.profile();
     if (props === undefined) return undefined;
     // Own keys only: `props[path]` would otherwise find Object.prototype, so
     // `exists(u.toString)` held for every user with a profile row and a subject
