@@ -26,20 +26,33 @@ const SIZES = {
   md: 'size-9 text-sm',
 } as const;
 
+/**
+ * A 0.5px hairline drawn on top of the circle, so a portrait on a white background keeps its
+ * edge on a white card. It has to be an overlay, as on `Flag`: an inset ring on an `<img>` is
+ * painted under the picture. Shared with `PersonAvatar`, so every avatar in Studio has one.
+ */
+export const AVATAR_HAIRLINE = cn(
+  'relative overflow-hidden rounded-full',
+  'after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit]',
+  'after:ring-[0.5px] after:ring-black/25 after:ring-inset dark:after:ring-white/30'
+);
+
 export function Avatar({ picture, label, size = 'md' }: AvatarProps) {
   const [failed, setFailed] = useState(false);
   const src = typeof picture === 'string' && picture !== '' ? picture : undefined;
 
   if (src !== undefined && !failed) {
     return (
-      <img
-        src={src}
-        /* Decorative: the name or address it sits beside already says who this
-           is, and a screen reader repeating it is noise. */
-        alt=""
-        onError={() => setFailed(true)}
-        className={cn('shrink-0 rounded-full object-cover', SIZES[size])}
-      />
+      <span className={cn('inline-flex shrink-0', AVATAR_HAIRLINE, SIZES[size])}>
+        <img
+          src={src}
+          /* Decorative: the name or address it sits beside already says who this
+             is, and a screen reader repeating it is noise. */
+          alt=""
+          onError={() => setFailed(true)}
+          className="size-full object-cover"
+        />
+      </span>
     );
   }
 
@@ -47,7 +60,8 @@ export function Avatar({ picture, label, size = 'md' }: AvatarProps) {
     <div
       aria-hidden
       className={cn(
-        'flex shrink-0 items-center justify-center rounded-full bg-selected font-medium text-secondary',
+        'flex shrink-0 items-center justify-center bg-selected font-medium text-secondary',
+        AVATAR_HAIRLINE,
         SIZES[size]
       )}
     >

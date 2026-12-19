@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Person } from '../config';
 import { cn } from '../utils/cn';
+import { AVATAR_HAIRLINE } from './avatar';
 import { Badge } from './badge';
 import { EmailStatusBadge, otherOptOuts } from './email-status';
 
@@ -49,23 +50,29 @@ export function PersonAvatar({
   const src = typeof picture === 'string' && picture !== '' ? picture : undefined;
   if (src !== undefined && !failed) {
     return (
-      <img
-        src={src}
-        /* Decorative: the name beside it already says who this is. */
-        alt=""
-        onError={() => setFailed(true)}
+      <span
         className={cn(
-          'shrink-0 rounded-full bg-img object-cover',
+          'inline-flex shrink-0 bg-img',
+          AVATAR_HAIRLINE,
           size === 'md' ? 'size-8' : 'size-14'
         )}
-      />
+      >
+        <img
+          src={src}
+          /* Decorative: the name beside it already says who this is. */
+          alt=""
+          onError={() => setFailed(true)}
+          className="size-full object-cover"
+        />
+      </span>
     );
   }
   return (
     <div
       aria-hidden
       className={cn(
-        'flex shrink-0 items-center justify-center rounded-full bg-accent-badge font-semibold text-accent-text',
+        'flex shrink-0 items-center justify-center bg-accent-badge font-semibold text-accent-text',
+        AVATAR_HAIRLINE,
         size === 'md' ? 'size-8 text-xs' : 'size-14 text-lg'
       )}
     >
