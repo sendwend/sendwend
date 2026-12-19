@@ -21,6 +21,7 @@ export default {
     close: '关闭',
     previous: '上一页',
     next: '下一页',
+    loadMore: '加载更多',
   },
   home: {
     failed: '汇总数据加载失败。',

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery } from '@tanstack/react-query';
 import { createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -18,7 +18,7 @@ const ALL = ':all';
 
 /**
  * Everyone the stats source knows, after Sendwend's console People page: a table from
- * `md` up, a compact list on a phone, a page at a time. Search, the segment filter and the unsubscribe status filter sit under
+ * `md` up, a compact list on a phone, the next page read as the list's end scrolls into view. Search, the segment filter and the unsubscribe status filter sit under
  * the title, above the list. A row opens the person's page.
  */
 function People() {
@@ -27,9 +27,7 @@ function People() {
   const [query, setQuery] = useState('');
   const [segment, setSegment] = useState(ALL);
   const [emailStatus, setEmailStatus] = useState<EmailSubscriptionStatus | typeof ALL>(ALL);
-  const [page, setPage] = useState(0);
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const open = (id: string) => void navigate({ to: '/people/$id', params: { id } });
 
   const segmentOptions = useMemo(
@@ -54,21 +52,38 @@ function People() {
   );
 
   const search = useDebounced(query.trim());
-  const peopleQuery = useQuery({
-    queryKey: ['people', search, segment, emailStatus, page],
-    queryFn: async () =>
+  const peopleQuery = useInfiniteQuery({
+    queryKey: ['people', search, segment, emailStatus],
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) =>
       (await config.stats?.people?.({
         limit: PAGE_SIZE,
-        offset: page * PAGE_SIZE,
+        offset: pageParam * PAGE_SIZE,
         ...(search !== '' ? { search } : {}),
         ...(segment !== ALL ? { segment } : {}),
         ...(emailStatus !== ALL ? { emailStatus } : {}),
       })) ?? { people: [], total: 0 },
+    /* Read on while the last page came back full and the total says there are more. */
+    getNextPageParam: (last, pages, lastParam) =>
+      last.people.length === PAGE_SIZE && pages.length * PAGE_SIZE < last.total
+        ? lastParam + 1
+        : undefined,
     enabled: config.stats?.people !== undefined,
     placeholderData: keepPreviousData,
   });
 
-  const { data, isError } = peopleQuery;
+  const { isError } = peopleQuery;
+  /* Every page read so far, as one list. Someone who moved up a page between reads would show
+     twice; they show once, where they were first read. */
+  const data = useMemo(() => {
+    const pages = peopleQuery.data?.pages;
+    if (pages === undefined) return undefined;
+    const seen = new Set<string>();
+    const people = pages
+      .flatMap((page) => page.people)
+      .filter((person) => !seen.has(person.id) && (seen.add(person.id), true));
+    return { people, total: pages[pages.length - 1]?.total ?? 0 };
+  }, [peopleQuery.data]);
 
   const number = (value: number) => value.toLocaleString(i18n.language);
   const total = data?.total ?? 0;
@@ -80,7 +95,6 @@ function People() {
     setQuery('');
     setSegment(ALL);
     setEmailStatus(ALL);
-    setPage(0);
   };
   const narrowed = query.trim() !== '' || segment !== ALL || emailStatus !== ALL;
   /* The answer to what is typed and picked now: not the one before it, kept on show meanwhile. */
@@ -133,7 +147,6 @@ function People() {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setPage(0);
           }}
         />
         <Select
@@ -143,7 +156,6 @@ function People() {
           value={segment}
           onChange={(value) => {
             setSegment(value);
-            setPage(0);
           }}
         />
         <Select
@@ -153,7 +165,6 @@ function People() {
           value={emailStatus}
           onChange={(value) => {
             setEmailStatus(value as EmailSubscriptionStatus | typeof ALL);
-            setPage(0);
           }}
         />
       </PageHeader>
@@ -186,13 +197,16 @@ function People() {
           <PeopleList
             people={data?.people}
             total={total}
-            page={page}
+            page={0}
             pageSize={PAGE_SIZE}
             empty={t(settled ? 'people.emptyPage' : 'common.loading')}
-            onPage={setPage}
-            onPastEnd={(last) => {
-              setPage(last);
-              void queryClient.invalidateQueries({ queryKey: ['people'] });
+            onPage={() => {}}
+            more={{
+              has: peopleQuery.hasNextPage && !peopleQuery.isPlaceholderData,
+              loading: peopleQuery.isFetchingNextPage,
+              load: () => {
+                if (!peopleQuery.isFetching) void peopleQuery.fetchNextPage();
+              },
             }}
             onOpen={(person) => open(person.id)}
           />

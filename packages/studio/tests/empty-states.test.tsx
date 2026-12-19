@@ -256,8 +256,8 @@ describe('a source that reports only part', () => {
     expect(screen.queryByText('nothing delivered yet')).toBeNull();
   });
 
-  test('a page past the end goes back to the last one', async () => {
-    const everyone = Array.from({ length: 51 }, (_, n) => ({ id: `p${n}`, email: `p${n}@x.io` }));
+  test('the next page of people adds to the list, without repeating anyone', async () => {
+    const everyone = Array.from({ length: 101 }, (_, n) => ({ id: `p${n}`, email: `p${n}@x.io` }));
     open('/people', {
       people: ({ offset, limit }) => ({
         people: everyone.slice(offset, offset + limit),
@@ -265,10 +265,18 @@ describe('a source that reports only part', () => {
       }),
     });
     await screen.findAllByText('p0@x.io');
-    everyone.pop();
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    await waitFor(() => expect(screen.getByText('Showing 1–50 of 50')).toBeTruthy());
-    expect(screen.getAllByText('p0@x.io').length).toBeGreaterThan(0);
+    expect(screen.getByText('Showing 1–50 of 101')).toBeTruthy();
+    /* Someone new came in at the top: the next page starts one earlier, and p49 comes round again. */
+    everyone.unshift({ id: 'new', email: 'new@x.io' });
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getByText('Showing 1–99 of 102')).toBeTruthy());
+    /* As often as anyone else, in the table and the phone list: never a second row. */
+    const once = screen.getAllByText('p0@x.io').length;
+    expect(screen.getAllByText('p49@x.io').length).toBe(once);
+    expect(screen.getAllByText('p98@x.io').length).toBe(once);
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getByText('Showing 1–101 of 102')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 });
 

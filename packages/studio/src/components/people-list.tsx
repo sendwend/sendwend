@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Person } from '../config';
 import { Button } from './button';
@@ -23,6 +23,17 @@ interface Props {
    */
   onPastEnd?: (lastPage: number) => void;
   onOpen: (person: Person) => void;
+  /**
+   * Scroll to read on, instead of paging: `people` holds every page read so far, the next one is
+   * read once the list's end nears the bottom of the view, and the pager gives way to a count.
+   */
+  more?: {
+    /** Whether there is a page after the last one read. */
+    has: boolean;
+    /** Whether that page is being read now. */
+    loading: boolean;
+    load: () => void;
+  };
 }
 
 /**
@@ -39,6 +50,7 @@ export function PeopleList({
   onPage,
   onPastEnd = onPage,
   onOpen,
+  more,
 }: Props) {
   const { t, i18n } = useTranslation();
   const number = (value: number) => value.toLocaleString(i18n.language);
@@ -50,6 +62,8 @@ export function PeopleList({
   useEffect(() => {
     if (pastEnd) onPastEnd(lastPage);
   }, [pastEnd, lastPage, onPastEnd]);
+
+  const sentinel = useNextPage(more);
 
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl border border-transparent bg-card ring-1 ring-edge">
@@ -88,7 +102,24 @@ export function PeopleList({
           </ul>
         </>
       )}
-      {total > 0 && (
+      {more !== undefined && people.length > 0 && <div ref={sentinel} aria-hidden />}
+      {total > 0 && more !== undefined && (
+        <div className="flex items-center justify-between gap-3 border-t px-5 py-2.5 text-xs text-secondary">
+          <span className="tabular-nums">
+            {t('people.showing', {
+              from: number(people.length === 0 ? 0 : 1),
+              to: number(people.length),
+              total: number(total),
+            })}
+          </span>
+          {more.has && (
+            <Button size="xs" variant="outline" disabled={more.loading} onClick={more.load}>
+              {more.loading ? t('common.loading') : t('common.loadMore')}
+            </Button>
+          )}
+        </div>
+      )}
+      {total > 0 && more === undefined && (
         <div className="flex items-center justify-between gap-3 border-t px-5 py-2.5 text-xs text-secondary">
           <span className="tabular-nums">
             {t('people.showing', {
@@ -121,4 +152,30 @@ export function PeopleList({
       )}
     </div>
   );
+}
+
+/**
+ * A marker under the last row that reads the next page as it comes within a screen of the view.
+ * `scrollMargin` for the shell's scrolling column, which clips the list before the viewport.
+ */
+function useNextPage(more: Props['more']) {
+  const ref = useRef<HTMLDivElement>(null);
+  const ready = more !== undefined && more.has && !more.loading;
+  const load = useRef(more?.load);
+  useEffect(() => {
+    load.current = more?.load;
+  });
+  useEffect(() => {
+    const element = ref.current;
+    if (!ready || element === null || typeof IntersectionObserver === 'undefined') return;
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) load.current?.();
+      },
+      { rootMargin: '600px', scrollMargin: '600px' }
+    );
+    seen.observe(element);
+    return () => seen.disconnect();
+  }, [ready]);
+  return ref;
 }
