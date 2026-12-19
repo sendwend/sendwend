@@ -105,7 +105,7 @@ export function PersonRow({ person, onOpen }: { person: Person; onOpen: () => vo
         {/* The row opens on a click anywhere; this button is the keyboard's way in. */}
         <button
           type="button"
-          className="min-w-0 text-left focus:outline-none"
+          className="block min-w-0 text-left focus:outline-none"
           onClick={(event) => {
             event.stopPropagation();
             onOpen();
