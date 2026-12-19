@@ -30,6 +30,8 @@ interface Props {
   more?: {
     /** Whether there is a page after the last one read. */
     has: boolean;
+    /** Whether scrolling to the end reads it; Load more always does. True by default. */
+    auto?: boolean;
     /** Whether that page is being read now. */
     loading: boolean;
     load: () => void;
@@ -160,7 +162,7 @@ export function PeopleList({
  */
 function useNextPage(more: Props['more']) {
   const ref = useRef<HTMLDivElement>(null);
-  const ready = more !== undefined && more.has && !more.loading;
+  const ready = more !== undefined && more.has && more.auto !== false && !more.loading;
   const load = useRef(more?.load);
   useEffect(() => {
     load.current = more?.load;

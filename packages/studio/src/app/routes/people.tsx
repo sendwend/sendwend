@@ -58,15 +58,16 @@ function People() {
     queryFn: async ({ pageParam }) =>
       (await config.stats?.people?.({
         limit: PAGE_SIZE,
-        offset: pageParam * PAGE_SIZE,
+        offset: pageParam,
         ...(search !== '' ? { search } : {}),
         ...(segment !== ALL ? { segment } : {}),
         ...(emailStatus !== ALL ? { emailStatus } : {}),
       })) ?? { people: [], total: 0 },
-    /* Read on while the last page came back full and the total says there are more. */
-    getNextPageParam: (last, pages, lastParam) =>
-      last.people.length === PAGE_SIZE && pages.length * PAGE_SIZE < last.total
-        ? lastParam + 1
+    /* The page param is the offset: read on from the rows read so far while the total says there
+       are more. Counting rows, not pages, keeps a source that answers fewer than asked going. */
+    getNextPageParam: (last, _pages, offset) =>
+      last.people.length > 0 && offset + last.people.length < last.total
+        ? offset + last.people.length
         : undefined,
     enabled: config.stats?.people !== undefined,
     placeholderData: keepPreviousData,
@@ -202,11 +203,12 @@ function People() {
             empty={t(settled ? 'people.emptyPage' : 'common.loading')}
             onPage={() => {}}
             more={{
+              /* Not after a page failed: the error and its Retry say so, and scrolling would only
+                 ask again and again. Load more stays for another try. */
               has: peopleQuery.hasNextPage && !peopleQuery.isPlaceholderData,
+              auto: !peopleQuery.isFetchNextPageError,
               loading: peopleQuery.isFetchingNextPage,
-              load: () => {
-                if (!peopleQuery.isFetching) void peopleQuery.fetchNextPage();
-              },
+              load: () => void peopleQuery.fetchNextPage(),
             }}
             onOpen={(person) => open(person.id)}
           />

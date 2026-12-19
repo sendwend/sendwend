@@ -256,6 +256,17 @@ describe('a source that reports only part', () => {
     expect(screen.queryByText('nothing delivered yet')).toBeNull();
   });
 
+  test('a source that answers fewer people than asked still reads on', async () => {
+    const everyone = Array.from({ length: 30 }, (_, n) => ({ id: `p${n}`, email: `p${n}@x.io` }));
+    open('/people', {
+      people: ({ offset }) => ({ people: everyone.slice(offset, offset + 20), total: 30 }),
+    });
+    await screen.findAllByText('p0@x.io');
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getByText('Showing 1–30 of 30')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
   test('the next page of people adds to the list, without repeating anyone', async () => {
     const everyone = Array.from({ length: 101 }, (_, n) => ({ id: `p${n}`, email: `p${n}@x.io` }));
     open('/people', {
