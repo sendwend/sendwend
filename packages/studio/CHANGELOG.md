@@ -1,5 +1,11 @@
 # @sendwend/studio
 
+## 3.1.2
+
+### Patch Changes
+
+- 1ba1c9a: Draw a 0.5px hairline around every avatar, so a portrait on a white background keeps its edge on a white card.
+
 ## 3.1.1
 
 ### Patch Changes
