@@ -174,7 +174,8 @@ export async function resolveBuiltinStats(
   env: Record<string, string | undefined> = process.env
 ): Promise<BuiltinStatsOptions | undefined> {
   const tz = options.timeZone === undefined ? {} : { timeZone: options.timeZone };
-  if (options.databaseUrl !== undefined) {
+  // Blank is an unset variable in the shell, not a database
+  if (options.databaseUrl !== undefined && options.databaseUrl.trim().length > 0) {
     return {
       connectionString: options.databaseUrl,
       environment: options.environment ?? 'production',

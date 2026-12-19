@@ -73,7 +73,7 @@ function PersonPage() {
             functions={['person', 'timeline']}
             title={t('people.noSource')}
           />
-        ) : personQuery.isError ? (
+        ) : person === undefined && personQuery.isError ? (
           <LoadFailure title={t('people.personFailed')} query={personQuery} />
         ) : person === undefined ? (
           <Card className="px-5 py-10 text-center text-sm text-secondary">
@@ -81,6 +81,10 @@ function PersonPage() {
           </Card>
         ) : (
           <>
+            {/* A refresh that failed: what was read before stays. */}
+            {personQuery.isError && (
+              <LoadError title={t('people.personFailed')} query={personQuery} className="mb-6" />
+            )}
             <div className="mb-6 flex items-center gap-4">
               <PersonAvatar name={name} picture={person.properties?.picture} size="lg" />
               <div className="min-w-0 flex-1">

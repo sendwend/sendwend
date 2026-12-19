@@ -97,16 +97,16 @@ function SegmentOverview() {
    * person's page links to those), so it is missing only once the source has not heard of it either.
    */
   const inCode = definition !== undefined || usedBy.length > 0;
-  const asking = reportsQuery.isLoading || statsQuery.isLoading;
-  const held = report !== undefined || (now?.size ?? 0) > 0;
-  if (!inCode && asking) {
+  const queries = [reportsQuery, statsQuery, membersQuery];
+  const held = report !== undefined || (now?.size ?? 0) > 0 || total > 0;
+  if (!inCode && !held && queries.some((query) => query.isLoading)) {
     return (
       <p role="status" className="px-6 pt-2 text-sm text-muted">
         {t('common.loading')}
       </p>
     );
   }
-  if (!inCode && !held && !reportsQuery.isError && !statsQuery.isError) {
+  if (!inCode && !held && !queries.some((query) => query.isError)) {
     return (
       <Missing title={t('segments.notFound', { id })} to="/segments" back={t('segments.backTo')}>
         {t('segments.notFoundHint')}

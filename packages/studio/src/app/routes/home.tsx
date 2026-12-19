@@ -29,6 +29,9 @@ function Home() {
     }),
     { entered: 0, active: 0, delivered: 0, opened: 0, clicked: 0, converted: 0 }
   );
+  /* Both optional in a report: left out everywhere, they are not known, which is not a zero. */
+  const reported = (key: 'delivered' | 'opened' | 'clicked') =>
+    (reports ?? []).length === 0 || (reports ?? []).some((row) => row[key] !== undefined);
   const count = (value: number) => (reports ? value.toLocaleString() : '—');
   const percent = (part: number, whole: number) =>
     reports && whole > 0 ? `${((part / whole) * 100).toFixed(1)}%` : '—';
@@ -63,18 +66,24 @@ function Home() {
               hint={t('home.activeHint')}
             />
             <Stat label={t('home.entered')} value={count(totals.entered)} />
-            <Stat label={t('home.delivered')} value={count(totals.delivered)} />
+            <Stat
+              label={t('home.delivered')}
+              value={reported('delivered') ? count(totals.delivered) : '—'}
+            />
             <Stat
               label={t('home.openRate')}
-              value={percent(totals.opened, totals.delivered)}
-              {...(reports
-                ? {
-                    hint:
-                      totals.delivered === 0
-                        ? t('home.nothingDelivered')
-                        : t('home.clicked', { rate: percent(totals.clicked, totals.delivered) }),
-                  }
-                : {})}
+              value={reported('opened') ? percent(totals.opened, totals.delivered) : '—'}
+              {...(reports === undefined || !reported('delivered')
+                ? {}
+                : totals.delivered === 0
+                  ? { hint: t('home.nothingDelivered') }
+                  : reported('clicked')
+                    ? {
+                        hint: t('home.clicked', {
+                          rate: percent(totals.clicked, totals.delivered),
+                        }),
+                      }
+                    : {})}
             />
             <Stat
               label={t('home.converted')}

@@ -144,6 +144,7 @@ export default {
     },
   },
   people: {
+    emptyPage: 'Nobody on this page.',
     noSource: 'Connect a people source',
     nobody: '0 people.',
     none: {

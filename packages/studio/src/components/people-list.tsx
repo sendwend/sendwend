@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Person } from '../config';
 import { Button } from './button';
@@ -25,7 +25,7 @@ interface Props {
  * on a phone, and the pager under either. The People page and a segment's members are this list.
  */
 export function PeopleList({
-  people = [],
+  people: rows,
   total,
   page,
   pageSize,
@@ -37,6 +37,14 @@ export function PeopleList({
   const { t, i18n } = useTranslation();
   const number = (value: number) => value.toLocaleString(i18n.language);
   const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);
+  const people = rows ?? [];
+
+  /* Someone left since the page before was read, and this one is now past the end. */
+  const pastEnd = rows?.length === 0 && page > lastPage;
+  useEffect(() => {
+    if (pastEnd) onPage(lastPage);
+  }, [pastEnd, lastPage, onPage]);
+
   return (
     <div className="min-w-0 overflow-hidden rounded-2xl border border-transparent bg-card ring-1 ring-edge">
       {title !== undefined && <h2 className="border-b px-5 py-3 text-sm font-semibold">{title}</h2>}

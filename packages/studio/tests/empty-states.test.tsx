@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import {
   compileConfig,
@@ -87,7 +87,7 @@ function open(path: string, stats?: StatsSource, config = CODE) {
       </QueryClientProvider>
     </ThemeProvider>
   );
-  return router;
+  return { router, queryClient };
 }
 
 const down = () => Promise.reject(new Error('db down'));
@@ -101,7 +101,7 @@ describe('no source: how to connect one, by the function the view needs', () => 
     ['/workflows/welcome', 'metrics'],
   ])('%s starts with the database, and names %s for a source of its own', async (path, name) => {
     open(path);
-    expect(await screen.findByText(/sendwend dev --database-url/)).toBeTruthy();
+    expect(await screen.findByText(/npx sendwend dev/)).toBeTruthy();
     expect(screen.getByText(name, { selector: 'code' })).toBeTruthy();
     expect(screen.queryByText(/No person with id/)).toBeNull();
   });
@@ -207,6 +207,50 @@ describe('a source that fails', () => {
   });
 });
 
+describe('a refresh that fails keeps what was read before', () => {
+  test.each(['/people', '/people/ada'])('%s', async (path) => {
+    const ada = { id: 'ada', email: 'ada@example.com' };
+    let up = true;
+    const { queryClient } = open(path, {
+      people: () => (up ? { people: [ada], total: 1 } : down()),
+      person: () => (up ? ada : down()),
+    });
+    expect((await screen.findAllByText('ada@example.com')).length).toBeGreaterThan(0);
+    up = false;
+    await act(() => queryClient.refetchQueries());
+    expect((await alerts()).join()).toContain('db down');
+    expect(screen.getAllByText('ada@example.com').length).toBeGreaterThan(0);
+  });
+});
+
+describe('a source that reports only part', () => {
+  test('what it leaves out is unknown, not explained as nothing', async () => {
+    const reports = () => [{ id: 'welcome', entered: 9, active: 0, completed: 0, converted: 3 }];
+    open('/workflows', { reports });
+    expect(await screen.findByText('9')).toBeTruthy();
+    expect(screen.queryByTitle('Nothing delivered yet')).toBeNull();
+    cleanup();
+    open('/', { reports });
+    expect(await screen.findByText('9')).toBeTruthy();
+    expect(screen.queryByText('nothing delivered yet')).toBeNull();
+  });
+
+  test('a page past the end goes back to the last one', async () => {
+    const everyone = Array.from({ length: 51 }, (_, n) => ({ id: `p${n}`, email: `p${n}@x.io` }));
+    open('/people', {
+      people: ({ offset, limit }) => ({
+        people: everyone.slice(offset, offset + limit),
+        total: everyone.length,
+      }),
+    });
+    await screen.findAllByText('p0@x.io');
+    everyone.pop();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(screen.getByText('Showing 1–50 of 50')).toBeTruthy());
+    expect(screen.getAllByText('p0@x.io').length).toBeGreaterThan(0);
+  });
+});
+
 describe('something that is not there', () => {
   test.each([
     ['/people/nope', { person: () => null }, 'No person with id nope', 'Back to People'],
@@ -222,6 +266,12 @@ describe('something that is not there', () => {
       expect(screen.getByRole('link', { name: back })).toBeTruthy();
     }
   );
+
+  test('a segment known only by its members keeps its page', async () => {
+    open('/segments/legacy', { people: () => ({ people: [{ id: 'ada' }], total: 1 }) });
+    expect((await screen.findAllByText('ada')).length).toBeGreaterThan(0);
+    expect(screen.queryByText('No segment with id legacy')).toBeNull();
+  });
 
   test('a segment only the source still holds keeps its page', async () => {
     open('/segments/legacy', { segments: () => [{ id: 'legacy', size: 7 }] });

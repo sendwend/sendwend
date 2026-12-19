@@ -142,6 +142,7 @@ export default {
     },
   },
   people: {
+    emptyPage: '这一页没有用户。',
     noSource: '连接用户数据源',
     nobody: '共 0 人。',
     none: {

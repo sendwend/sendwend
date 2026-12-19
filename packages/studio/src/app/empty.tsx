@@ -126,8 +126,12 @@ function Steps({
   );
 }
 
-/** The `postgresStats` the Studio has built in reads every view from this; no file to write. */
-const CONNECT = 'sendwend dev --database-url "$STATS_DATABASE_URL"';
+/**
+ * The `postgresStats` the Studio has built in reads every view from this; no file to write. The
+ * address is written out: a variable that is not set would reach the command as nothing.
+ */
+const CONNECT = `npx sendwend dev \\
+  --database-url "postgres://user:password@host:5432/database"`;
 
 /**
  * What gives a view its numbers. A project with no source yet starts with its database; one that

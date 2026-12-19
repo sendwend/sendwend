@@ -85,6 +85,14 @@ describe('S5a: cloudflare.config.ts reading & built-in stats resolution', () => 
     );
   });
 
+  test('a blank --database-url is an unset shell variable, not a database', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-blank-'));
+    expect(await resolveBuiltinStats(dir, { databaseUrl: '' }, {})).toBeUndefined();
+    expect(
+      await resolveBuiltinStats(dir, { databaseUrl: ' ' }, { STATS_DATABASE_URL: 'postgres://env' })
+    ).toMatchObject({ connectionString: 'postgres://env' });
+  });
+
   test('resolveBuiltinStats prioritizes --database-url > STATS_DATABASE_URL > --cf-config and sets environment defaults', async () => {
     const dir = FIXTURE_DIR;
 

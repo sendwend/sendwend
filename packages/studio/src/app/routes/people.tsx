@@ -6,7 +6,7 @@ import { SearchInput } from '../../components/input/search-input';
 import { PeopleList } from '../../components/people-list';
 import { Select } from '../../components/select';
 import { EMAIL_SUBSCRIPTION_STATUSES, type EmailSubscriptionStatus } from '../../config';
-import { ImportPeople, LoadFailure, MissingSource, NoMatches } from '../empty';
+import { ImportPeople, LoadError, LoadFailure, MissingSource, NoMatches } from '../empty';
 import { PageHeader } from '../page-header';
 import { useDebounced } from '../use-debounced';
 import { Route as rootRoute } from './__root';
@@ -67,7 +67,7 @@ function People() {
     placeholderData: keepPreviousData,
   });
 
-  const { data, isPending, isError } = peopleQuery;
+  const { data, isError } = peopleQuery;
 
   const number = (value: number) => value.toLocaleString(i18n.language);
   const total = data?.total ?? 0;
@@ -118,7 +118,7 @@ function People() {
       <PageHeader
         title={t('people.title')}
         description={
-          isError || isPending
+          data === undefined
             ? undefined
             : total === 0
               ? t('people.nobody')
@@ -164,7 +164,11 @@ function People() {
               : t(`people.emailStatus.hint.${emailStatus}`)}
           </p>
         )}
-        {isError ? (
+        {/* A refresh that failed: the people read before stay. */}
+        {isError && data !== undefined && (
+          <LoadError title={t('people.failed')} query={peopleQuery} className="mb-3" />
+        )}
+        {isError && data === undefined ? (
           <LoadFailure title={t('people.failed')} query={peopleQuery} />
         ) : nobody ? (
           <NoMatches
@@ -183,7 +187,7 @@ function People() {
             total={total}
             page={page}
             pageSize={PAGE_SIZE}
-            empty={t('common.loading')}
+            empty={t(settled ? 'people.emptyPage' : 'common.loading')}
             onPage={setPage}
             onOpen={(person) => open(person.id)}
           />
