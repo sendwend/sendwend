@@ -53,6 +53,13 @@ export interface PostgresStatsOptions {
   environment?: string;
   /** The zone the Studio's days are cut in; this machine's by default. */
   timeZone?: string;
+  /**
+   * Keep the pool's connections open and ready while the Studio runs: opened when the pool is,
+   * and touched every few minutes. A connection to a database far away takes several round trips
+   * to open (TCP, TLS, sign-in), more than the queries of a page; opened on demand, every page
+   * after a pause paid that first. `true` by default; `false` lets idle connections close.
+   */
+  keepWarm?: boolean;
 }
 
 /** A calendar day `count` days from a `YYYY-MM-DD` one: plain date math, no zone in it. */
@@ -83,11 +90,41 @@ const pools = ((
   globalThis as { __workflowStatsPools?: Map<string, postgres.Sql> }
 ).__workflowStatsPools ??= new Map());
 
-function pool(connectionString: string): postgres.Sql {
+/**
+ * Connections per pool. A page asks for several things at once (the segment page: its members,
+ * its numbers and the segment list), and each opens with every query it needs in flight, so they
+ * run side by side instead of waiting on one another; postgres.js queues the rest on these.
+ */
+const POOL_SIZE = 4;
+
+/** How often a warm pool touches its connections: well inside common idle cut-offs (NAT, proxies). */
+const KEEP_WARM_MS = 4 * 60_000;
+
+/** Seconds an idle connection stays open when the pool is not kept warm. */
+const IDLE_TIMEOUT_S = 10 * 60;
+
+/** Open every connection of the pool now (one trivial query on each); a failure is left for the next real query to report. */
+function warm(sql: postgres.Sql): void {
+  for (let i = 0; i < POOL_SIZE; i++) {
+    sql`select 1`.catch(() => {});
+  }
+}
+
+function pool(connectionString: string, keepWarm: boolean): postgres.Sql {
   let sql = pools.get(connectionString);
   if (sql === undefined) {
-    sql = postgres(connectionString, { max: 4, idle_timeout: 20, fetch_types: false });
+    sql = postgres(connectionString, {
+      max: POOL_SIZE,
+      idle_timeout: IDLE_TIMEOUT_S,
+      fetch_types: false,
+    });
     pools.set(connectionString, sql);
+    if (keepWarm) {
+      warm(sql);
+      // Never what keeps the dev server alive
+      const timer = setInterval(warm, KEEP_WARM_MS, sql) as unknown as { unref?: () => void };
+      timer.unref?.();
+    }
   }
   return sql;
 }
@@ -102,7 +139,7 @@ export function statsTimeScale(config: JourneyConfig, environment = 'production'
 }
 
 export function postgresStats(options: PostgresStatsOptions): StatsSource {
-  const sql = pool(options.connectionString);
+  const sql = pool(options.connectionString, options.keepWarm ?? true);
   const schema = options.config.database?.schema ?? DEFAULT_SCHEMA;
   /** A table of the engine's schema. */
   const t = (name: string) => sql(`${schema}.${name}`);
@@ -399,54 +436,52 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
   return defineStats({
     async reports() {
       const { onJourneyClock, local, realRange, lastDays } = await openClock();
-      const totals = await sql<
-        { id: string; entered: number; active: number; completed: number; converted: number }[]
-      >`
-        select workflow as id,
-          count(*)::int as entered,
-          count(*) filter (where status = 'running')::int as active,
-          count(*) filter (where status in ('completed', 'exited', 'exit_when', 'goal'))::int as completed,
-          count(*) filter (where ${converted})::int as converted
-        from ${t('instance')} group by workflow`;
-      const engagement = await sql<
-        { id: string; delivered: number; opened: number; clicked: number }[]
-      >`
-        select workflow as id,
-          count(${reached})::int as delivered,
-          count(opened_at) filter (where ${reached} is not null)::int as opened,
-          count(clicked_at) filter (where ${reached} is not null)::int as clicked
-        from ${t('message')} m where ${toPerson} group by workflow`;
       const days = lastDays();
       const window = realRange({ from: days[0] ?? '', to: days.at(-1) ?? '' });
-      const series = await sql<
-        { id: string; day: string; delivered: number; opened: number; clicked: number }[]
-      >`
-        select workflow as id, to_char(${local('delivered_at')}, 'YYYY-MM-DD') as day,
-          count(${reached})::int as delivered,
-          count(opened_at) filter (where ${reached} is not null)::int as opened,
-          count(clicked_at) filter (where ${reached} is not null)::int as clicked
-        from ${t('message')} m
-        where ${toPerson} and delivered_at >= ${window.from} and delivered_at < ${window.to}
-        group by 1, 2`;
-      const conversions = await sql<{ id: string; day: string; converted: number }[]>`
-        select workflow as id,
-          to_char(${onJourneyClock(sql`coalesce(converted_at, finished_at)`)} at time zone ${timeZone}, 'YYYY-MM-DD') as day,
-          count(*)::int as converted
-        from ${t('instance')}
-        where ${converted}
-          and coalesce(converted_at, finished_at) >= ${window.from}
-          and coalesce(converted_at, finished_at) < ${window.to}
-        group by 1, 2`;
-      const entries = await sql<{ id: string; day: string; entered: number }[]>`
-        select workflow as id, to_char(${local('entered_at')}, 'YYYY-MM-DD') as day,
-          count(*)::int as entered
-        from ${t('instance')}
-        where entered_at >= ${window.from} and entered_at < ${window.to}
-        group by 1, 2`;
-      // Failed entries: the run died (an outage, a bug), as the entry ledger records them
-      const failures = await sql<{ id: string; failed: number }[]>`
-        select workflow as id, count(*)::int as failed
-        from ${t('entry')} where status = 'failed' group by workflow`;
+      const [totals, engagement, series, conversions, entries, failures] = await Promise.all([
+        sql<
+          { id: string; entered: number; active: number; completed: number; converted: number }[]
+        >`
+          select workflow as id,
+            count(*)::int as entered,
+            count(*) filter (where status = 'running')::int as active,
+            count(*) filter (where status in ('completed', 'exited', 'exit_when', 'goal'))::int as completed,
+            count(*) filter (where ${converted})::int as converted
+          from ${t('instance')} group by workflow`,
+        sql<{ id: string; delivered: number; opened: number; clicked: number }[]>`
+          select workflow as id,
+            count(${reached})::int as delivered,
+            count(opened_at) filter (where ${reached} is not null)::int as opened,
+            count(clicked_at) filter (where ${reached} is not null)::int as clicked
+          from ${t('message')} m where ${toPerson} group by workflow`,
+        sql<{ id: string; day: string; delivered: number; opened: number; clicked: number }[]>`
+          select workflow as id, to_char(${local('delivered_at')}, 'YYYY-MM-DD') as day,
+            count(${reached})::int as delivered,
+            count(opened_at) filter (where ${reached} is not null)::int as opened,
+            count(clicked_at) filter (where ${reached} is not null)::int as clicked
+          from ${t('message')} m
+          where ${toPerson} and delivered_at >= ${window.from} and delivered_at < ${window.to}
+          group by 1, 2`,
+        sql<{ id: string; day: string; converted: number }[]>`
+          select workflow as id,
+            to_char(${onJourneyClock(sql`coalesce(converted_at, finished_at)`)} at time zone ${timeZone}, 'YYYY-MM-DD') as day,
+            count(*)::int as converted
+          from ${t('instance')}
+          where ${converted}
+            and coalesce(converted_at, finished_at) >= ${window.from}
+            and coalesce(converted_at, finished_at) < ${window.to}
+          group by 1, 2`,
+        sql<{ id: string; day: string; entered: number }[]>`
+          select workflow as id, to_char(${local('entered_at')}, 'YYYY-MM-DD') as day,
+            count(*)::int as entered
+          from ${t('instance')}
+          where entered_at >= ${window.from} and entered_at < ${window.to}
+          group by 1, 2`,
+        // Failed entries: the run died (an outage, a bug), as the entry ledger records them
+        sql<{ id: string; failed: number }[]>`
+          select workflow as id, count(*)::int as failed
+          from ${t('entry')} where status = 'failed' group by workflow`,
+      ]);
       const daily = (id: string, rows: { id: string; day: string }[], key: string) =>
         days.map(
           (day) =>
@@ -573,54 +608,56 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       const unit: Granularity = query.granularity;
       const bucket = (column: string) =>
         sql`to_char(date_trunc(${unit}, ${local(column)}), 'YYYY-MM-DD')`;
-      const messages = await sql<
-        {
-          day: string;
-          sent: number;
-          delivered: number;
-          opened: number;
-          opened_human: number;
-          clicked: number;
-          clicked_human: number;
-        }[]
-      >`
-        with m as (
-          select * from ${t('message')} m
-          where m.workflow = ${workflow}
-            and ${query.channel === undefined ? toPerson : channelFilter(query.channel)}
-        ),
-        events as (
-          select ${bucket('sent_at')} as day, 'sent' as kind, false as human from m
-            where sent_at >= ${from} and sent_at < ${to}
-          union all select ${bucket('delivered_at')}, 'delivered', false from m
-            where ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
-          -- Opens and clicks count against the bucket the message was delivered in (its cohort),
-          -- not the day they happened: the rates drawn are opened / delivered, and an open
-          -- counted on another day than its delivery reads as 160% on a quiet day
-          union all select ${bucket('delivered_at')}, 'opened', human_opened_at is not null from m
-            where opened_at is not null and ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
-          union all select ${bucket('delivered_at')}, 'clicked', human_clicked_at is not null from m
-            where clicked_at is not null and ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
-        )
-        select day,
-          count(*) filter (where kind = 'sent')::int as sent,
-          count(*) filter (where kind = 'delivered')::int as delivered,
-          count(*) filter (where kind = 'opened')::int as opened,
-          count(*) filter (where kind = 'opened' and human)::int as opened_human,
-          count(*) filter (where kind = 'clicked')::int as clicked,
-          count(*) filter (where kind = 'clicked' and human)::int as clicked_human
-        from events group by day`;
-      // Users by the bucket they entered in, and how many of each cohort reached the goal: the
-      // conversion rate is a share of one group of people, so it stays within 100%
-      const cohorts = await sql<{ day: string; entered: number; converted: number }[]>`
-        select ${bucket('entered_at')} as day, count(*)::int as entered,
-          count(*) filter (where ${converted})::int as converted
-        from ${t('instance')}
-        where workflow = ${workflow} and entered_at >= ${from} and entered_at < ${to}
-        group by 1`;
-      const buckets = await sql<{ day: string }[]>`
-        select to_char(d, 'YYYY-MM-DD') as day
-        from generate_series(date_trunc(${unit}, ${query.from}::date), ${query.to}::date, ${`1 ${unit}`}::interval) d`;
+      const [messages, cohorts, buckets] = await Promise.all([
+        sql<
+          {
+            day: string;
+            sent: number;
+            delivered: number;
+            opened: number;
+            opened_human: number;
+            clicked: number;
+            clicked_human: number;
+          }[]
+        >`
+          with m as (
+            select * from ${t('message')} m
+            where m.workflow = ${workflow}
+              and ${query.channel === undefined ? toPerson : channelFilter(query.channel)}
+          ),
+          events as (
+            select ${bucket('sent_at')} as day, 'sent' as kind, false as human from m
+              where sent_at >= ${from} and sent_at < ${to}
+            union all select ${bucket('delivered_at')}, 'delivered', false from m
+              where ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
+            -- Opens and clicks count against the bucket the message was delivered in (its cohort),
+            -- not the day they happened: the rates drawn are opened / delivered, and an open
+            -- counted on another day than its delivery reads as 160% on a quiet day
+            union all select ${bucket('delivered_at')}, 'opened', human_opened_at is not null from m
+              where opened_at is not null and ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
+            union all select ${bucket('delivered_at')}, 'clicked', human_clicked_at is not null from m
+              where clicked_at is not null and ${reached} is not null and delivered_at >= ${from} and delivered_at < ${to}
+          )
+          select day,
+            count(*) filter (where kind = 'sent')::int as sent,
+            count(*) filter (where kind = 'delivered')::int as delivered,
+            count(*) filter (where kind = 'opened')::int as opened,
+            count(*) filter (where kind = 'opened' and human)::int as opened_human,
+            count(*) filter (where kind = 'clicked')::int as clicked,
+            count(*) filter (where kind = 'clicked' and human)::int as clicked_human
+          from events group by day`,
+        // Users by the bucket they entered in, and how many of each cohort reached the goal: the
+        // conversion rate is a share of one group of people, so it stays within 100%
+        sql<{ day: string; entered: number; converted: number }[]>`
+          select ${bucket('entered_at')} as day, count(*)::int as entered,
+            count(*) filter (where ${converted})::int as converted
+          from ${t('instance')}
+          where workflow = ${workflow} and entered_at >= ${from} and entered_at < ${to}
+          group by 1`,
+        sql<{ day: string }[]>`
+          select to_char(d, 'YYYY-MM-DD') as day
+          from generate_series(date_trunc(${unit}, ${query.from}::date), ${query.to}::date, ${`1 ${unit}`}::interval) d`,
+      ]);
       return buckets.map(({ day }) => {
         const m = messages.find((row) => row.day === day);
         const opened = m?.opened ?? 0;
@@ -699,27 +736,29 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
 
     async segments() {
       const { local, realRange, lastDays } = await openClock();
-      const sizes = await sql<{ id: string; size: number }[]>`
-        select s.id, count(m.user_id)::int as size
-        from ${t('segment')} s
-        left join ${t('segment_member')} m on m.segment = s.id
-        group by s.id`;
       const days = lastDays();
       const window = realRange({ from: days[0] ?? '', to: days.at(-1) ?? '' });
-      // Carry-forward baseline: the latest snapshot before the 14-day window starts
-      const baselines = await sql<{ id: string; size: number }[]>`
-        select distinct on (segment) segment as id, size
-        from ${t('segment_snapshot')}
-        where taken_at < ${window.from}
-        order by segment, taken_at desc`;
-      const baselineById = new Map(baselines.map((row) => [row.id, row.size]));
-      // The last snapshot of each journey day inside the 14-day window
-      const snapshots = await sql<{ id: string; day: string; size: number }[]>`
-        select distinct on (segment, day) segment as id, day, size from (
-          select segment, size, taken_at, to_char(${local('taken_at')}, 'YYYY-MM-DD') as day
+      const [sizes, baselines, snapshots] = await Promise.all([
+        sql<{ id: string; size: number }[]>`
+          select s.id, count(m.user_id)::int as size
+          from ${t('segment')} s
+          left join ${t('segment_member')} m on m.segment = s.id
+          group by s.id`,
+        // Carry-forward baseline: the latest snapshot before the 14-day window starts
+        sql<{ id: string; size: number }[]>`
+          select distinct on (segment) segment as id, size
           from ${t('segment_snapshot')}
-          where taken_at >= ${window.from} and taken_at < ${window.to}
-        ) s order by segment, day, taken_at desc`;
+          where taken_at < ${window.from}
+          order by segment, taken_at desc`,
+        // The last snapshot of each journey day inside the 14-day window
+        sql<{ id: string; day: string; size: number }[]>`
+          select distinct on (segment, day) segment as id, day, size from (
+            select segment, size, taken_at, to_char(${local('taken_at')}, 'YYYY-MM-DD') as day
+            from ${t('segment_snapshot')}
+            where taken_at >= ${window.from} and taken_at < ${window.to}
+          ) s order by segment, day, taken_at desc`,
+      ]);
+      const baselineById = new Map(baselines.map((row) => [row.id, row.size]));
       return sizes.map(({ id, size }) => {
         let last = baselineById.get(id) ?? 0;
         const series = days.map((day) => {
@@ -812,10 +851,24 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
 
     async people({ limit, offset, search, segment, emailStatus: status }) {
       const { onJourneyClock } = await openClock();
-      const where = peopleWhere(search, segment, parseEmailStatusFilter(status));
-      const counts = await sql<{ total: number }[]>`
-        select count(*)::int as total from ${t('profile')} p where ${where}`;
-      const rows = await personRows(onJourneyClock, where, limit, offset);
+      const emailFilter = parseEmailStatusFilter(status);
+      const where = peopleWhere(search, segment, emailFilter);
+      // Narrowed by the segment alone, its members are counted on their own table (its key
+      // leads with the segment) instead of probing it once per profile. A member always has a
+      // profile row: the sweep enters only users the engine knows
+      const count =
+        segment !== undefined && (search?.trim() ?? '') === '' && emailFilter === undefined
+          ? sql<{ total: number }[]>`
+              select count(*)::int as total from ${t('segment_member')} m
+              where m.segment = ${segment}
+                and exists (select 1 from ${t('profile')} p where p.user_id = m.user_id)`
+          : sql<{ total: number }[]>`
+              select count(*)::int as total from ${t('profile')} p where ${where}`;
+      // Both at once: each is a round trip, and to a database far away that is most of the wait
+      const [counts, rows] = await Promise.all([
+        count,
+        personRows(onJourneyClock, where, limit, offset),
+      ]);
       return { total: counts.at(0)?.total ?? 0, people: rows };
     },
 
@@ -977,13 +1030,11 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
 
     async profiles(segment, { limit, offset }) {
       const { onJourneyClock } = await openClock();
-      const counts = await sql<{ total: number }[]>`
-        select count(*)::int as total from ${t('segment_member')} where segment = ${segment}`;
-      const count = counts.at(0);
       // "Created" is the user's first event: the engine knows nothing older about them
-      const rows = await sql<
-        { id: string; props: Record<string, unknown> | null; created_at: Date | null }[]
-      >`
+      const [counts, rows] = await Promise.all([
+        sql<{ total: number }[]>`
+          select count(*)::int as total from ${t('segment_member')} where segment = ${segment}`,
+        sql<{ id: string; props: Record<string, unknown> | null; created_at: Date | null }[]>`
         select m.user_id as id, p.props,
           ${onJourneyClock(sql`first_event.ts`)} as created_at
         from ${t('segment_member')} m
@@ -993,7 +1044,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         ) first_event on true
         where m.segment = ${segment}
         order by m.ts desc, m.user_id
-        limit ${limit} offset ${offset}`;
+        limit ${limit} offset ${offset}`,
+      ]);
+      const count = counts.at(0);
       return {
         total: count?.total ?? 0,
         profiles: rows.map(({ id, props, created_at }) => {

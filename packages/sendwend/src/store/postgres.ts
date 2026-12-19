@@ -27,6 +27,7 @@ import type {
   SeedingSegment,
   SegmentCandidate,
   SegmentTriggerRoute,
+  SegmentVerdict,
   SuppressionChanges,
   SweepPass,
   TriggerRoute,
@@ -345,6 +346,16 @@ export class PostgresJourneyStore implements JourneyStore {
     return row === undefined ? undefined : asJson<ProfileProps>(row.props);
   }
 
+  async getProfiles(userIds: readonly string[]): Promise<Map<string, ProfileProps>> {
+    if (userIds.length === 0) return new Map();
+    const rows = await this.sql.query<{ user_id: string; props: unknown }>(
+      `SELECT user_id, props FROM ${this.t.profile}
+       WHERE user_id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`,
+      [JSON.stringify(userIds)]
+    );
+    return new Map(rows.map((row) => [row.user_id, asJson<ProfileProps>(row.props)]));
+  }
+
   async mergeProfile(
     userId: string,
     props: ProfileProps,
@@ -412,10 +423,14 @@ export class PostgresJourneyStore implements JourneyStore {
           bind,
         });
         const key = `segment = ${segment}::text AND user_id = u.user_id`;
-        // NULL is distinct from both, so whatever SQL cannot decide goes to the evaluator
-        return `SELECT ${segment}::text AS segment
-          WHERE (${matches}) IS DISTINCT FROM EXISTS (SELECT 1 FROM ${this.t.segmentMember} WHERE ${key})
-             OR EXISTS (SELECT 1 FROM ${this.t.segmentStart} WHERE ${key})`;
+        // NULL is distinct from both, so whatever SQL cannot decide goes to the evaluator. The
+        // verdict (SQL's answer, NULL when it has none) is reported where no start is pending: the
+        // sweep can then write the membership in bulk, a pending start needs the per-user path
+        return `SELECT ${segment}::text AS segment, s.matches AS verdict, s.member, s.pending
+          FROM (SELECT (${matches}) AS matches,
+            EXISTS (SELECT 1 FROM ${this.t.segmentMember} WHERE ${key}) AS member,
+            EXISTS (SELECT 1 FROM ${this.t.segmentStart} WHERE ${key}) AS pending) s
+          WHERE s.matches IS DISTINCT FROM s.member OR s.pending`;
       });
       const boundWindow = bind(windowSize);
       const cursorFilter = cursor === undefined ? '' : ` AND user_id > ${bind(cursor)}::text`;
@@ -444,7 +459,9 @@ export class PostgresJourneyStore implements JourneyStore {
            LIMIT ${boundWindow}::int
          ),
          matched AS (
-           SELECT u.user_id, json_agg(c.segment) AS segments
+           SELECT u.user_id, json_agg(c.segment) AS segments,
+             coalesce(json_object_agg(c.segment, c.verdict) FILTER (WHERE NOT c.pending), '{}') AS verdicts,
+             coalesce(json_agg(c.segment) FILTER (WHERE NOT c.pending AND c.member), '[]') AS members
            FROM u
            LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
            CROSS JOIN LATERAL (${branches.join('\n UNION ALL ')}) c
@@ -456,7 +473,7 @@ export class PostgresJourneyStore implements JourneyStore {
            (SELECT count(*)::int FROM u) AS scanned,
            (SELECT user_id FROM u ORDER BY user_id DESC LIMIT 1) AS last_scanned,
            coalesce(
-             (SELECT json_agg(json_build_object('userId', user_id, 'segments', segments) ORDER BY user_id) FROM matched),
+             (SELECT json_agg(json_build_object('userId', user_id, 'segments', segments, 'verdicts', verdicts, 'members', members) ORDER BY user_id) FROM matched),
              '[]'::json
            ) AS rows`,
         params
@@ -1434,6 +1451,52 @@ export class PostgresJourneyStore implements JourneyStore {
            SELECT $1, $2, $3, ${TS('$4')} ${this.notErased('$3')}
            ON CONFLICT DO NOTHING`,
           [segment, workflow, userId, ts]
+        );
+      }
+    });
+  }
+
+  async applySegmentVerdicts(
+    verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },
+    ts: number
+  ): Promise<void> {
+    const { enter, leave } = verdicts;
+    if (enter.length === 0 && leave.length === 0) return;
+    const users = [...new Set([...enter, ...leave].map((v) => v.userId))].sort();
+    const rows = (list: readonly SegmentVerdict[]) =>
+      JSON.stringify(list.map(({ segment, userId }) => ({ segment, user_id: userId })));
+    const set = (param: string) =>
+      `jsonb_to_recordset(${param}::text::jsonb) AS v(segment text, user_id text)`;
+    await this.sql.transaction(async (tx) => {
+      // The per-user protocol (user-lock.ts) for every user of the page, in one statement: always
+      // taken in the same order, so two of these cannot deadlock, and one-user writers hold only
+      // their own. Locked before anything about them is read, as lockUser is.
+      await beginReadCommitted(tx);
+      await tx.query(
+        `SELECT count(pg_advisory_xact_lock(hashtext($1), hashtext(u)))
+         FROM (SELECT u FROM jsonb_array_elements_text($2::text::jsonb) u ORDER BY u) o`,
+        [this.schema, JSON.stringify(users)]
+      );
+      if (enter.length > 0) {
+        // addSegmentMember with no start owed: a member already, or erased, writes nothing
+        await tx.query(
+          `INSERT INTO ${this.t.segmentMember} (segment, user_id, ts)
+           SELECT v.segment, v.user_id, ${TS('$2')} FROM ${set('$1')}
+           WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} e WHERE e.user_id = v.user_id)
+           ON CONFLICT DO NOTHING`,
+          [rows(enter), ts]
+        );
+      }
+      if (leave.length > 0) {
+        await tx.query(
+          `DELETE FROM ${this.t.segmentStart} s USING ${set('$1')}
+           WHERE s.segment = v.segment AND s.user_id = v.user_id`,
+          [rows(leave)]
+        );
+        await tx.query(
+          `DELETE FROM ${this.t.segmentMember} m USING ${set('$1')}
+           WHERE m.segment = v.segment AND m.user_id = v.user_id`,
+          [rows(leave)]
         );
       }
     });

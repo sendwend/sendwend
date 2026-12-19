@@ -8,6 +8,7 @@ import { handleRequest } from '../src/host/http';
 import {
   LOST_INSTANCE_AFTER_MS,
   LOST_START_AFTER_MS,
+  SWEEP_CONCURRENCY,
   deployBundle,
   failLostInstances,
   failLostStarts,
@@ -993,6 +994,133 @@ describe('the sweep walks users page by page', () => {
     await expect(sweepSegmentsPaged(env, store, { after: 'u0001', limit: 2 })).rejects.toThrow(
       /did not advance/
     );
+  });
+});
+
+describe('the sweep writes what it can settle a page at a time', () => {
+  /** The store, with the calls of each method counted. */
+  function counting(store: JourneyStore, hide: string[] = []) {
+    const calls = new Map<string, number>();
+    const counted = new Proxy(store, {
+      get(target, property, receiver) {
+        if (typeof property === 'string' && hide.includes(property)) return undefined;
+        const value: unknown = Reflect.get(target, property, receiver);
+        if (typeof value !== 'function' || typeof property !== 'string') return value;
+        return (...args: unknown[]) => {
+          calls.set(property, (calls.get(property) ?? 0) + 1);
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    return { store: counted, calls };
+  }
+
+  /** A segment SQL cannot decide (a comparison across types), still being seeded. */
+  async function undecidedSegment() {
+    await database.pg.query(
+      `INSERT INTO workflow.segment (id, condition, hash, seeding_since)
+       VALUES ('score_text', $1::jsonb, 'h-score-text', now())`,
+      [JSON.stringify({ type: 'property', path: 'score', op: 'gt', value: '50' })]
+    );
+    await database.pg.query(
+      `INSERT INTO workflow.profile (user_id, props)
+       SELECT 'u' || lpad(i::text, 4, '0'),
+         jsonb_build_object('score', case when i % 3 = 0 then to_jsonb(i) else to_jsonb(i::text) end)
+       FROM generate_series(0, $1 - 1) AS i`,
+      [120]
+    );
+  }
+
+  const members = async (segment: string) =>
+    (
+      await database.client.query<{ user_id: string }>(
+        `SELECT user_id FROM workflow.segment_member WHERE segment = $1 ORDER BY user_id`,
+        [segment]
+      )
+    ).map((row) => row.user_id);
+
+  test('a new segment is seeded without a transaction per user, and starts nothing', async () => {
+    const { env, store: base, journey } = setup();
+    await deployBundle(env, bundle(), base);
+    await profiles(1200);
+    const { store, calls } = counting(base);
+
+    const result = await sweepSegments(env, store);
+
+    expect(result.finished).toBe(true);
+    expect(await rows('segment_member', "segment = 'inactive_30d'")).toBe(1200);
+    expect(calls.get('addSegmentMember') ?? 0).toBe(0);
+    expect(calls.get('applySegmentVerdicts')).toBeGreaterThanOrEqual(3);
+    // Seeding: whoever matched was in the segment already, for all anyone can tell
+    expect(journey.created).toEqual([]);
+  }, 60_000);
+
+  test('what SQL cannot decide, the evaluator does, with the same result as user by user', async () => {
+    const { env } = setup();
+    await undecidedSegment();
+    const perUser = counting(database.store, ['applySegmentVerdicts', 'getProfiles']);
+    await sweepSegments(env, perUser.store);
+    const expected = await members('score_text');
+    expect(perUser.calls.get('addSegmentMember')).toBe(expected.length);
+    expect(expected.length).toBeGreaterThan(0);
+
+    await database.pg.query('DELETE FROM workflow.segment_member');
+    await database.pg.query(`UPDATE workflow.segment SET seeding_since = now()`);
+    const paged = counting(database.store);
+    await sweepSegments(env, paged.store);
+    expect(await members('score_text')).toEqual(expected);
+    expect(paged.calls.get('addSegmentMember') ?? 0).toBe(0);
+    // The profiles came in one read for the page, not one per user
+    expect(paged.calls.get('getProfile') ?? 0).toBe(0);
+    expect(paged.calls.get('getProfiles')).toBe(1);
+  });
+
+  test('past its deadline a page stops after the users in flight, and the pass resumes there', async () => {
+    const { env, store } = setup();
+    await undecidedSegment();
+    // The pass never cut, for reference
+    await sweepSegmentsPaged(env, store, {});
+    const all = await members('score_text');
+    await database.pg.query('DELETE FROM workflow.segment_member');
+
+    const cut = await sweepSegmentsPaged(env, store, { deadline: Date.now() - 1 });
+    expect(cut.more).toBe(true);
+    expect(cut.evaluated).toBeGreaterThanOrEqual(SWEEP_CONCURRENCY);
+    expect(cut.evaluated).toBeLessThan(120);
+    const upTo = cut.lastUserId ?? '';
+    // Everyone up to where it stopped is settled; past it, only what SQL decided on its own
+    expect((await members('score_text')).filter((id) => id <= upTo)).toEqual(
+      all.filter((id) => id <= upTo)
+    );
+
+    const rest = await sweepSegmentsPaged(env, store, { after: cut.lastUserId });
+    expect(rest.more).toBe(false);
+    expect(await members('score_text')).toEqual(all);
+  });
+
+  test('a bulk entry is refused for an erased user, and a bulk leave drops what was owed', async () => {
+    const { store } = setup();
+    await store.mergeProfile('u1', {});
+    await store.mergeProfile('u2', {});
+    await store.requestErasure('u2', 1);
+    await store.applySegmentVerdicts?.(
+      {
+        enter: [
+          { segment: 's', userId: 'u1' },
+          { segment: 's', userId: 'u2' },
+        ],
+        leave: [],
+      },
+      1
+    );
+    expect(await store.isSegmentMember('s', 'u1')).toBe(true);
+    expect(await store.isSegmentMember('s', 'u2')).toBe(false);
+
+    await store.addSegmentMember('t', 'u1', 1, ['welcome']);
+    await store.applySegmentVerdicts?.({ enter: [], leave: [{ segment: 't', userId: 'u1' }] }, 2);
+    expect(await store.isSegmentMember('t', 'u1')).toBe(false);
+    expect(await store.pendingSegmentStarts('t', 'u1')).toEqual([]);
+    expect(await store.isSegmentMember('s', 'u1')).toBe(true);
   });
 });
 
