@@ -190,12 +190,14 @@ function Entry({ item, last }: { item: TimelineItem; last: boolean }) {
         {open && (
           <dl
             id={id}
-            className="-mx-2 mt-1 mb-2 divide-y divide-gray-200/70 rounded-lg bg-gray-50 text-xs dark:divide-gray-800 dark:bg-gray-900"
+            className="-mx-2 mt-1 mb-2 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 divide-y divide-gray-200/70 rounded-lg bg-gray-50 text-xs dark:divide-gray-800 dark:bg-gray-900"
           >
             {rows.map(([key, value]) => (
-              <div key={key} className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-3 px-2 py-1.5">
-                <dt className="text-secondary">{key}</dt>
-                <dd className="font-mono wrap-anywhere">{value}</dd>
+              <div key={key} className="col-span-2 grid grid-cols-subgrid px-2 py-1.5">
+                <dt className="whitespace-nowrap text-secondary">{key}</dt>
+                <dd className="truncate font-mono" title={value}>
+                  {value}
+                </dd>
               </div>
             ))}
           </dl>

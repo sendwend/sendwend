@@ -21,6 +21,7 @@ export default {
     close: 'Close',
     previous: 'Previous',
     next: 'Next',
+    loadMore: 'Load more',
   },
   home: {
     failed: 'Could not load the totals.',
