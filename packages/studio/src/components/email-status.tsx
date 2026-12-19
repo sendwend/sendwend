@@ -49,5 +49,9 @@ export function ProfileConflictBadge({ subscription }: { subscription: EmailSubs
  * to show it is the status badge instead.
  */
 export function otherOptOuts(optedOut: readonly string[], status: EmailSubscription | undefined) {
-  return status === undefined ? [...optedOut] : optedOut.filter((entry) => entry !== 'email');
+  // Only an unsubscribed person has the channel-wide row, and it is listed once; any other
+  // `email` entry is a topic of that name, which stays.
+  if (status?.status !== 'unsubscribed') return [...optedOut];
+  const index = optedOut.indexOf('email');
+  return index === -1 ? [...optedOut] : optedOut.filter((_, i) => i !== index);
 }

@@ -266,3 +266,14 @@ describe('the person page', () => {
 });
 
 vi.setConfig({ testTimeout: 15_000 });
+
+describe('otherOptOuts keeps a topic named email', () => {
+  test('a topic called email stays unless the channel-wide row is the one shown as status', async () => {
+    const { otherOptOuts } = await import('../src/components/email-status');
+    const unknown = { status: 'unknown' } as Parameters<typeof otherOptOuts>[1];
+    const unsubscribed = { status: 'unsubscribed' } as Parameters<typeof otherOptOuts>[1];
+    expect(otherOptOuts(['email', 'newsletter'], unknown)).toEqual(['email', 'newsletter']);
+    expect(otherOptOuts(['email', 'email'], unsubscribed)).toEqual(['email']);
+    expect(otherOptOuts(['email'], unsubscribed)).toEqual([]);
+  });
+});
