@@ -23,7 +23,6 @@ import {
   user,
   workflow,
 } from '../src/index';
-import { JourneyFactSource } from '../src/store/facts';
 import { UserErasedError } from '../src/store/index';
 import { PostgresJourneyStore, uuidv7 } from '../src/store/postgres';
 import { TABLES, renderDrizzleSchema, renderPostgresDdl } from '../src/store/tables';
@@ -143,7 +142,9 @@ describe('deploy', () => {
     expect(await store.listSegmentTriggers()).toMatchObject([
       { workflow: 'pro_nudge', segment: 'pro' },
     ]);
-    expect(await store.getSegmentCondition('purchased')).toMatchObject({ type: 'performed' });
+    expect((await store.segments.definitions()).get('purchased')).toMatchObject({
+      type: 'performed',
+    });
     const ir = await store.getWorkflowIR(welcomeFlow.toIR().contentHash);
     expect(ir?.id).toBe('welcome');
     expect(await store.getWorkflowIR('nope')).toBeUndefined();
@@ -319,9 +320,6 @@ describe('ingest', () => {
     );
     expect(typed.rows).toEqual([{ t: 'object' }]);
     expect(await store.countEvents('u1', 'purchase', { sinceMs: 2_000 })).toBe(1);
-    expect(
-      await store.pageEventPayloads('u1', 'purchase', { sinceMs: 2_000 }, { limit: 10 })
-    ).toEqual({ payloads: [{ value: 50 }] });
   });
 
   test('countEvents with atLeast stops counting at the threshold', async () => {
@@ -340,30 +338,6 @@ describe('ingest', () => {
     // Below the threshold the count is exact
     expect(await store.countEvents('u1', 'login', undefined, 9)).toBe(5);
   });
-
-  test('pageEventPayloads pages oldest first and keeps rows that share a timestamp', async () => {
-    const { store } = setup();
-    // Three events in the same millisecond: the (ts, id) keyset must neither repeat nor skip them
-    for (const [i, ts] of [1_000, 2_000, 2_000, 2_000, 3_000].entries()) {
-      await store.insertEvent({ id: `e${i}`, userId: 'u1', event: 'view', ts, payload: { n: i } });
-    }
-    const seen: unknown[] = [];
-    let after: Awaited<ReturnType<typeof store.pageEventPayloads>>['next'];
-    let pages = 0;
-    do {
-      const page = await store.pageEventPayloads('u1', 'view', undefined, { limit: 2, after });
-      seen.push(...page.payloads);
-      after = page.next;
-      pages += 1;
-    } while (after !== undefined);
-    // Oldest first; ties within one timestamp come in id order, so compare them as a set
-    const ns = seen.map((payload) => (payload as { n: number }).n);
-    expect(ns).toHaveLength(5);
-    expect(ns[0]).toBe(0);
-    expect(ns[4]).toBe(4);
-    expect([...ns].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4]);
-    expect(pages).toBe(3);
-  });
 });
 
 describe('identify', () => {
@@ -371,7 +345,6 @@ describe('identify', () => {
     const { env, journey, store } = setup();
     await deployBundle(env, bundle(), store);
     await seeded(store);
-    const facts = new JourneyFactSource(store, 'u1');
 
     const first = await identifyUser(env, 'u1', { email: 'a@example.com' }, store);
     expect(first.started).toEqual([]);
@@ -384,7 +357,7 @@ describe('identify', () => {
 
     const third = await identifyUser(env, 'u1', { plan: null }, store);
     expect(third.props).toEqual({ email: 'a@example.com' });
-    expect(await facts.getProperty('plan')).toBeUndefined();
+    expect(await store.getProfile('u1')).toEqual({ email: 'a@example.com' });
     expect(await isMember('pro', 'u1')).toBe(false);
   });
 });
@@ -446,9 +419,6 @@ describe('devices', () => {
     await registerDevice(env, { userId: 'u2', token: 'a', platform: 'ios' }, store);
     expect(await store.listDevices('u1')).toEqual([{ token: 'b', platform: 'android' }]);
     expect(await store.listDevices('u2')).toEqual([{ token: 'a', platform: 'ios' }]);
-    expect(await new JourneyFactSource(store, 'u2').listDevices()).toEqual([
-      { token: 'a', platform: 'ios' },
-    ]);
   });
 
   test('removing a token forgets it and reports its owner', async () => {

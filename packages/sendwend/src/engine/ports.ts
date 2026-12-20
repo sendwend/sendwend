@@ -1,3 +1,4 @@
+import type { JourneyBounds } from '../condition/compile';
 import type { ChannelIR, ConditionIR, ScalarIR } from '../ir';
 
 /**
@@ -84,23 +85,23 @@ export interface PushDevice {
   platform: string;
 }
 
-/** Facts from a single user's point of view: the read interface condition evaluation uses (the store-backed and in-memory sources share one evaluator). */
+/** What a journey's condition is asked with: the time, its event bounds, the trigger payload. */
+export interface HoldsOptions extends JourneyBounds {
+  now: number;
+  triggerPayload?: unknown;
+}
+
 export interface FactSource {
   /**
-   * How many times an event occurred. `sinceMs` bounds the window (within /
-   * anchoring); `where` is a payload-only condition tree — count only events
-   * whose payload matches (evaluate with matchesWhere from engine/condition).
-   * `atLeast` is the threshold the caller compares against: an implementation
-   * may stop counting there and return any number ≥ it, or ignore it and count
-   * them all.
+   * Whether a condition holds for the user now: one SQL statement (condition/holds.ts), the
+   * only evaluator. `bounds` narrow which events a `performed` counts (a goal from entry, a wait
+   * from when it began); `triggerPayload` is what a `trigger_payload` condition reads.
    */
-  countEvents(
-    event: string,
-    opts?: { sinceMs?: number; untilMs?: number; where?: ConditionIR; atLeast?: number }
-  ): Promise<number>;
+  holds(condition: ConditionIR, options: HoldsOptions): Promise<boolean>;
+  /** The deployed segments' conditions: what a wait on one subscribes to. */
+  segments(): Promise<ReadonlyMap<string, ConditionIR>>;
+  /** A profile property, for a message prop or a recipient address: a scalar, or absent. */
   getProperty(path: string): Promise<ScalarIR | undefined>;
-  /** Resolve a segment definition by id (stored with the bundle at deploy time). */
-  getSegmentCondition(name: string): Promise<ConditionIR | undefined>;
   /** The user's push devices, most recently registered first (empty when the user registered none). */
   listDevices(): Promise<PushDevice[]>;
   /**

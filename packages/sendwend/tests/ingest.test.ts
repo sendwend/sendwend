@@ -171,7 +171,7 @@ describe('deployBundle', () => {
     expect(await store.listSegmentTriggers()).toEqual([
       expect.objectContaining({ workflow: 'reengagement', segment: 'inactive_30d' }),
     ]);
-    expect(await store.listSegments()).toHaveLength(allSegments.length);
+    expect((await store.segments.definitions()).size).toBe(allSegments.length);
     expect(await rows('ir')).toBe(2);
     expect(result.unrouted).toEqual([]);
   });

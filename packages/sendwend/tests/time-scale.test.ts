@@ -3,6 +3,7 @@ import { scaleDurations, scaleSegmentWindows } from '../src/engine/time-scale';
 import { event, not, performed, trigger, workflow } from '../src/index';
 import type { ConditionIR } from '../src/ir';
 import { plainEmail } from './fixtures';
+import { pgliteDatabase } from './pglite';
 
 interface Event {
   login: { method: string };
@@ -101,39 +102,27 @@ describe('scaleSegmentWindows', () => {
     event: 'login',
     within: { value: '7 days', ms: 604_800_000 },
   };
+  const engine = { scaled: (factor: number) => ({ factor }) };
   const store = {
-    calls: 0,
-    async getSegmentCondition(name: string) {
-      this.calls += 1;
-      return name === 'inactive' ? condition : undefined;
-    },
-    async listSegments() {
-      return [{ id: 'inactive', condition: { type: 'not', condition } satisfies ConditionIR }];
-    },
+    segments: engine,
     async findTriggers(event: string) {
       return [{ workflow: event, hash: 'h', where: null, filter: condition, visitors: false }];
     },
     other() {
-      return this.calls;
+      return 2;
     },
   };
 
-  test('segment definitions come back scaled; everything else is the store itself', async () => {
+  test('the segment engine is the scaled one; everything else is the store itself', () => {
     const scaled = scaleSegmentWindows(store, 3600);
-    expect(await scaled.getSegmentCondition('inactive')).toEqual({
-      ...condition,
-      within: { value: '7 days', ms: 168_000 },
-    });
-    expect(await scaled.getSegmentCondition('missing')).toBeUndefined();
+    expect(scaled.segments).toEqual({ factor: 3600 });
     expect(scaled.other()).toBe(2);
+    expect(store.segments).toBe(engine);
   });
 
-  test('the sweep and trigger routing read scaled conditions; the store keeps its own', async () => {
+  test('trigger routing reads scaled conditions; the store keeps its own', async () => {
     const scaled = scaleSegmentWindows(store, 3600);
     const window = { value: '7 days', ms: 168_000 };
-    expect(await scaled.listSegments()).toEqual([
-      { id: 'inactive', condition: { type: 'not', condition: { ...condition, within: window } } },
-    ]);
     expect(await scaled.findTriggers('login')).toEqual([
       {
         workflow: 'login',
@@ -143,11 +132,43 @@ describe('scaleSegmentWindows', () => {
         visitors: false,
       },
     ]);
-    // The wrapped store is untouched: its own reads still see the written window
-    expect((await store.listSegments())[0]?.condition).toEqual({ type: 'not', condition });
     expect((await store.findTriggers('login'))[0]?.filter).toBe(condition);
     expect(condition.within).toEqual({ value: '7 days', ms: 604_800_000 });
   });
+
+  test('on a store: segments and the conditions naming them read the scaled windows', async () => {
+    const database = await pgliteDatabase();
+    try {
+      await database.pg.query(
+        `INSERT INTO workflow.segment (id, condition, hash) VALUES ('active', $1, 'h')`,
+        [JSON.stringify(condition)]
+      );
+      const now = Date.now();
+      await database.store.insertEvent({
+        id: 'e1',
+        userId: 'u1',
+        event: 'login',
+        ts: now - 600_000,
+        payload: {},
+      });
+      const scaled = scaleSegmentWindows(database.store, 3600);
+      expect((await scaled.segments.definitions()).get('active')).toEqual({
+        ...condition,
+        within: { value: '7 days', ms: 168_000 },
+      });
+      expect((await database.store.segments.definitions()).get('active')).toEqual(condition);
+      const question = {
+        subject: 'u1',
+        now,
+        condition: { type: 'segment', segment: 'active' } satisfies ConditionIR,
+      };
+      // Ten minutes ago is inside 7 days, and outside 7 days / 3600 (168 s)
+      expect(await database.store.conditionHolds(question)).toBe(true);
+      expect(await scaled.conditionHolds(question)).toBe(false);
+    } finally {
+      await database.close();
+    }
+  }, 30_000);
 
   test('a factor of 1 hands back the store unwrapped', () => {
     expect(scaleSegmentWindows(store, 1)).toBe(store);

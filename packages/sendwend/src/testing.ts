@@ -1,10 +1,11 @@
+import { embeddedHolds } from './condition/embedded';
 import { type JourneyConfig, compileConfig } from './config';
 import { type Contract, ContractValidationError, checkEvent } from './contract';
 import { type Duration, durationIR } from './dsl/base';
 import type { EventRef } from './dsl/refs';
 import { RegistryActionInvoker } from './engine/actions';
 import { hashToBucket } from './engine/bucket';
-import { DEVICES_UPDATED_EVENT, matchesWhere, profileUpdatedEvent } from './engine/condition';
+import { DEVICES_UPDATED_EVENT, profileUpdatedEvent } from './engine/condition';
 import { runJourney } from './engine/interpreter';
 import type {
   EngineStep,
@@ -419,24 +420,19 @@ export function createSimulator<C extends Contract | undefined = Contract | unde
     };
 
     const facts: FactSource = {
-      async countEvents(event, opts) {
-        let count = 0;
-        for (const item of events) {
-          if (item.event !== event) continue;
-          if (opts?.sinceMs !== undefined && item.ts < opts.sinceMs) continue;
-          if (opts?.untilMs !== undefined && item.ts > opts.untilMs) continue;
-          if (opts?.where !== undefined && !matchesWhere(item.payload, opts.where)) continue;
-          count++;
-          if (opts?.atLeast !== undefined && count >= opts.atLeast) return count;
-        }
-        return count;
+      async holds(condition, options) {
+        return embeddedHolds(
+          { userId, events, profile, devices, suppressions },
+          { ...options, subject: userId, condition },
+          segments
+        );
+      },
+      async segments() {
+        return segments;
       },
       async getProperty(path) {
         if (path === 'userId') return userId;
         return profile[path];
-      },
-      async getSegmentCondition(name) {
-        return segments.get(name);
       },
       async listDevices() {
         return [...devices];

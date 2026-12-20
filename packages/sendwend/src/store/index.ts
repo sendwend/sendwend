@@ -226,6 +226,7 @@ export interface StoreLease {
   close?: () => Promise<void>;
 }
 
+import type { HoldsQuestion } from '../condition/holds';
 import type { ErasureState } from './erasure';
 import type { OwedStart, SegmentChanges, TransitionResult } from './segments';
 
@@ -316,16 +317,6 @@ export interface Engagement {
 export interface EventWindow {
   sinceMs?: number;
   untilMs?: number;
-}
-
-/**
- * Where a page of events ended: the last row's timestamp and id, the keyset `(ts, id)` the next
- * page starts after. Opaque to callers; `ts` is the store's own rendering of the timestamp, so a
- * round trip loses no precision.
- */
-export interface EventCursor {
-  ts: string;
-  id: string;
 }
 
 export interface JourneyReporting {
@@ -447,13 +438,9 @@ export interface DueDateTrigger {
   entered: number;
 }
 
-/**
- * A user a date trigger's fan-out has to look at. `certain` when SQL alone decided the filter
- * holds; otherwise the evaluator journeys run on decides.
- */
+/** A user a date trigger's fan-out starts: known, not a visitor, and the filter holds. */
 export interface DateCandidate {
   userId: string;
-  certain: boolean;
 }
 
 /**
@@ -479,6 +466,10 @@ export interface SegmentStore {
   deferStart(start: Pick<OwedStart, 'occurrence' | 'workflow'>, now: number): Promise<void>;
   /** Whether a seeding is under way or a pair is due. */
   pending(now: number): Promise<boolean>;
+  /** The deployed segments' conditions. */
+  definitions(): Promise<ReadonlyMap<string, ConditionIR>>;
+  /** The same engine with every segment's windows divided by `factor` (fast-forward). */
+  scaled(factor: number): SegmentStore;
 }
 
 export interface JourneyStore {
@@ -590,18 +581,6 @@ export interface JourneyStore {
     window?: EventWindow,
     atLeast?: number
   ): Promise<number>;
-  /**
-   * One page of those occurrences' payloads, oldest first — the caller filters them with the
-   * shared evaluator and pages on with `next` only while it still needs matches, so a `where`
-   * never loads a user's whole history at once. `next` is absent on the last page.
-   */
-  pageEventPayloads(
-    userId: string,
-    event: string,
-    window: EventWindow | undefined,
-    page: { limit: number; after?: EventCursor | undefined }
-  ): Promise<{ payloads: Record<string, unknown>[]; next?: EventCursor | undefined }>;
-
   /* -------------------------------- visitors --------------------------------- */
   /** The user a visitor became, if they did. */
   linkedUser(visitorId: string): Promise<string | undefined>;
@@ -649,10 +628,16 @@ export interface JourneyStore {
    */
   unbindDevice(token: string): Promise<string | undefined>;
 
+  /* --------------------------------- conditions ------------------------------- */
+  /**
+   * Whether a condition holds for a subject now, in one statement (condition/holds.ts): a
+   * journey's branch, wait, goal or exit, a trigger's gate, a date trigger's filter. A segment
+   * it names is read as deployed. Throws `ConditionCompileError` on a condition the compiler
+   * refuses (an unknown or cyclic segment).
+   */
+  conditionHolds(question: HoldsQuestion): Promise<boolean>;
+
   /* ---------------------------- deployed definitions -------------------------- */
-  getSegmentCondition(id: string): Promise<ConditionIR | undefined>;
-  /** Every deployed segment with its definition: what the segment sweep evaluates. */
-  listSegments(): Promise<{ id: string; condition: ConditionIR }[]>;
   findTriggers(event: string): Promise<TriggerRoute[]>;
   listSegmentTriggers(): Promise<SegmentTriggerRoute[]>;
   /** Date triggers at or past their time (`at <= now`) with a fan-out still to finish, earliest first. */
@@ -772,7 +757,6 @@ export interface JourneyStore {
   unsubscribe(handle: string): Promise<void>;
 }
 
-export { JourneyFactSource } from './facts';
 export { PostgresJourneyStore } from './postgres';
 export { PostgresReporting } from './postgres-reporting';
 export {
@@ -785,3 +769,4 @@ export {
 } from './tables';
 export type { PostgresJourneyStoreOptions, SqlClientLike } from './postgres';
 export type { OwedStart, SegmentChanges, TransitionResult } from './segments';
+export type { HoldsQuestion } from '../condition/holds';

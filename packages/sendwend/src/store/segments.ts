@@ -3,6 +3,7 @@ import {
   ConditionCompileError,
   compileCondition,
 } from '../condition/compile';
+import { scaleCondition } from '../engine/time-scale';
 import { ConditionIR } from '../ir';
 import { visitorSubject } from './identity';
 import type { SqlClientLike } from './sql';
@@ -71,6 +72,8 @@ export const SEGMENT_BATCH = 128;
 
 interface Program {
   fingerprint: string;
+  /** Every deployed segment's condition, for a condition that names one. */
+  definitions: ReadonlyMap<string, ConditionIR>;
   ids: string[];
   /** Segments by what they read. */
   byEvent: Map<string, string[]>;
@@ -100,24 +103,32 @@ export class SegmentEngine {
   constructor(
     private readonly sql: SqlClientLike,
     private readonly t: Record<TableKey, string>,
-    private readonly schema: string
+    private readonly schema: string,
+    /** Fast-forward: every window of every segment divided by this (engine/time-scale.ts). */
+    private readonly scale = 1
   ) {}
+
+  /** The same engine with its segments' windows scaled by `factor`: what fast-forward runs. */
+  scaled(factor: number): SegmentEngine {
+    if (!(factor > 0) || factor === 1) return this;
+    return new SegmentEngine(this.sql, this.t, this.schema, factor);
+  }
 
   /** The deployed segments, compiled. One query; compiled again only when a deploy changed them. */
   private async program(sql: SqlClientLike = this.sql): Promise<Program> {
     const rows = await sql.query<{ id: string; hash: string; condition: unknown }>(
       `SELECT id, hash, condition FROM ${this.t.segment} ORDER BY id`
     );
-    const fingerprint = `${this.schema}\u0000${rows.map((row) => `${row.id}\u0000${row.hash}`).join('\u0000')}`;
+    const fingerprint = `${this.schema}\u0000${String(this.scale)}\u0000${rows.map((row) => `${row.id}\u0000${row.hash}`).join('\u0000')}`;
     const cached = programs.get(fingerprint);
     if (cached !== undefined) return cached;
     const definitions = new Map(
-      rows.map((row) => [
-        row.id,
-        ConditionIR.parse(
+      rows.map((row) => {
+        const condition = ConditionIR.parse(
           typeof row.condition === 'string' ? JSON.parse(row.condition) : row.condition
-        ),
-      ])
+        );
+        return [row.id, this.scale === 1 ? condition : scaleCondition(condition, this.scale)];
+      })
     );
     const program = this.compile(fingerprint, definitions);
     if (programs.size > 32) programs.clear();
@@ -135,6 +146,7 @@ export class SegmentEngine {
     const compiled: { id: string; key: string; condition: CompiledCondition }[] = [];
     const program: Omit<Program, 'statement' | 'params'> = {
       fingerprint,
+      definitions,
       ids: [],
       byEvent: new Map(),
       byProperty: new Map(),
@@ -268,6 +280,11 @@ export class SegmentEngine {
       entered: Number(row?.entered ?? 0),
       left: Number(row?.left ?? 0),
     };
+  }
+
+  /** The deployed segments' conditions, as of the last deploy. */
+  async definitions(): Promise<ReadonlyMap<string, ConditionIR>> {
+    return (await this.program()).definitions;
   }
 
   /** The segments a write can move, for one user: what it changed, and everything if they are new. */

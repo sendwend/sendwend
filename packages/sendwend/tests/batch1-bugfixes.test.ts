@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { ApnsProviderToken, ApnsPushSender } from '../src/apns';
 import { defineConfig } from '../src/config';
 import { compileBundle, event, performed, segment, trigger, workflow } from '../src/dsl';
-import { matchesWhere } from '../src/engine/condition';
+import { payloadScalar } from '../src/engine/condition';
 import { runJourney } from '../src/engine/interpreter';
 import { authorized, bearerMatches } from '../src/host/auth';
 import { handleRequest, serve } from '../src/host/http';
@@ -13,6 +13,7 @@ import { TABLES, renderPostgresDdl } from '../src/store/tables';
 import { createSimulator } from '../src/testing';
 import { VapidSigner, WebPushSender, generateVapidKeys } from '../src/webpush';
 import { FakeJourney } from './fake-cloudflare';
+import { MemoryFacts } from './memory-facts';
 import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
 
 let database: PgliteDatabase;
@@ -394,7 +395,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
       now: 200,
       limit: 10,
     });
-    expect(dateCandidates).toEqual([{ userId: 'device-only-user', certain: true }]);
+    expect(dateCandidates).toEqual([{ userId: 'device-only-user' }]);
 
     // Orphaned segment_start rows are cleaned on swapRoutes when segment trigger is removed
     const e = event<{ x: Record<string, never> }>();
@@ -477,10 +478,10 @@ describe('B3: engine, SQL & schema index fixes', () => {
   });
 
   test('B3g: valueAtPath blocks prototype traversal', async () => {
-    expect(matchesWhere({}, { type: 'payload', path: 'toString', op: 'exists' })).toBe(false);
-    expect(matchesWhere({}, { type: 'payload', path: 'constructor', op: 'exists' })).toBe(false);
-    expect(matchesWhere({}, { type: 'payload', path: '__proto__', op: 'exists' })).toBe(false);
-    expect(matchesWhere({ a: 1 }, { type: 'payload', path: 'a', op: 'eq', value: 1 })).toBe(true);
+    expect(payloadScalar({}, 'toString')).toBeUndefined();
+    expect(payloadScalar({}, 'constructor')).toBeUndefined();
+    expect(payloadScalar({}, '__proto__')).toBeUndefined();
+    expect(payloadScalar({ a: { b: 1 } }, 'a.b')).toBe(1);
   });
 
   // Also ensure runJourney directly honors B3e without simulator wrapper
@@ -492,7 +493,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
       trigger: trigger.event(e.s),
       goal: { condition: performed(e.b), within: '1 hour', exitOnMatch: false },
     }).toIR();
-    let buyHappened = false;
+    const facts = new MemoryFacts('u1');
     const now = Date.now();
     const outcome = await runJourney(ir, {
       userId: 'u1',
@@ -504,16 +505,11 @@ describe('B3: engine, SQL & schema index fixes', () => {
         subscribe: async () => {},
         unsubscribe: async () => {},
         waitForWake: async () => {
-          buyHappened = true;
+          facts.events.push({ name: 'b', ts: Date.now() });
           return 'event';
         },
       },
-      facts: {
-        countEvents: async (ev) => (ev === 'b' && buyHappened ? 1 : 0),
-        getProperty: async () => undefined,
-        getSegmentCondition: async () => undefined,
-        listDevices: async () => [],
-      },
+      facts,
       messages: { send: async () => {} },
       events: { emit: async () => {} },
     });

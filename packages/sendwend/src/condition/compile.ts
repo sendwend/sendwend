@@ -80,10 +80,23 @@ export interface CompileContext {
   now: string;
   /** The journey's trigger payload as jsonb, where a `trigger_payload` condition may read it. */
   triggerPayload?: string | undefined;
+  /**
+   * A journey's limits on which events a `performed` counts, epoch ms: from `sinceMs` (a goal
+   * counts from entry, a wait from when it began) to `untilMs` (a goal's attribution window),
+   * both included, and for an event named `after.event` only those strictly later than
+   * `after.ms` (the event that started the journey is not its own conversion).
+   */
+  bounds?: JourneyBounds | undefined;
   /** Every deployed segment, for `segment(...)` references. */
   segments: ReadonlyMap<string, ConditionIR>;
   /** Registers a parameter and returns its placeholder (`$3`). */
   bind: (value: unknown) => string;
+}
+
+export interface JourneyBounds {
+  sinceMs?: number | undefined;
+  untilMs?: number | undefined;
+  after?: { event: string; ms: number } | undefined;
 }
 
 /** What a condition reads: a write to anything else cannot change it. */
@@ -279,6 +292,11 @@ function earliest(deadlines: string[]): string {
 }
 
 const text = (bind: (value: unknown) => string, value: string) => `${bind(value)}::text`;
+/** An epoch-ms instant as a timestamptz. Refused when not finite: it would bind as null. */
+const instant = (bind: (value: unknown) => string, ms: number) => {
+  if (!Number.isFinite(ms)) throw new ConditionCompileError(`Invalid instant: ${String(ms)} ms`);
+  return `to_timestamp(${bind(ms)}::double precision / 1000)`;
+};
 const milliseconds = (bind: (value: unknown) => string, ms: number) =>
   `(${bind(ms)}::double precision * interval '1 millisecond')`;
 
@@ -316,6 +334,14 @@ function performed(
     `FROM ${context.tables.event} ev ` +
     `WHERE ev.${context.subjectColumn} = ${context.subject} AND ev.name = ${text(context.bind, condition.event)}`;
   if (window !== undefined) events += ` AND ev.ts >= ${context.now} - ${window}`;
+  const bounds = context.bounds;
+  if (bounds?.sinceMs !== undefined)
+    events += ` AND ev.ts >= ${instant(context.bind, bounds.sinceMs)}`;
+  if (bounds?.untilMs !== undefined)
+    events += ` AND ev.ts <= ${instant(context.bind, bounds.untilMs)}`;
+  if (bounds?.after !== undefined && bounds.after.event === condition.event) {
+    events += ` AND ev.ts > ${instant(context.bind, bounds.after.ms)}`;
+  }
   if (where !== undefined) events += ` AND ${where}`;
 
   // Served by the (subject, name, ts) index, stopping at the count-th row

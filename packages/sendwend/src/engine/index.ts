@@ -2,10 +2,7 @@ export { type RegisteredAction, RegistryActionInvoker } from './actions';
 export { hashToBucket, murmur3 } from './bucket';
 export {
   DEVICES_UPDATED_EVENT,
-  type EvaluateOptions,
   PROFILE_UPDATED_EVENT,
-  evaluateCondition,
-  matchesWhere,
   profileUpdatedEvent,
   relevantEvents,
 } from './condition';
@@ -18,6 +15,7 @@ export type {
   EngineStep,
   EventSink,
   FactSource,
+  HoldsOptions,
   JourneyContext,
   JourneyObserver,
   JourneyOutcome,

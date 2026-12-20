@@ -2292,7 +2292,7 @@ the next trigger the policy allows enters again.
 | Subpath                | Contents                                                                                           |
 | ---------------------- | -------------------------------------------------------------------------------------------------- |
 | `sendwend`             | The DSL, `defineContract`, `defineConfig`, `compileConfig`, `compileBundle`, `plan`, templates, IR |
-| `sendwend/engine`      | The interpreter (`runJourney`) and its ports, condition evaluation, bucketing                      |
+| `sendwend/engine`      | The interpreter (`runJourney`) and its ports, wake-up channels, bucketing                          |
 | `sendwend/cloudflare`  | `journeyWorker`, `JourneyRunner`, `handleRequest`, the ingest functions, senders, the store        |
 | `sendwend/store`       | The `JourneyStore` port, the Postgres store, `renderPostgresDdl`, `renderDrizzleSchema`            |
 | `sendwend/client`      | `JourneyClient`, the producer side of the HTTP API                                                 |
@@ -2307,11 +2307,19 @@ the next trigger the policy allows enters again.
 
 ## Testing
 
-See [TESTING.md](./TESTING.md). The interpreter runs against in-memory ports and
+See [TESTING.md](./TESTING.md). The interpreter runs against in-memory ports (with
+conditions answered on PGlite) and
 the Cloudflare adapter against fakes that dispatch on the exact SQL strings the
 real code sends, so changing a query means updating the fake, deliberately.
 
 In an app, `compileConfig(config)` makes the compiled IR snapshot-testable, and
-`runJourney` from `sendwend/engine` runs a journey against an in-memory
-host, with `registryRenderer` and `registryPushRenderer` rendering what it
-sends.
+`createSimulator` from `sendwend/testing` runs a journey on a virtual clock,
+with `registryRenderer` and `registryPushRenderer` rendering what it sends.
+
+**Conditions are answered in SQL, everywhere.** A branch, a wait, a goal, an
+exit, a trigger's `where` and `filter` and a date trigger's filter are compiled
+to one statement over the user (`conditionHolds`), the same compiler segments
+use, so there is one set of semantics and no JavaScript evaluator to drift from
+it. The simulator therefore runs its conditions on an embedded Postgres: add
+`@electric-sql/pglite` to your dev dependencies (an optional peer of
+`sendwend`). It starts on the first condition a run asks, once per process.

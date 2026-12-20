@@ -1,11 +1,6 @@
 import type { JourneyConfig } from '../config';
 import { murmur3 } from '../engine/bucket';
-import {
-  DEVICES_UPDATED_EVENT,
-  evaluateCondition,
-  matchesWhere,
-  profileUpdatedEvent,
-} from '../engine/condition';
+import { DEVICES_UPDATED_EVENT, profileUpdatedEvent } from '../engine/condition';
 import { RECIPIENT_PROPERTY } from '../engine/recipient';
 import { semanticHash } from '../hash';
 import {
@@ -16,7 +11,6 @@ import {
 } from '../inflight';
 import { BundleIR, type ReentryIR, type TriggerIR } from '../ir';
 import { isMessageId } from '../reporting/tracking';
-import { JourneyFactSource } from '../store/facts';
 import {
   type BundleVersion,
   type DateCandidate,
@@ -223,13 +217,15 @@ async function startTriggeredJourneys(
     // A visitor enters only where the workflow asked for them
     if (isVisitorSubject(input.userId) && !route.visitors) continue;
 
-    // where: the payload gate — evaluated against the incoming event first
-    if (route.where !== null && !matchesWhere(input.payload, route.where)) continue;
-
-    // filter: the profile gate
-    if (route.filter !== null) {
-      const facts = new JourneyFactSource(store, input.userId);
-      if (!(await evaluateCondition(route.filter, facts, ts))) continue;
+    // The payload gate (`where`) and the profile gate (`filter`), in one statement
+    if (route.where !== null || route.filter !== null) {
+      const passes = await store.conditionHolds({
+        subject: input.userId,
+        now: ts,
+        condition: route.filter ?? undefined,
+        where: route.where === null ? undefined : { where: route.where, payload: input.payload },
+      });
+      if (!passes) continue;
     }
 
     const { instanceId } = await startJourney(env, store, route, input.userId, ts, occurrence, {
@@ -601,13 +597,9 @@ export async function fanOutDatePage(
   const occurrence = `$date:${at}`;
   const started: string[] = [];
   let failed = false;
-  const enter = async ({ userId, certain }: DateCandidate): Promise<void> => {
+  const enter = async ({ userId }: DateCandidate): Promise<void> => {
     if (erasing.has(userId)) return;
     try {
-      if (!certain && run.filter !== undefined) {
-        const facts = new JourneyFactSource(store, userId);
-        if (!(await evaluateCondition(run.filter, facts, now))) return;
-      }
       const { instanceId } = await startJourney(env, store, run, userId, at, occurrence, {
         event: DATE_TRIGGER_EVENT,
         payload: {},

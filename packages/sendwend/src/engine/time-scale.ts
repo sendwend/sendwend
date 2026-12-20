@@ -117,37 +117,28 @@ function scale(duration: DurationIR, factor: number): DurationIR {
 }
 
 /**
- * A store whose segment definitions come back scaled by `factor` — what the journey host leases
- * in fast-forward, so a segment's windows (`performed(e.login, { within: '7 days' })`) shrink
- * with the journeys that reference it, and with the segment triggers it routes. Every read that
- * hands out a stored condition is scaled: `getSegmentCondition` (event-driven evaluation),
- * `listSegments` (the scheduled sweep, which narrows candidates in SQL and evaluates with those
- * definitions) and `findTriggers` (the profile gate an event trigger checks before it starts a
- * journey, which `scaleDurations` scales inside the journey too). Every other method is the
- * store's own.
+ * A store whose segments' windows are scaled by `factor` — what the journey host leases in
+ * fast-forward, so a segment's windows (`performed(e.login, { within: '7 days' })`) shrink with
+ * the journeys that reference it, and with the segment triggers it routes. Its segment engine
+ * compiles the deployed segments scaled (`segments`), and so does every condition that names one
+ * (`conditionHolds`); `findTriggers` hands out a trigger's profile gate scaled, which
+ * `scaleDurations` scales inside the journey too. Every other method is the store's own.
  */
-export function scaleSegmentWindows<
-  S extends { getSegmentCondition(name: string): Promise<ConditionIR | undefined> },
->(store: S, factor: number): S {
+export function scaleSegmentWindows<S extends { segments: { scaled(factor: number): unknown } }>(
+  store: S,
+  factor: number
+): S {
   if (!(factor > 0) || factor === 1) return store;
+  const segments = store.segments.scaled(factor);
   return new Proxy(store, {
-    get(target, property) {
+    get(target, property, receiver) {
+      if (property === 'segments') return segments;
       const value: unknown = Reflect.get(target, property, target);
       if (typeof value !== 'function') return value;
       switch (property) {
-        case 'getSegmentCondition':
-          return async (name: string) => {
-            const condition = await target.getSegmentCondition(name);
-            return condition === undefined ? undefined : scaleCondition(condition, factor);
-          };
-        case 'listSegments':
-          return async () => {
-            const segments = (await value.call(target)) as { id: string; condition: ConditionIR }[];
-            return segments.map(({ id, condition }) => ({
-              id,
-              condition: scaleCondition(condition, factor),
-            }));
-          };
+        // Reads `this.segments`: through the proxy, the scaled engine
+        case 'conditionHolds':
+          return value.bind(receiver);
         case 'findTriggers':
           return async (event: string) => {
             // Only the profile gate: `where` is payload-only, so it holds no window to scale

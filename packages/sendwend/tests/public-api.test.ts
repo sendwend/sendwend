@@ -5,12 +5,7 @@ import * as z from 'zod/mini';
  * entry points only (`.` and `./engine`), exactly the way an installed user
  * would — define a schema, build assets, compile, plan, run.
  */
-import {
-  type EngineStep,
-  type FactSource,
-  type JourneyOutcome,
-  runJourney,
-} from '../src/engine/index';
+import { type EngineStep, type JourneyOutcome, runJourney } from '../src/engine/index';
 import {
   WorkflowIR,
   compileBundle,
@@ -24,6 +19,8 @@ import {
   user,
   workflow,
 } from '../src/index';
+import type { ConditionIR } from '../src/ir';
+import { MemoryFacts } from './memory-facts';
 
 interface Event {
   signed_up: Record<string, never>;
@@ -93,15 +90,12 @@ describe('running the compiled IR on in-memory ports', () => {
       unsubscribe: async () => {},
       waitForWake: async () => 'timeout',
     };
-    const facts: FactSource = {
-      countEvents: async () => 0,
-      getProperty: async (path) => props[path],
-      getSegmentCondition: async (name) =>
-        name === 'free_user'
-          ? { type: 'property', path: 'plan', op: 'eq', value: 'free' }
-          : { type: 'performed', event: 'upgraded' },
-      listDevices: async () => [],
-    };
+    const facts = new MemoryFacts('u1');
+    facts.props = props;
+    facts.definitions = new Map<string, ConditionIR>([
+      ['free_user', { type: 'property', path: 'plan', op: 'eq', value: 'free' }],
+      ['upgraded', { type: 'performed', event: 'upgraded' }],
+    ]);
     const promise = runJourney(onboarding.toIR(), {
       userId: 'u1',
       instanceId: 'i1',
