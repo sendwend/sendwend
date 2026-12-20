@@ -195,8 +195,10 @@ export class SegmentEngine {
         -- Segments are about users: an anonymous subject is in none until they sign in
         JOIN ${t.subject} subj ON subj.id = p.subject_id AND subj.kind = 'user'
         WHERE NOT EXISTS (SELECT 1 FROM ${t.erasure} e WHERE e.subject_id = p.subject_id)
-          AND (p.if_new IS NOT TRUE
-            OR NOT EXISTS (SELECT 1 FROM ${t.segmentSubject} ss WHERE ss.subject_id = p.subject_id))
+          -- One condition inside the subquery, not an OR around it: an OR stops it being an anti
+          -- join, and Postgres then hashed all of segment_subject on every write
+          AND NOT EXISTS (
+            SELECT 1 FROM ${t.segmentSubject} ss WHERE p.if_new AND ss.subject_id = p.subject_id)
       ),
       verdict AS MATERIALIZED (
         SELECT pair.segment, pair.subject_id, ${holds} AS holds, ${recheck} AS recheck_at

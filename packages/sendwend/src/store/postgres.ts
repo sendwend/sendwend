@@ -546,7 +546,26 @@ export class PostgresJourneyStore implements JourneyStore {
     value: string,
     at: number,
     sql: SqlClientLike = this.sql
-  ) {
+  ): Promise<{ subject: string; kind: string; erased?: boolean }> {
+    // Nearly every call names someone known: one read, no write, and the tombstone with it
+    const known = await sql.query<{ subject: string; kind: string; erased: boolean }>(
+      `SELECT s.id AS subject, s.kind,
+         EXISTS (SELECT 1 FROM ${this.t.erasure} e WHERE e.subject_id = s.id) AS erased
+       FROM ${this.t.identity} i JOIN ${this.t.subject} s ON s.id = i.subject_id
+       WHERE i.kind = $1 AND i.value = $2`,
+      [kind, value]
+    );
+    const hit = known.at(0);
+    if (hit !== undefined) {
+      if (hit.kind === 'anonymous') {
+        // Heard from: what keeps an anonymous subject from the idle prune
+        await sql.query(
+          `UPDATE ${this.t.subject} SET seen_at = ${TS('$2')} WHERE id = $1 AND seen_at < ${TS('$2')}`,
+          [hit.subject, at]
+        );
+      }
+      return hit;
+    }
     // A second try sees the concurrent first use committed
     const found =
       (await this.subjectFor(kind, value, at, sql)) ??
@@ -559,21 +578,27 @@ export class PostgresJourneyStore implements JourneyStore {
     const { userId, visitorId } = ids;
     if (userId === undefined) {
       if (visitorId === undefined) throw new Error('resolveSubject: a user id or a visitor id');
-      const { subject, kind } = await this.subjectOf('anonymous', visitorId, at);
-      return { subject, anonymous: kind === 'anonymous' };
+      const { subject, kind, erased } = await this.subjectOf('anonymous', visitorId, at);
+      return { subject, anonymous: kind === 'anonymous', erased };
     }
     if (visitorId === undefined) {
-      return { subject: (await this.subjectOf('user', userId, at)).subject, anonymous: false };
+      const { subject, erased } = await this.subjectOf('user', userId, at);
+      return { subject, anonymous: false, erased };
     }
     // The common case, every signed-in batch: both ids already name the same subject
-    const known = await this.sql.query<{ kind: string; subject_id: string }>(
-      `SELECT kind, subject_id FROM ${this.t.identity}
-       WHERE (kind = 'user' AND value = $1) OR (kind = 'anonymous' AND value = $2)`,
+    const known = await this.sql.query<{ kind: string; subject_id: string; erased: boolean }>(
+      `SELECT i.kind, i.subject_id,
+         EXISTS (SELECT 1 FROM ${this.t.erasure} e WHERE e.subject_id = i.subject_id) AS erased
+       FROM ${this.t.identity} i
+       WHERE (i.kind = 'user' AND i.value = $1) OR (i.kind = 'anonymous' AND i.value = $2)`,
       [userId, visitorId]
     );
-    const user = known.find((row) => row.kind === 'user')?.subject_id;
+    const userRow = known.find((row) => row.kind === 'user');
+    const user = userRow?.subject_id;
     const anonymous = known.find((row) => row.kind === 'anonymous')?.subject_id;
-    if (user !== undefined && user === anonymous) return { subject: user, anonymous: false };
+    if (userRow !== undefined && user === anonymous) {
+      return { subject: userRow.subject_id, anonymous: false, erased: userRow.erased };
+    }
     const install = anonymous ?? (await this.subjectOf('anonymous', visitorId, at)).subject;
     return this.sql.transaction(async (tx) => {
       await beginReadCommitted(tx);

@@ -1064,8 +1064,9 @@ export async function resolveSubject(
   ids: SubjectIds,
   at = Date.now()
 ): Promise<{ subject: string; anonymous: boolean }> {
-  const { subject, anonymous, merge, promoted } = await store.resolveSubject(ids, at);
-  await refuseIfErased(store, subject);
+  const { subject, anonymous, merge, promoted, erased } = await store.resolveSubject(ids, at);
+  if (erased === true) throw new UserErasedError(subject);
+  if (erased === undefined) await refuseIfErased(store, subject);
   if (merge !== undefined) {
     for (const instanceId of merge.dropped) await stopInstance(env, instanceId);
   }
