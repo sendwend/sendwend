@@ -96,13 +96,19 @@ FROM (
 ) seen
 GROUP BY key;
 
--- A visitor who signed in was merged into their user in 15.x: their key goes to the user
+-- A visitor who signed in was merged into their user in 15.x: their key goes to the user.
+-- Except one forgotten by its visitor id (15.x allowed that after sign-in): the tombstone is
+-- the visitor's, not the user's, so it stays an anonymous subject of its own, erased (or still
+-- being erased) as it was, and a later report of that visitor id is refused as before.
 CREATE TEMP TABLE linked ON COMMIT DROP AS
-SELECT 'visitor:' || visitor_id AS key, user_id, visitor_id, created_at
-FROM visitor WHERE user_id IS NOT NULL;
+SELECT 'visitor:' || v.visitor_id AS key, v.user_id, v.visitor_id, v.created_at
+FROM visitor v
+WHERE v.user_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM erasure e WHERE e.user_id = 'visitor:' || v.visitor_id);
 INSERT INTO old_key (key, first_at, last_at)
-SELECT l.user_id, l.created_at, NULL FROM linked l
-WHERE NOT EXISTS (SELECT 1 FROM old_key k WHERE k.key = l.user_id);
+SELECT l.user_id, min(l.created_at), NULL FROM linked l
+WHERE NOT EXISTS (SELECT 1 FROM old_key k WHERE k.key = l.user_id)
+GROUP BY l.user_id;
 DELETE FROM old_key k USING linked l WHERE k.key = l.key;
 
 CREATE TEMP TABLE subject_map ON COMMIT DROP AS

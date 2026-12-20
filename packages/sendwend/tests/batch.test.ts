@@ -12,7 +12,7 @@ import { profileUpdatedEvent, relevantEvents } from '../src/engine/condition';
 import { type QueueMessageLike, ingestBatch } from '../src/host/batch';
 import { registerDevice } from '../src/host/ingest';
 import { defineConfig, event, trigger, workflow } from '../src/index';
-import { SubjectMergedError } from '../src/store/index';
+import { PostgresJourneyStore, SubjectMergedError } from '../src/store/index';
 import { FakeJourney } from './fake-cloudflare';
 import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
 
@@ -731,6 +731,124 @@ describe('a visitor before and after sign-in', () => {
 
     expect(await count(await user('u1'))).toBe(1);
     expect(await count(stale.subject)).toBe(0);
+  });
+
+  /** The store, with the visitor merged into `u1` right after the first event is stored. */
+  function mergingAfterFirstEvent() {
+    const { store } = database;
+    let merged = false;
+    return Object.assign(Object.create(store) as typeof store, {
+      insertEvent: async (...args: Parameters<typeof store.insertEvent>) => {
+        const stored = await store.insertEvent(...args);
+        if (!merged) {
+          merged = true;
+          await store.resolveSubject({ userId: 'u1', visitorId: 'v1' }, Date.now());
+        }
+        return stored;
+      },
+    });
+  }
+
+  test('a merge between storing an event and entering its journey is not taken for an erasure', async () => {
+    const { journey, post } = await visitorSetup();
+    await post('/ingest', { userId: 'u1', events: [] });
+    await post('/ingest', { visitorId: 'v1', events: [] });
+    const env = { JOURNEY: journey, ENVIRONMENT: 'development' };
+
+    await ingestBatch(env, { visitorId: 'v1', events: [browse('a')] }, mergingAfterFirstEvent());
+
+    const subject = (await user('u1')) ?? '';
+    expect(await count(subject)).toBe(1);
+    expect(await database.store.getEntry('for_visitors', subject, 'a')).toBeDefined();
+  });
+
+  test('a batch applied again after a merge repeats its events, not adds to them', async () => {
+    const { journey, post } = await visitorSetup();
+    await post('/ingest', { userId: 'u1', events: [] });
+    await post('/ingest', { visitorId: 'v1', events: [] });
+    const env = { JOURNEY: journey, ENVIRONMENT: 'development' };
+    const unnamed = { event: 'browse', payload: { page: '/' }, ts: 1_000 };
+
+    await ingestBatch(
+      env,
+      { visitorId: 'v1', events: [unnamed, unnamed] },
+      mergingAfterFirstEvent()
+    );
+
+    expect(await count(await user('u1'))).toBe(2);
+  });
+
+  test('a visitor pruned while their batch resolves them is someone new, not a lost write', async () => {
+    const { post } = await visitorSetup();
+    await post('/ingest', { visitorId: 'v1', events: [] });
+    const old = (await visitor('v1')) ?? '';
+    // The prune lands between the lookup and the touch that keeps them
+    const pruning = new Proxy(database.client, {
+      get(target, key) {
+        if (key !== 'query') return Reflect.get(target, key);
+        return async (text: string, params?: unknown[]) => {
+          if (text.includes('SET seen_at = GREATEST')) {
+            await database.store.pruneAnonymous(Date.now() + 60_000, 10);
+          }
+          return target.query(text, params);
+        };
+      },
+    });
+    const store = new PostgresJourneyStore(pruning);
+
+    const resolved = await store.resolveSubject({ visitorId: 'v1' }, Date.now());
+
+    expect(resolved.subject).not.toBe(old);
+    expect(await visitor('v1')).toBe(resolved.subject);
+    expect(await kinds()).toEqual(['anonymous']);
+  });
+
+  test("a late sign-in report does not date the merged subject's marker in the past", async () => {
+    const { post } = await visitorSetup();
+    await post('/ingest', { userId: 'u1', events: [] });
+    await post('/ingest', { visitorId: 'v1', events: [] });
+
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [], at: 1_000 });
+    await database.store.pruneAnonymous(Date.now() - 60_000, 10);
+
+    expect(await kinds()).toEqual(['merged', 'user']);
+  });
+
+  test("the journey's reporting written for the visitor during a merge lands on the user", async () => {
+    const { post } = await visitorSetup();
+    const { store } = database;
+    await post('/ingest', { userId: 'u1', events: [] });
+    await post('/ingest', { visitorId: 'v1', events: [browse('a')] });
+    const stale = (await visitor('v1')) ?? '';
+    const instanceId = (await store.getEntry('for_visitors', stale, 'a'))?.instanceId ?? '';
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [] });
+    const own = (await user('u1')) ?? '';
+
+    // The runner read its owner before the merge
+    await store.reporting.instanceStarted({
+      workflow: 'for_visitors',
+      instanceId,
+      subject: stale,
+      at: 1,
+    });
+    const id = await store.reporting.recordMessage({
+      idempotencyKey: 'k',
+      workflow: 'for_visitors',
+      instanceId,
+      nodeId: 'n',
+      template: 't',
+      channel: 'push',
+      subject: stale,
+      topic: null,
+      sentAt: Date.now(),
+    });
+
+    const owners = await database.pg.query<{ subject_id: string }>(
+      `SELECT subject_id FROM workflow.instance WHERE instance_id = $1
+       UNION ALL SELECT subject_id FROM workflow.message WHERE id = $2`,
+      [instanceId, id]
+    );
+    expect(owners.rows.map((row) => row.subject_id)).toEqual([own, own]);
   });
 
   test('a late batch does not make a visitor look idle again', async () => {

@@ -1,4 +1,4 @@
-import { UserErasedError } from './erasure';
+import { SubjectMergedError, UserErasedError } from './erasure';
 import type {
   ClickContext,
   Engagement,
@@ -50,9 +50,49 @@ export class PostgresReporting implements JourneyReporting {
     private readonly schema: string
   ) {}
 
-  /** The condition every row about a user carries: no erasure tombstone for `$user`. */
+  /**
+   * The condition every row about a user carries: no erasure tombstone for `$user`, and not
+   * merged into a user since the runner read its owner (the row would belong to nobody).
+   */
   private notErased(user: string): string {
-    return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = ${user})`;
+    return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = ${user})
+      AND NOT EXISTS (SELECT 1 FROM ${this.t.subject} WHERE id = ${user} AND kind = 'merged')`;
+  }
+
+  /**
+   * A write about an instance's owner, under the owner's lock. The runner read the owner a moment
+   * ago; a sign-in merge since then refuses the write (`notErased`), and it is made again under
+   * the owner the ledger names now. `write` answers whether it wrote; when it did not and the
+   * subject was not merged, it had another reason (a duplicate, a tombstone) and that stands.
+   */
+  private async asOwner<T>(
+    instanceId: string,
+    subject: string,
+    write: (tx: SqlClientLike, subject: string) => Promise<{ written: boolean; value: T }>
+  ): Promise<T> {
+    let owner = subject;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const outcome = await this.sql.transaction(async (tx) => {
+        await lockUserTransaction(tx, this.schema, owner);
+        const result = await write(tx, owner);
+        if (result.written) return result;
+        const merged = await tx.query(
+          `SELECT 1 AS x FROM ${this.t.subject} WHERE id = $1 AND kind = 'merged'`,
+          [owner]
+        );
+        return merged.length > 0 ? undefined : result;
+      });
+      if (outcome !== undefined) return outcome.value;
+      const now = await this.sql.query<{ subject_id: string }>(
+        `SELECT subject_id FROM ${this.t.entry} WHERE instance_id = $1`,
+        [instanceId]
+      );
+      // No entry: the merge dropped this instance (the user was already in the workflow)
+      const next = now.at(0)?.subject_id;
+      if (next === undefined || next === owner) break;
+      owner = next;
+    }
+    throw new SubjectMergedError(subject);
   }
 
   /** Internal sentinel: a concurrent sign-in merge moved the message to a new owner before we locked it. */
@@ -113,14 +153,14 @@ export class PostgresReporting implements JourneyReporting {
     subject: string;
     at: number;
   }): Promise<void> {
-    await this.sql.transaction(async (tx) => {
-      await lockUserTransaction(tx, this.schema, input.subject);
-      await tx.query(
+    await this.asOwner(input.instanceId, input.subject, async (tx, subject) => {
+      const rows = await tx.query(
         `INSERT INTO ${this.t.instance} (instance_id, workflow, subject_id, entered_at, status)
          SELECT $1, $2, $3, ${TS('$4')}, 'running' ${this.notErased('$3')}
-         ON CONFLICT (instance_id) DO NOTHING`,
-        [input.instanceId, input.workflow, input.subject, input.at]
+         ON CONFLICT (instance_id) DO NOTHING RETURNING instance_id`,
+        [input.instanceId, input.workflow, subject, input.at]
       );
+      return { written: rows.length > 0, value: undefined };
     });
   }
 
@@ -131,14 +171,15 @@ export class PostgresReporting implements JourneyReporting {
     nodeId: string;
     at: number;
   }): Promise<void> {
-    await this.sql.transaction(async (tx) => {
-      await lockUserTransaction(tx, this.schema, input.subject);
-      await tx.query(
+    await this.asOwner(input.instanceId, input.subject, async (tx, subject) => {
+      const rows = await tx.query(
         `INSERT INTO ${this.t.instance} (instance_id, workflow, subject_id, entered_at, node_id, node_at, status)
          SELECT $1, $2, $3, ${TS('$4')}, $5, ${TS('$4')}, 'running' ${this.notErased('$3')}
-         ON CONFLICT (instance_id) DO UPDATE SET node_id = EXCLUDED.node_id, node_at = EXCLUDED.node_at`,
-        [input.instanceId, input.workflow, input.subject, input.at, input.nodeId]
+         ON CONFLICT (instance_id) DO UPDATE SET node_id = EXCLUDED.node_id, node_at = EXCLUDED.node_at
+         RETURNING instance_id`,
+        [input.instanceId, input.workflow, subject, input.at, input.nodeId]
       );
+      return { written: rows.length > 0, value: undefined };
     });
   }
 
@@ -152,31 +193,31 @@ export class PostgresReporting implements JourneyReporting {
   }): Promise<void> {
     // An upsert: an instance that started before its start was reported still gets its row —
     // unless the user is erased, where a late finish must not put one back
-    await this.sql.transaction(async (tx) => {
-      await lockUserTransaction(tx, this.schema, input.subject);
-      await tx.query(
+    await this.asOwner(input.instanceId, input.subject, async (tx, subject) => {
+      const rows = await tx.query(
         `INSERT INTO ${this.t.instance}
            (instance_id, workflow, subject_id, entered_at, status, finished_at, converted_at)
          SELECT $1, $2, $3, ${TS('$5')}, $4, ${TS('$5')}, ${TS('$6')} ${this.notErased('$3')}
          ON CONFLICT (instance_id) DO UPDATE SET status = EXCLUDED.status,
-           finished_at = EXCLUDED.finished_at, converted_at = EXCLUDED.converted_at`,
+           finished_at = EXCLUDED.finished_at, converted_at = EXCLUDED.converted_at
+         RETURNING instance_id`,
         [
           input.instanceId,
           input.workflow,
-          input.subject,
+          subject,
           input.status,
           input.at,
           input.convertedAt ?? null,
         ]
       );
+      return { written: rows.length > 0, value: undefined };
     });
   }
 
   async recordMessage(message: MessageRecord): Promise<string> {
     // A retried step records the same copy again: the row it already wrote is the one. With a
     // tombstone the statement yields nothing, a retry's row included: the copy is not sent
-    return this.sql.transaction(async (tx) => {
-      await lockUserTransaction(tx, this.schema, message.subject);
+    const id = await this.asOwner(message.instanceId, message.subject, async (tx, subject) => {
       const rows = await tx.query<{ id: string }>(
         `INSERT INTO ${this.t.message}
            (id, idempotency_key, workflow, instance_id, node_id, template, channel, subject_id, topic, sent_at)
@@ -191,20 +232,23 @@ export class PostgresReporting implements JourneyReporting {
           message.nodeId,
           message.template,
           message.channel,
-          message.subject,
+          subject,
           message.topic,
           message.sentAt,
         ]
       );
       const id = rows.at(0)?.id;
-      if (id !== undefined) return id;
-      // Nothing recorded: the tombstone refused it, and the sender must stop here
+      if (id !== undefined) return { written: true, value: id };
+      // Nothing recorded: the tombstone refused it, and the sender must stop here (a merge
+      // refusing it is asOwner's to retry)
       const erased = await tx.query(`SELECT 1 AS x FROM ${this.t.erasure} WHERE subject_id = $1`, [
-        message.subject,
+        subject,
       ]);
-      if (erased.length > 0) throw new UserErasedError(message.subject);
-      throw new Error(`message ${message.idempotencyKey} was not recorded`);
+      if (erased.length > 0) throw new UserErasedError(subject);
+      return { written: false, value: '' };
     });
+    if (id === '') throw new Error(`message ${message.idempotencyKey} was not recorded`);
+    return id;
   }
 
   async messageSettled(idempotencyKey: string): Promise<boolean> {

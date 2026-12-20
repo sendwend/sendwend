@@ -184,10 +184,15 @@ export async function ingestBatch(
   store: JourneyStore
 ): Promise<BatchResult> {
   // A sign-in can merge the visitor into a known user between resolving and writing: the write
-  // is refused, and the ids now resolve to the user. Every part is idempotent, so again, whole.
+  // is refused, and the ids now resolve to the user. Every part is idempotent, so again, whole —
+  // with each event's id fixed first, so a retry repeats the same occurrences
+  const fixed: JourneyBatch = {
+    ...batch,
+    events: batch.events?.map((event) => ({ ...event, id: event.id ?? crypto.randomUUID() })),
+  };
   for (let attempt = 1; ; attempt++) {
     try {
-      return await applyBatch(env, batch, store);
+      return await applyBatch(env, fixed, store);
     } catch (error) {
       if (!(error instanceof SubjectMergedError) || attempt >= 3) throw error;
     }

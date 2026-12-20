@@ -1,0 +1,5 @@
+---
+'sendwend': patch
+---
+
+More fixes around sign-in, and to the 15.x upgrade script. `upgrade/16.0.sql` no longer hands a visitor's own erasure to the user they had signed in as (15.x let a visitor id be forgotten after sign-in): that visitor stays an anonymous subject with its tombstone, so the user is neither marked erased nor erased by the next sweep. It also no longer fails when several visitors signed in as a user known from nothing else. At runtime, a merge landing between storing an event and entering its journey is retried as a merge instead of answered 410 (which the queue consumer acknowledged, dropping the rest of the batch); a batch's events get their ids before the first attempt, so a retry repeats them instead of storing them again; resolving a visitor checks the subject is still there after the idle prune could have taken it; the merged marker is dated by the database clock, not by a late batch's `at`; and the reporting writes (instance and message rows) follow a merge to the user instead of landing on the merged subject.
