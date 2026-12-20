@@ -739,7 +739,7 @@ describe('a visitor before and after sign-in', () => {
     const subject = (await visitor('v1')) ?? '';
     const seen = async () =>
       (
-        await database.pg.query<{ seen: number }>(
+        await database.pg.query<{ seen: string }>(
           `SELECT extract(epoch FROM seen_at) * 1000 AS seen FROM workflow.subject WHERE id = $1`,
           [subject]
         )

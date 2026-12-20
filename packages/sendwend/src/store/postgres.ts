@@ -267,8 +267,9 @@ export class PostgresJourneyStore implements JourneyStore {
          EXISTS (SELECT 1 FROM ${this.t.subject} WHERE id = $1 AND kind = 'merged') AS merged`,
       [subject]
     );
-    if (rows[0]?.erased === true) throw new UserErasedError(subject);
-    if (rows[0]?.merged === true) throw new SubjectMergedError(subject);
+    const row = rows.at(0);
+    if (row?.erased === true) throw new UserErasedError(subject);
+    if (row?.merged === true) throw new SubjectMergedError(subject);
   }
 
   /**
