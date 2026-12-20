@@ -1,5 +1,12 @@
 # sendwend
 
+## 16.0.1
+
+### Patch Changes
+
+- 1f36969: Close the gaps around sign-in in the identity model. Forgetting a visitor who signs in at the same moment no longer erases the user (the check and the tombstone share the sign-in's lock). A new user who signs in enters their segments, and the waits on `userId` wake, at once rather than at their next write. `GET /subscriptions/:userId` no longer creates a user it has never seen. A batch about a visitor that was on its way while they merged into a known user is refused (`SubjectMergedError`) and applied to the user, instead of landing on a subject nobody can reach; the merged subject stays, marked `merged`, until the idle-visitor prune drops it. A late batch no longer moves a visitor's `seen_at` back.
+- 1f36969: Ship `upgrade/16.0.sql`, a data-preserving migration from the 15.x tables to 16.0: every user id, visitor and device owner gets a UUIDv7 subject, `identity` maps the app's ids to it, `user_id` becomes `subject_id` with the indexes renamed, and the `visitor` table goes, in one transaction that refuses while journeys are running. The README's "Upgrading to 16.0" section now walks through the upgrade step by step and lists the code changes from 15.x.
+
 ## 16.0.0
 
 ### Major Changes
