@@ -182,7 +182,7 @@ export interface DeviceInput {
 
 /** What signing an anonymous subject in as an existing user moved, from it to the user. */
 export interface SubjectMerge {
-  /** The anonymous subject, gone now: its rows are the user's. */
+  /** The anonymous subject, marked `merged` now: its rows are the user's. */
   from: string;
   /** Instances dropped because the user is already in the same workflow: to stop. */
   dropped: string[];
@@ -204,6 +204,8 @@ export interface ResolvedSubject {
   anonymous: boolean;
   /** With both ids, the anonymous subject turned out to be an existing user: what moved. */
   merge?: SubjectMerge | undefined;
+  /** With both ids, the anonymous subject became a new user in place: its user id is new. */
+  promoted?: boolean | undefined;
 }
 
 /** An instance of a user still in the ledger, and whether its runner was admitted (see `admitInstance`). */
@@ -246,7 +248,7 @@ import type { HoldsQuestion } from '../condition/holds';
 import type { ErasureState } from './erasure';
 import type { OwedStart, SegmentChanges, TransitionResult } from './segments';
 
-export { type ErasureState, UserErasedError } from './erasure';
+export { type ErasureState, SubjectMergedError, UserErasedError } from './erasure';
 export { instanceOwner } from './identity';
 
 /**
@@ -499,8 +501,10 @@ export interface JourneyStore {
    * the user is conditional on, from here on and for good. Committed before anything is
    * stopped or erased, so an entry that got in before it is found by the erasure and none gets
    * in after it. Idempotent: a second request, or one for a user already erased, changes nothing.
+   * With `anonymous`, only a subject still anonymous under the lock a sign-in takes: false, and
+   * no tombstone, for one that signed in meanwhile.
    */
-  requestErasure(subject: string, at: number): Promise<void>;
+  requestErasure(subject: string, at: number, options?: { anonymous?: boolean }): Promise<boolean>;
   /** Users whose erasure was requested and not carried out yet (`'erasing'`), oldest first. */
   pendingErasures(): Promise<string[]>;
   /**

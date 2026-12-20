@@ -8,9 +8,11 @@ import {
 } from '../src/client';
 import { journeyWorker } from '../src/cloudflare/worker';
 import { defineContract } from '../src/contract';
-import type { QueueMessageLike } from '../src/host/batch';
+import { profileUpdatedEvent, relevantEvents } from '../src/engine/condition';
+import { type QueueMessageLike, ingestBatch } from '../src/host/batch';
 import { registerDevice } from '../src/host/ingest';
 import { defineConfig, event, trigger, workflow } from '../src/index';
+import { SubjectMergedError } from '../src/store/index';
 import { FakeJourney } from './fake-cloudflare';
 import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
 
@@ -442,7 +444,8 @@ describe('a visitor before and after sign-in', () => {
     const subject = await user('u1');
     expect(subject).not.toBe(anonymous);
     expect(await visitor('v1')).toBe(subject);
-    expect(await kinds()).toEqual(['user']);
+    // The visitor's subject stays, marked, to refuse writes still on their way
+    expect(await kinds()).toEqual(['merged', 'user']);
     expect(await count(subject)).toBe(1);
     expect(await count(anonymous)).toBe(0);
     expect(await store.getProfile(subject ?? '')).toEqual({ name: 'Ada' });
@@ -616,6 +619,150 @@ describe('a visitor before and after sign-in', () => {
       `SELECT subject_id FROM workflow.segment_member WHERE segment = 'everyone'`
     );
     expect(members.rows.map((row) => row.subject_id)).toEqual([await user('u1')]);
+  });
+
+  const everyone = () =>
+    database.pg.query(
+      `INSERT INTO workflow.segment (id, condition, hash) VALUES ('everyone', '{"type":"and","conditions":[]}', 'h')`
+    );
+  const members = async () =>
+    (
+      await database.pg.query<{ subject_id: string }>(
+        `SELECT subject_id FROM workflow.segment_member WHERE segment = 'everyone'`
+      )
+    ).rows.map((row) => row.subject_id);
+
+  test('a new user enters their segments as they sign in, not at their next write', async () => {
+    const { post } = await visitorSetup();
+    await everyone();
+    await post('/ingest', { visitorId: 'v1', profile: { name: 'Ada' } });
+    expect(await members()).toEqual([]);
+
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [] });
+
+    expect(await members()).toEqual([await user('u1')]);
+  });
+
+  test("a sign-in wakes the waits on the user's id, in place or merged", async () => {
+    const userIdKnown = { type: 'property', path: 'userId', op: 'exists' } as const;
+    expect(relevantEvents(userIdKnown as never, new Map())).toEqual([
+      profileUpdatedEvent('userId'),
+    ]);
+    const { journey, post } = await visitorSetup();
+    const { store } = database;
+    await post('/ingest', { userId: 'u2', events: [] });
+    for (const [visitorId, handle] of [
+      ['v1', 'promoted'],
+      ['v2', 'merged'],
+    ] as const) {
+      await post('/ingest', { visitorId, events: [] });
+      await store.subscribe(
+        handle,
+        (await visitor(visitorId)) ?? '',
+        [profileUpdatedEvent('userId')],
+        1
+      );
+      journey.known.add(handle);
+    }
+
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [] });
+    await post('/ingest', { userId: 'u2', visitorId: 'v2', events: [] });
+
+    const woke = journey.wakes.map((wake) => wake.id);
+    expect(woke).toContain('promoted');
+    expect(woke).toContain('merged');
+  });
+
+  test('reading the subscriptions of an id never seen makes nobody', async () => {
+    const { journey } = await visitorSetup();
+    const worker = journeyWorker<{ JOURNEY: FakeJourney; ENVIRONMENT: string }>({
+      email: () => ({ send: async () => ({}) }),
+      store: () => ({ store: database.store, close: async () => {} }),
+      config: defineConfig({ contract: visitorContract, workflows: [open], templates: {} }),
+    });
+    const response = await worker.fetch(new Request('http://worker/subscriptions/stranger'), {
+      JOURNEY: journey,
+      ENVIRONMENT: 'development',
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ email: { all: true }, push: { all: true } });
+    expect(await user('stranger')).toBeUndefined();
+    expect(await kinds()).toEqual([]);
+  });
+
+  test('forgetting a visitor who signs in meanwhile erases nobody', async () => {
+    const { post } = await visitorSetup();
+    const { store } = database;
+    await post('/ingest', { visitorId: 'v1', profile: { name: 'Ada' } });
+    // The forget resolved them as a visitor; the sign-in lands before its tombstone
+    const { subject, anonymous } = await store.resolveSubject({ visitorId: 'v1' }, Date.now());
+    expect(anonymous).toBe(true);
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [] });
+
+    expect(await store.requestErasure(subject, Date.now(), { anonymous: true })).toBe(false);
+
+    expect(await store.erasureState(subject)).toBe('none');
+    expect(await profileOf('u1')).toEqual({ name: 'Ada' });
+  });
+
+  test('an event on its way while the visitor merges into a user reaches the user', async () => {
+    const { post } = await visitorSetup();
+    const { store } = database;
+    await post('/ingest', { userId: 'u1', events: [] });
+    await post('/ingest', { visitorId: 'v1', events: [] });
+    // The batch resolved the visitor before the sign-in merged them
+    const stale = await store.resolveSubject({ visitorId: 'v1' }, Date.now());
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [] });
+    await expect(
+      store.insertEvent({ id: 'x', subject: stale.subject, event: 'browse', ts: 1, payload: {} })
+    ).rejects.toBeInstanceOf(SubjectMergedError);
+    let first = true;
+    const racing = Object.assign(Object.create(store) as typeof store, {
+      resolveSubject: async (...args: Parameters<typeof store.resolveSubject>) => {
+        if (!first) return store.resolveSubject(...args);
+        first = false;
+        return stale;
+      },
+    });
+    const env = { JOURNEY: new FakeJourney(), ENVIRONMENT: 'development' };
+
+    await ingestBatch(env, { visitorId: 'v1', events: [browse('late')] }, racing);
+
+    expect(await count(await user('u1'))).toBe(1);
+    expect(await count(stale.subject)).toBe(0);
+  });
+
+  test('a late batch does not make a visitor look idle again', async () => {
+    const { post } = await visitorSetup();
+    await post('/ingest', { visitorId: 'v1', events: [] });
+    const subject = (await visitor('v1')) ?? '';
+    const seen = async () =>
+      (
+        await database.pg.query<{ seen: string }>(
+          `SELECT extract(epoch FROM seen_at) * 1000 AS seen FROM workflow.subject WHERE id = $1`,
+          [subject]
+        )
+      ).rows[0]?.seen;
+    const before = Number(await seen());
+
+    await post('/ingest', { visitorId: 'v1', profile: { name: 'Old' }, at: 1_000 });
+
+    expect(Number(await seen())).toBeGreaterThanOrEqual(before);
+    expect(await database.store.pruneAnonymous(Date.now() - 60_000, 10)).toBe(0);
+    expect(await visitor('v1')).toBe(subject);
+  });
+
+  test('a merged subject is dropped once idle', async () => {
+    const { post } = await visitorSetup();
+    await post('/ingest', { userId: 'u1', events: [] });
+    await post('/ingest', { visitorId: 'v1', events: [] });
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [] });
+    expect(await kinds()).toEqual(['merged', 'user']);
+
+    await database.store.pruneAnonymous(Date.now() + 60_000, 10);
+
+    expect(await kinds()).toEqual(['user']);
   });
 });
 

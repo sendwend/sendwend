@@ -283,7 +283,8 @@ const routes: readonly Route[] = [
       const userId = subscriptionsUser(ctx.url);
       if (userId === undefined) return json({ error: 'invalid userId encoding' }, 400);
       if (userId === '') return json({ error: 'userId required' }, 400);
-      const subject = await userSubject(ctx.store, userId);
+      // A read makes nobody: an id never seen is subscribed to everything
+      const subject = await ctx.store.findSubject({ userId });
       return json(await getSubscriptions(ctx.store, subject, declaredTopics(ctx)));
     },
   },
@@ -358,12 +359,18 @@ const routes: readonly Route[] = [
       if (!hasUser && !hasVisitor) return json({ error: 'userId or visitorId required' }, 400);
       // Made if unknown: the tombstone refuses the id from here on, seen or not
       const ids = hasUser ? { userId } : { visitorId: visitorId as string };
-      const { subject, anonymous } = await store.resolveSubject(ids, Date.now());
-      // A visitor who signed in is that user now: erasing them goes by the user id, on purpose
-      if (hasVisitor && !anonymous) {
+      const now = Date.now();
+      const { subject, anonymous } = await store.resolveSubject(ids, now);
+      // A visitor who signed in is that user now: erasing them goes by the user id, on purpose.
+      // Asked again with the tombstone, under the lock a sign-in takes, so one that lands in
+      // between cannot turn this into the erasure of a user.
+      if (
+        hasVisitor &&
+        (!anonymous || !(await store.requestErasure(subject, now, { anonymous: true })))
+      ) {
         return json({ error: 'this visitor signed in: forget the user by userId' }, 409);
       }
-      return json(await forgetUser(env, subject, store));
+      return json(await forgetUser(env, subject, store, now));
     },
   },
   {

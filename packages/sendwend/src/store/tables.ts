@@ -97,7 +97,10 @@ export const TABLES = {
     doc: "Who the engine's rows are about: one row per person, signed in or not. Every fact (events, profile, devices, opt-outs) and every journey hangs on `subject_id`; the ids the app knows them by map to it in `identity`. An anonymous subject that signs in becomes a user in place; one that turns out to be an existing user is merged into them: its rows move there and the subject goes, its ids now mapping to the user.",
     columns: {
       id: text,
-      kind: { type: 'text', doc: '`user` once a user id maps to it, `anonymous` before.' },
+      kind: {
+        type: 'text',
+        doc: '`user` once a user id maps to it, `anonymous` before, `merged` once folded into a user (kept a while so a write still on its way is refused, see `SubjectMergedError`).',
+      },
       createdAt: ts,
       seenAt: { type: 'timestamptz', doc: 'Last heard from: an idle anonymous subject is pruned.' },
     },

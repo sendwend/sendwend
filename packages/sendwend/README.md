@@ -1296,7 +1296,12 @@ becomes that user in place: nothing moves. Signing in as a user the engine alrea
 knows moves the visitor's events, profile, devices and opt-outs to the user, once, and
 from then on the visitor id names the user, so a late report of that visitor reaches
 them. A visitor already linked stays with its first user. Their running journeys carry
-on as the user's, except one the user is already in, which stops.
+on as the user's, except one the user is already in, which stops. Either way the
+sign-in wakes the waits on `userId` and re-evaluates the user's segments at once. A
+batch about the visitor that was already on its way when they merged is refused by
+the store (`SubjectMergedError`, nothing written) and applied again to the user; the
+merged subject is kept, marked `merged`, only to refuse such writes, and goes with the
+idle visitors.
 
 A visitor enters a workflow only if its trigger asks for them. They have no address,
 so such a journey reaches them by push, and an entry made as a visitor counts as the
@@ -1313,10 +1318,14 @@ workflow({
 Segments and date triggers are about users: visitors are not swept and do not enter
 segment triggers.
 
+A read makes nobody: `GET /subscriptions/:userId` for an id never seen answers
+subscribed to everything without creating them.
+
 A visitor who never signs in is deleted 90 days after they were last heard from, unless
 a device or a running journey is still theirs. Once a visitor has signed in their id
 names the user, so after the user is erased a late report of it is refused, and
-forgetting that visitor id is refused too (409): forget the user by `userId`.
+forgetting that visitor id is refused too (409), also when the sign-in lands while the
+forget is under way: forget the user by `userId`.
 
 A device is always held by someone. `devices.unbind` at sign-out hands it to a new
 anonymous subject, so the previous user can no longer be reached there; the client then
@@ -2017,15 +2026,72 @@ to run until they match. Without drizzle,
 alters them at runtime: `POST /bundle/deploy` checks the live database first
 and answers 503 with every missing table or column.
 
-**Upgrading to 16.0 (identity).** A breaking change with no migration path for
-old data. The engine keys every table by `subject_id`, an internal UUID per person,
-instead of `user_id`; the new `identity` table maps the app's `userId` and
-`visitorId` to it and the new `subject` table says whether it is a user or anonymous.
-The `visitor` table and the device's `user_id` / `visitor_id` columns are gone.
-Regenerate the drizzle file, let drizzle-kit write the migration, empty the engine's
-tables and redeploy. In code, the store and engine interfaces say `subject` where
-they said `userId` for the person a row is about; an action's context has
-`userId: string | undefined` and `subject`.
+**Upgrading to 16.0 (conditions in SQL, identity).** Two breaking changes land in
+16.0, and the data comes along: `upgrade/16.0.sql`, shipped in the package, moves a
+15.x database to the 16.0 tables in one transaction.
+
+What changes in the tables. The engine keys every table by `subject_id`, an internal
+UUIDv7 per person, instead of `user_id`; the new `identity` table maps the app's
+`userId` and `visitorId` to it and the new `subject` table says whether it is a user
+or anonymous. The `visitor` table and the device's `user_id` / `visitor_id` columns
+are gone: a device always has an owner subject.
+
+The steps, in order:
+
+1. **Let running journeys end.** Their instances carry 15.x parameters (`userId`
+   where 16.0 reads `subject`) and cannot carry on under 16.0; the script refuses
+   while any entry is `running`. `SELECT instance_id, workflow FROM workflow.entry
+   WHERE status = 'running'` lists them. To end them sooner, terminate the instances
+   on the platform (the Cloudflare dashboard, `StopDurableExecution` on AWS; on Node,
+   delete their rows from `run_step` and `run` while the host is stopped) and mark
+   their entries failed: `UPDATE workflow.entry SET status = 'failed' WHERE status =
+   'running'`.
+2. **Stop ingest**: pause the queue consumer or the producers, and the scheduled
+   sweep, so nothing writes while the tables change. Batches queued meanwhile are
+   applied by 16.0 afterwards.
+3. **Back up**, then **run the script** against the database:
+   `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f node_modules/sendwend/upgrade/16.0.sql`.
+   With `database: { schema }` in the config, edit its `search_path` line first. Every
+   user id, visitor and device owner gets a subject dated from the first thing known
+   about them; a visitor who had signed in maps to their user's subject, as a merge
+   does in 16.0; an erased user stays erased; a segment seed or date-trigger send under
+   way starts its pass again (neither repeats anything). It changes everything or
+   nothing, and refuses a schema already upgraded.
+   If your migrations are drizzle-kit's, do this step through them instead: regenerate
+   the drizzle file (`sendwend generate`), let drizzle-kit generate the migration so
+   its snapshot moves to 16.0, and replace that migration's SQL with the script's
+   statements between `BEGIN` and `COMMIT` (drizzle-kit runs it in a transaction of
+   its own). Otherwise regenerate the drizzle file afterwards, so `--check` passes.
+4. **Deploy 16.0** and resume ingest. `POST /bundle/deploy` refuses to run until the
+   tables match.
+
+What changes in code:
+
+- Conditions are answered in SQL, by the same compiler as segments, so there is one
+  set of semantics: no cross-type coercion (`'5' > 3` is false), strings compare by
+  code point, and `exists` holds for any JSON value. Check conditions that relied on
+  coercion.
+- `evaluateCondition`, `matchesWhere`, `EvaluateOptions` and `JourneyFactSource` are
+  removed. `FactSource` drops `countEvents` and `getSegmentCondition` and gains
+  `holds(condition, options)` and `segments()`. The store drops
+  `getSegmentCondition`, `listSegments` and `pageEventPayloads`, and `DateCandidate`
+  loses `certain`.
+- `sendwend/testing` runs conditions on PGlite: add `@electric-sql/pglite` to your
+  dev dependencies.
+- An action's context is `{ userId, subject, idempotencyKey }`: `userId` is
+  `string | undefined` (undefined for a visitor who never signed in), read when the
+  action runs. Journey params carry `subject`, and `userId` when known at entry.
+- Engine and store interfaces say `subject` where they said `userId` for the person a
+  row is about (`JourneyContext`, `OutboundMessage`, observer events, `EventInput`,
+  `EntryInput`, `MessageRecord`, `DateCandidate`, `OwedStart`, `UserErasedError`). The
+  store gains `resolveSubject`, `findSubject`, `userIdOf` and `pruneAnonymous`, and
+  loses `linkVisitor`, `linkedUser`, `touchVisitor` and `pruneVisitors`;
+  `unbindDevice` takes the time.
+- A user id no longer has a reserved `visitor:` prefix, and `POST /users/forget` with
+  a `visitorId` that has signed in answers 409.
+- SQL of your own over the engine's tables (reports, dashboards) joins `identity` to
+  get from a user id to a subject: `JOIN workflow.identity i ON i.subject_id =
+  e.subject_id AND i.kind = 'user'`.
 
 **Upgrading to 15.0 (segment engine).** A breaking change with no migration
 path for old segment data. `sweep_pass` is gone; `segment_state` (when each
