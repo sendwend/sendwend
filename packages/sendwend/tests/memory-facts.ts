@@ -1,6 +1,13 @@
+import { beforeAll } from 'vitest';
 import { embeddedHolds } from '../src/condition/embedded';
 import type { FactSource, HoldsOptions, PushDevice } from '../src/engine/ports';
 import type { ChannelIR, ConditionIR, ScalarIR } from '../src/ir';
+
+// The embedded Postgres starts once per file, in a second or more: paid here, not by the
+// first test that asks a condition under its 5 s timeout
+beforeAll(async () => {
+  await new MemoryFacts().holds({ type: 'and', conditions: [] }, { now: 0 });
+}, 30_000);
 
 /**
  * A user's facts in memory, for engine tests: conditions are answered in SQL over them (on the
