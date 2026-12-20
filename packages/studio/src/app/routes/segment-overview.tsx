@@ -1,6 +1,6 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, createRoute, useNavigate } from '@tanstack/react-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card } from '../../components/card';
 import { lastDays } from '../../components/date-range';
@@ -34,8 +34,6 @@ function SegmentOverview() {
   const { t } = useTranslation();
 
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Profile | undefined>(undefined);
   const hasMembers = config.stats?.people !== undefined || config.stats?.profiles !== undefined;
   /* A person's page needs a source that can look them up; without one, the drawer shows what the
@@ -78,31 +76,37 @@ function SegmentOverview() {
 
   /* The same people, columns and all, as the People page narrowed to this segment. A source without
      `people` still lists its members from `profiles`, with nothing in the columns it cannot fill. */
-  const readMembers = async (at: number): Promise<PeoplePage> => {
-    const query = { limit: PAGE_SIZE, offset: at * PAGE_SIZE };
+  const readMembers = async (offset: number): Promise<PeoplePage> => {
+    const query = { limit: PAGE_SIZE, offset };
     if (config.stats?.people !== undefined) return config.stats.people({ ...query, segment: id });
     const found = await config.stats?.profiles?.(id, query);
     return { people: found?.profiles ?? [], total: found?.total ?? 0 };
   };
-  const membersQuery = useQuery({
-    queryKey: ['segment-members', id, page],
-    queryFn: () => readMembers(page),
+  /* Read on as the list's end nears the view, as on the People page. The page param is the offset,
+     counted in rows read, so a source that answers fewer than asked still goes on. */
+  const membersQuery = useInfiniteQuery({
+    queryKey: ['segment-members', id],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => readMembers(pageParam),
+    getNextPageParam: (last, _pages, offset) =>
+      last.people.length > 0 && offset + last.people.length < last.total
+        ? offset + last.people.length
+        : undefined,
     enabled: hasMembers,
-    /* The page before, while the next one loads; never another segment's members. */
-    placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
   });
 
-  const members = membersQuery.data;
+  /* Every page read so far, as one list. Someone who moved up a page between reads would show
+     twice; they show once, where they were first read. */
+  const members = useMemo(() => {
+    const pages = membersQuery.data?.pages;
+    if (pages === undefined) return undefined;
+    const seen = new Set<string>();
+    const people = pages
+      .flatMap((page) => page.people)
+      .filter((person) => !seen.has(person.id) && (seen.add(person.id), true));
+    return { people, total: pages[pages.length - 1]?.total ?? 0 };
+  }, [membersQuery.data]);
   const total = members?.total ?? 0;
-
-  /* The next page fetched as soon as this one is in, so paging on shows it at once. */
-  const hasNext = (page + 1) * PAGE_SIZE < total;
-  useEffect(() => {
-    if (!hasMembers || !hasNext) return;
-    queryClient
-      .query({ queryKey: ['segment-members', id, page + 1], queryFn: () => readMembers(page + 1) })
-      .catch(() => {});
-  }, [hasMembers, hasNext, id, page, queryClient]);
 
   /*
    * Neither in the code nor used by it. The source may still hold it, deployed from elsewhere (a
@@ -253,12 +257,16 @@ function SegmentOverview() {
           )
         )}
 
+        {/* A later page that failed: the members read before stay, with a way to try again. */}
+        {hasMembers && membersQuery.isError && (members?.people.length ?? 0) > 0 && (
+          <LoadError title={t('segments.membersFailed')} query={membersQuery} />
+        )}
         {hasMembers && (
           <PeopleList
             title={t('segments.members')}
             people={members?.people}
             total={total}
-            page={page}
+            page={0}
             pageSize={PAGE_SIZE}
             empty={
               membersQuery.isError ? (
@@ -274,10 +282,14 @@ function SegmentOverview() {
                 t('segments.noProfiles')
               )
             }
-            onPage={setPage}
-            onPastEnd={(last) => {
-              setPage(last);
-              void queryClient.invalidateQueries({ queryKey: ['segment-members', id] });
+            onPage={() => {}}
+            more={{
+              /* Not after a page failed: the error above says so, and scrolling would only ask
+                 again and again. Load more stays for another try. */
+              has: membersQuery.hasNextPage,
+              auto: !membersQuery.isFetchNextPageError,
+              loading: membersQuery.isFetchingNextPage,
+              load: () => void membersQuery.fetchNextPage(),
             }}
             onOpen={(person) => {
               if (hasPage) void navigate({ to: '/people/$id', params: { id: person.id } });

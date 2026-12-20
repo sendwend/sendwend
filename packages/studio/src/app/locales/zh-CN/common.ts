@@ -277,6 +277,7 @@ export default {
     size: '成员数',
     overTime: '趋势',
     members: '成员',
+    membersFailed: '更多成员加载失败。',
     noProfiles: '该分群没有返回任何用户。',
     notDefined: '被引用但未从 workflows 目录导出',
     definition: '定义',

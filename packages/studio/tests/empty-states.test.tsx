@@ -289,6 +289,25 @@ describe('a source that reports only part', () => {
     await waitFor(() => expect(screen.getByText('Showing 1–101 of 102')).toBeTruthy());
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
+
+  test("a segment's members read on into one list, with no pager", async () => {
+    const everyone = Array.from({ length: 30 }, (_, n) => ({ id: `p${n}`, email: `p${n}@x.io` }));
+    const asked: Array<string | undefined> = [];
+    open('/segments/buyers', {
+      people: ({ offset, limit, segment: id }) => {
+        asked.push(id);
+        return { people: everyone.slice(offset, offset + limit), total: everyone.length };
+      },
+    });
+    await screen.findAllByText('p0@x.io');
+    expect(screen.getByText('Showing 1–25 of 30')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getByText('Showing 1–30 of 30')).toBeTruthy());
+    expect(screen.getAllByText('p0@x.io').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(asked.every((id) => id === 'buyers')).toBe(true);
+  });
 });
 
 describe('something that is not there', () => {
