@@ -409,10 +409,12 @@ trigger.webhook();
 - `event` takes an optional payload `where` (typed by the event) and a profile
   `filter`; the user enters only when the event fired and both hold.
 - `enters` starts the journey when a user goes from not matching a named
-  segment to matching it. Membership is re-evaluated on the user's events and
-  identifies, and by the segment sweep (the cron trigger), which catches
-  segments entered by the clock alone. (`trigger.segment` is its earlier name,
-  still accepted.)
+  segment to matching it. Every write about a user (an event, an identify, a
+  device, a subscription) re-evaluates, in the same transaction, the segments
+  whose conditions read what it changed; a user's first write evaluates them
+  all. A condition that can turn by the clock alone (`within`, an inactivity
+  window) records when it next can, and the segment sweep (the cron trigger)
+  re-checks it then. (`trigger.segment` is its earlier name, still accepted.)
 - `date` starts a journey, once, for every known user its `filter` holds for
   when the time comes (below).
 - `webhook` compiles and deploys, but is not routed by the runtime yet: deploy
@@ -2006,6 +2008,18 @@ to run until they match. Without drizzle,
 alters them at runtime: `POST /bundle/deploy` checks the live database first
 and answers 503 with every missing table or column.
 
+**Upgrading to 15.0 (segment engine).** A breaking change with no migration
+path for old segment data. `sweep_pass` is gone; `segment_state` (when each
+user's timed conditions next can turn) and `segment_subject` (the users the
+engine has evaluated) are added; `segment` gains `seed_cursor`,
+`segment_member` gains `occurrence`, and `segment_start` is rebuilt (one row
+per owed start, keyed by occurrence and workflow, with `next_attempt_at` and
+`attempts`). Regenerate the drizzle file and let drizzle-kit write the
+migration, empty the segment tables, and redeploy: the deploy seeds every
+segment again, which starts nothing. The store's segment methods are replaced
+by `store.segments`, `sweepSegmentsPaged` is removed, and a segment entry's
+ledger occurrence is now `$segment:<segment>:<occurrence>`.
+
 **Upgrading to 12.0 (re-entry).** A breaking change with no migration path for
 old data. Every `workflow()` needs a `reentry` policy (`{ mode: 'never' }` is
 the old behaviour). The IR is version 3 (`reentry` is required), so IRs stored
@@ -2134,21 +2148,23 @@ On Postgres the engine also keeps:
   recorded, and counts as an open, but is not a click of the copy: `clicked_at`
   and the click rates are about the links of the content.
   A push carries `message_id`; report the tap with `messageOpened`.
-- **Segments.** The cron trigger runs `sweepSegments`, which keeps every
-  segment's membership and size, starts the journeys of segments entered by
-  the clock alone, and ends the seeding of the segments a deploy brought in new
-  or changed. Before that it starts the journeys of the date triggers that are
-  due. `POST /segments/sweep` runs it on demand. One SQL statement per
-  page finds who may have to change, compiled from the segments' conditions, and
-  the evaluator journeys use decides each of them, so a sweep costs what changed,
-  not how many users there are. Its response counts them as `evaluated`.
-  **A sweep spends a bounded time** (about 30 seconds on the segments, as much
-  on the date triggers) and keeps its place in the store (`sweep_pass`): when
-  there is more to change than one call gets through, the next sweep carries on
-  from where this one stopped instead of starting over, on every host. The
-  response's `finished` says whether the pass has been through every user;
-  seeding ends and the sizes are recorded when it has, so `sizes` is empty for
-  a sweep that left the pass unfinished.
+- **Segments.** Membership changes where the data does: one SQL statement,
+  under the user's lock, evaluates the segments a write can move and records
+  who entered (each entry with its own occurrence id) and who left. An entry
+  owes its journeys' starts as rows of `segment_start`, tried right away and,
+  if a start fails, retried by the sweep with backoff (from a minute, doubling,
+  at most a day); leaving drops the starts still owed. A failed start is
+  logged, not thrown to the caller that wrote the data. The cron trigger runs
+  `sweepSegments`, which seeds the segments a deploy brought in new or changed
+  (128 users per step, from a cursor kept on the segment, so a redeploy of the
+  same segment carries on), re-checks the users whose timed conditions are due
+  (`segment_state.recheck_at`), retries owed starts and records each segment's
+  size. Before that it starts the journeys of the date triggers that are due.
+  `POST /segments/sweep` runs it on demand. Its response counts the
+  (segment, user) pairs it evaluated as `evaluated`. **A sweep spends a bounded
+  time** (about 30 seconds on the segments, as much on the date triggers);
+  `finished: false` says work is left for the next one, and `sizes` is empty
+  until a sweep finishes.
 
 `@sendwend/studio/postgres` reads all of it for the studio.
 

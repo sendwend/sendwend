@@ -1,5 +1,5 @@
 import { PGlite } from '@electric-sql/pglite';
-import { PostgresJourneyStore, type SqlClientLike } from '../src/store/index';
+import { type JourneyStore, PostgresJourneyStore, type SqlClientLike } from '../src/store/index';
 import { TABLES, renderPostgresDdl } from '../src/store/tables';
 
 /**
@@ -52,12 +52,10 @@ export async function truncateAll(pg: Pick<PGlite, 'exec'>, schema = 'workflow')
 }
 
 /**
- * End the seeding of every deployed segment, as the first sweep after a deploy does — without
- * recording anyone. A test about entering a segment deploys, calls this, and then moves its user
- * in: the user was not in the segment when it was seeded.
+ * Seed every deployed segment to the end, as the sweep after a deploy does. A test about entering
+ * a segment deploys, calls this, and then moves its user in: the user was not in the segment when
+ * it was seeded, so the entry starts its journeys.
  */
-export async function seeded(
-  store: Pick<PostgresJourneyStore, 'seedingSegments' | 'finishSeeding'>
-): Promise<void> {
-  await store.finishSeeding(await store.seedingSegments());
+export async function seeded(store: Pick<JourneyStore, 'segments'>): Promise<void> {
+  while ((await store.segments.seed(Date.now())) !== undefined);
 }

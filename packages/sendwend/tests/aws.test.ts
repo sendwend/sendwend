@@ -1412,32 +1412,33 @@ describe('4.0: the run is bound to the registry', () => {
   });
 });
 
-describe('4.0: the sweep is resumable, one durable step per page', () => {
-  /** A Postgres store with every listSegmentCandidates call recorded, and page 0 slowed down by `delayMs`. */
-  function pagedStore(delayMs = 0) {
-    const pages: (string | undefined)[] = [];
+describe('4.0: the sweep is resumable, one durable step per round', () => {
+  /** A Postgres store with every seeding batch recorded, and the first slowed down by `delayMs`. */
+  function seededStore(delayMs = 0) {
+    const batches: number[] = [];
     const store = () => {
       const base = database.store;
-      return new Proxy(base, {
+      const segments = new Proxy(base.segments, {
         get(target, property, receiver) {
-          // One segment everyone is new to, so every seeded user is a candidate
-          if (property === 'listSegments') {
-            return async () => [{ id: 'everyone', condition: { type: 'and', conditions: [] } }];
-          }
-          if (property !== 'listSegmentCandidates') return Reflect.get(target, property, receiver);
-          return async (page: Parameters<JourneyStore['listSegmentCandidates']>[0]) => {
-            pages.push(page.after);
-            if (page.after === undefined && delayMs > 0) {
+          if (property !== 'seed') return Reflect.get(target, property, receiver);
+          return async (now: number, limit?: number) => {
+            if (batches.length === 0 && delayMs > 0) {
               await new Promise<void>((resolve) => {
                 setTimeout(resolve, delayMs);
               });
             }
-            return target.listSegmentCandidates(page);
+            const batch = await target.seed(now, limit);
+            if (batch !== undefined) batches.push(batch.users);
+            return batch;
           };
         },
       });
+      return new Proxy(base, {
+        get: (target, property, receiver) =>
+          property === 'segments' ? segments : Reflect.get(target, property, receiver),
+      });
     };
-    return { store, pages };
+    return { store, batches };
   }
 
   function sweeper(store: () => JourneyStore) {
@@ -1450,15 +1451,21 @@ describe('4.0: the sweep is resumable, one durable step per page', () => {
     });
   }
 
-  const seedUsers = (count: number) =>
-    pg.query(
+  /** `count` users, and a segment everyone is in, being seeded. */
+  const seedUsers = async (count: number) => {
+    await pg.query(
       `INSERT INTO workflow.profile (user_id, props)
        SELECT 'u' || lpad(i::text, 4, '0'), '{}' FROM generate_series(1, ${count}) i`
     );
+    await pg.query(
+      `INSERT INTO workflow.segment (id, condition, hash, seeding_since, seed_cursor)
+       VALUES ('everyone', '{"type":"and","conditions":[]}', 'h', now(), NULL)`
+    );
+  };
 
-  test('501 users are two page steps after maintenance, and the pass ends in the last', async () => {
+  test('501 users are four seeding steps after maintenance, and the last ends it', async () => {
     await seedUsers(501);
-    const { store, pages } = pagedStore();
+    const { store, batches } = seededStore();
     const { result } = await call(sweeper(store).handler, { type: SWEEP_EVENT_TYPE });
     expect(result.getResult()).toMatchObject({ evaluated: 501, started: [], finished: true });
     expect(result.getOperations().map((operation) => operation.getName())).toEqual([
@@ -1466,25 +1473,26 @@ describe('4.0: the sweep is resumable, one durable step per page', () => {
       'sweep:date:0',
       'sweep:page:0',
       'sweep:page:1',
+      'sweep:page:2',
+      'sweep:page:3',
     ]);
-    expect(pages).toEqual([undefined, 'u0500']);
+    expect(batches).toEqual([128, 128, 128, 117]);
   });
 
-  test('an invocation cut short replays its checkpointed pages instead of re-evaluating them', async () => {
+  test('an invocation cut short replays its checkpointed steps instead of seeding them again', async () => {
     await seedUsers(501);
-    const { store, pages } = pagedStore(300);
+    const { store, batches } = seededStore(300);
     const runner = new LocalDurableTestRunner({ handlerFunction: sweeper(store).handler });
     const running = runner.run({ payload: { type: SWEEP_EVENT_TYPE } });
-    // Cut the invocation at page 0's checkpoint: the page is kept, the rest replays on resume
+    // Cut the invocation at the first step's checkpoint: it is kept, the rest replays on resume
     await runner.getOperation('sweep:page:0').waitForData(WaitingOperationStatus.STARTED);
     await runner.pauseExecution();
     await runner.resumeExecution();
     const result = await running;
     expect(result.getResult()).toMatchObject({ evaluated: 501 });
     expect(result.getInvocations().length).toBeGreaterThan(1);
-    // Page 0 was listed once across both invocations: the replay took its checkpoint
-    expect(pages.filter((after) => after === undefined)).toHaveLength(1);
-    expect(pages.filter((after) => after === 'u0500')).toHaveLength(1);
+    // Every user was seeded once across both invocations
+    expect(batches.reduce((sum, n) => sum + n, 0)).toBe(501);
   }, 30_000);
 });
 

@@ -14,19 +14,17 @@ import {
   describeInFlight,
   pinnedWorkflows,
 } from '../inflight';
-import { BundleIR, type ConditionIR, type ReentryIR, type TriggerIR } from '../ir';
+import { BundleIR, type ReentryIR, type TriggerIR } from '../ir';
 import { isMessageId } from '../reporting/tracking';
 import { JourneyFactSource } from '../store/facts';
 import {
   type BundleVersion,
   type DateCandidate,
   type JourneyStore,
+  type OwedStart,
   type ProfileProps,
-  type ProfileSnapshot,
   SchemaMismatchError,
-  type SegmentCandidate,
-  type SegmentTriggerRoute,
-  type SegmentVerdict,
+  type SegmentChanges,
   type SuppressionChange,
   UserErasedError,
   isVisitorSubject,
@@ -165,7 +163,7 @@ export async function ingestEvent(
   // Membership is about now, not about when the event happened: an old event delivered late
   // (an offline buffer, a backfill) evaluated on its own clock would move every `within` window
   // back with it, enter the user into a segment they are not in today and start its journeys
-  started.push(...(await refreshSegmentTriggers(env, store, input.userId, Date.now())));
+  started.push(...(await refreshSegments(env, store, input.userId, { events: [input.event] })));
   return { id, stored, woke, started };
 }
 
@@ -245,147 +243,90 @@ async function startTriggeredJourneys(
 }
 
 /**
- * Segment-entry triggers, maintained lazily: on each ingest/identify for a
- * user, re-evaluate every trigger-routed segment for that user and act on the
- * membership transition (enter → start journeys, leave → drop membership so a
- * later re-qualification is a new entry attempt under the workflow's re-entry
- * policy). Purely time-driven drift (an inactivity
- * segment turning true by clock alone) has no event to ride on: the scheduled
- * sweep catches it (`sweepSegments`).
+ * Segment membership after a write about the user: the store evaluates, in one statement under
+ * the user's lock, the segments the write can move (and every segment for a user it has never
+ * evaluated), and records each entry with the starts it owes (store/segments.ts). Those starts
+ * run here, after the commit. Time-driven changes, an inactivity segment turning true by the
+ * clock alone, are the sweep's (`sweepSegments`). Membership is about now: an old event
+ * delivered late is evaluated on today's clock.
  */
-export async function refreshSegmentTriggers(
+export async function refreshSegments(
   env: JourneyEnv,
   store: JourneyStore,
   userId: string,
-  ts: number
-): Promise<string[]> {
-  return refreshSegments(env, store, userId, ts, await store.listSegmentTriggers());
-}
-
-/**
- * Re-evaluate segments for one user — the routed ones only, or with `segments` every one named —
- * and act on each membership transition: entering records the membership and starts the
- * segment's routed workflows, leaving drops it. A segment trigger therefore starts journeys for
- * users who enter after it is deployed; a user already a member is not entered again. Re-entry
- * rides on that edge: one qualification is one occurrence (`$segment:<segment>:<since>`, since
- * when the membership began), so a retried start is the same occurrence and only leaving and
- * matching again makes a new one for the workflow's `reentry` policy to judge.
- *
- * Why the membership writes and the starts are separate store calls, and why that is safe:
- * - Each segment's transition is one store operation. `addSegmentMember` writes the membership
- *   and the starts it owes (`segment_start`) in one locked transaction; `removeSegmentMember`
- *   drops both in one transaction. No failure leaves a segment half-entered or half-left.
- * - Starts come only from `pendingSegmentStarts`, which exists only once that transaction has
- *   committed, so a journey is never started for a membership that was not recorded. A start that
- *   fails stays pending and is retried by the next evaluation (the sweep, the user's next event);
- *   it is crossed off only once an instance is known to exist (`entryStarted`).
- * - A retried or concurrent start cannot run a journey twice: `startJourney` goes through the
- *   entry ledger, which holds one entry per (workflow, user, occurrence), and the membership
- *   insert is `ON CONFLICT DO NOTHING`.
- * - Segments are independent memberships. A failure on one leaves the others where they were;
- *   every evaluation recomputes each from facts and the stored membership, so the next one
- *   converges rather than building on a partial run.
- * Folding every segment's writes into one transaction would add nothing: the starts have to happen
- * after the commit anyway (a workflow instance cannot join a database transaction), which is what
- * the `segment_start` outbox already provides.
- */
-async function refreshSegments(
-  env: JourneyEnv,
-  store: JourneyStore,
-  userId: string,
-  ts: number,
-  routes: readonly SegmentTriggerRoute[],
-  segments: readonly string[] = [],
-  // A sweep loads each definition once for all its users, not once per user
-  definitions = new Map<string, ConditionIR | undefined>()
+  changes: SegmentChanges,
+  now = Date.now()
 ): Promise<string[]> {
   // Segments are about users: a visitor is not one until they sign in
   if (isVisitorSubject(userId)) return [];
-  const bySegment = new Map<string, SegmentTriggerRoute[]>(segments.map((name) => [name, []]));
-  for (const route of routes) {
-    const list = bySegment.get(route.segment) ?? [];
-    list.push(route);
-    bySegment.set(route.segment, list);
-  }
-  if (bySegment.size === 0) return [];
+  const { owed } = await store.segments.refresh(userId, changes, now);
+  return runOwedStarts(env, store, owed, now);
+}
 
-  const facts = new JourneyFactSource(store, userId);
+/**
+ * The starts segment entries owe, each through the entry ledger (`startJourney`), so a retried
+ * or concurrent attempt cannot run a journey twice. A start is crossed off once its instance is
+ * known to exist or the re-entry policy refused it; otherwise it is put off and the sweep tries
+ * it again (`segment_start.next_attempt_at`). A failure is logged, not thrown: the membership
+ * and the start it owes are committed, and the outbox is what retries it.
+ */
+export async function runOwedStarts(
+  env: JourneyEnv,
+  store: JourneyStore,
+  owed: readonly OwedStart[],
+  now = Date.now()
+): Promise<string[]> {
+  if (owed.length === 0) return [];
+  const routes = new Map(
+    (await store.listSegmentTriggers()).map((route) => [
+      `${route.segment}\u0000${route.workflow}`,
+      route,
+    ])
+  );
   const started: string[] = [];
-  const failures: unknown[] = [];
-  for (const [segmentId, segmentRoutes] of bySegment) {
-    if (!definitions.has(segmentId)) {
-      definitions.set(segmentId, await store.getSegmentCondition(segmentId));
-    }
-    const definition = definitions.get(segmentId);
-    if (definition === undefined) continue; // route without a definition: broken deploy, skip
-
-    const matches = await evaluateCondition(definition, facts, ts);
-    const member = await store.isSegmentMember(segmentId, userId);
-
-    if (matches && !member) {
-      // Entry transition: the membership and the starts it owes, recorded together. While the
-      // segment is being seeded nothing is owed: its membership is still being established, so
-      // this user was in it already for all anyone can tell (`SeedingSegment`)
-      const seeding = segmentRoutes.some((route) => route.seeding === true);
-      await store.addSegmentMember(
-        segmentId,
-        userId,
-        ts,
-        seeding ? [] : segmentRoutes.map((route) => route.workflow)
+  for (const start of owed) {
+    const route = routes.get(`${start.segment}\u0000${start.workflow}`);
+    try {
+      // The route went away with a deploy: nothing is owed any more
+      if (route === undefined) {
+        await store.segments.completeStart(start);
+        continue;
+      }
+      // The entry's own occurrence and time: every retry is the same instance id
+      const occurrence = `$segment:${start.segment}:${start.occurrence}`;
+      const { instanceId, outcome } = await startJourney(
+        env,
+        store,
+        route,
+        start.userId,
+        start.since,
+        occurrence,
+        { event: '$segment_entry', payload: { segment: start.segment } }
       );
-    } else if (!matches && member) {
-      await store.removeSegmentMember(segmentId, userId);
-      continue;
-    }
-    if (!matches) continue;
-
-    // Every start the entry still owes — a fresh entry's, or one an earlier evaluation failed on.
-    // Each is crossed off once its instance exists, so one workflow failing neither blocks the
-    // others nor gets lost: the next evaluation (the sweep, the user's next event) retries it.
-    const pending = new Map(
-      (await store.pendingSegmentStarts(segmentId, userId)).map((start) => [
-        start.workflow,
-        Math.round(start.since),
-      ])
-    );
-    for (const route of segmentRoutes) {
-      const since = pending.get(route.workflow);
-      if (since === undefined) continue;
+      if (instanceId !== null) started.push(instanceId);
+      // A duplicate means another attempt of this occurrence holds the entry, one whose create
+      // may still fail and roll the entry back: crossed off only once it is known to have started
+      if (
+        instanceId !== null ||
+        outcome === 'refused' ||
+        (await entryStarted(env, store, route.workflow, start.userId, occurrence))
+      ) {
+        await store.segments.completeStart(start);
+      } else {
+        await store.segments.deferStart(start, now);
+      }
+    } catch (error) {
+      console.warn(
+        `[workflow] starting ${start.workflow} for ${start.userId} on entering ${start.segment} failed`,
+        error
+      );
       try {
-        // The membership's start, not this evaluation's clock: every retry of the start is the
-        // same occurrence with the same instance id, and the entry is anchored where the user
-        // qualified
-        const occurrence = `$segment:${segmentId}:${since}`;
-        const { instanceId, outcome } = await startJourney(
-          env,
-          store,
-          route,
-          userId,
-          since,
-          occurrence,
-          { event: '$segment_entry', payload: { segment: segmentId } }
-        );
-        if (instanceId !== null) started.push(instanceId);
-        // Crossed off once an instance is known to exist, or once the re-entry policy refused
-        // this qualification (it is not queued for later: the next one is a new edge). A
-        // duplicate means another attempt of this occurrence holds the entry — one whose create
-        // may still fail and roll the entry back; crossing the start off on its word would lose
-        // the journey for good. Left pending, the next evaluation asks again, and the ledger
-        // keeps that from starting a second one.
-        if (
-          instanceId !== null ||
-          outcome === 'refused' ||
-          (await entryStarted(env, store, route.workflow, userId, occurrence))
-        ) {
-          await store.completeSegmentStart(segmentId, userId, route.workflow);
-        }
-      } catch (error) {
-        failures.push(error);
+        await store.segments.deferStart(start, now);
+      } catch {
+        // Its next_attempt_at stands: the sweep tries it then
       }
     }
   }
-  // Surface a failure to the caller (an ingest answers 500) once every start had its chance
-  if (failures.length > 0) throw failures[0];
   return started;
 }
 
@@ -542,15 +483,15 @@ export const VISITOR_RETENTION_MS = 90 * 24 * 60 * 60_000;
 /** Visitors one sweep prunes: the next sweep goes on. */
 const VISITOR_PRUNE_BATCH = 100;
 
-/** How many users one sweep page evaluates: a unit of resumable work (AWS checkpoints each). */
+/** How many users one date-trigger page fans out to: a unit of resumable work (AWS checkpoints each). */
 export const SWEEP_PAGE_SIZE = 500;
 
 /**
  * What the sweep does before it looks at any user: the runtime's own upkeep (AWS: unconfirmed
  * starts, executions that ended unseen), the entries whose start or instance was lost, and the
  * erasures left unfinished (an instance would not stop). A failure of any is logged, never
- * fatal: the pages still run. Users whose erasure is still pending afterwards are skipped by
- * every page (`sweepSegmentsPaged`).
+ * fatal: the sweep still runs. A user whose erasure is still pending afterwards is skipped by
+ * every segment evaluation (the erasure tombstone).
  */
 export async function sweepMaintenance(env: JourneyEnv, store: JourneyStore): Promise<void> {
   try {
@@ -583,258 +524,6 @@ export async function sweepMaintenance(env: JourneyEnv, store: JourneyStore): Pr
       console.error(`[workflow] erasure of ${userId} failed`, error);
     }
   }
-}
-
-export interface SweepPage {
-  /** Users evaluated on this page (those being erased are listed but skipped). */
-  evaluated: number;
-  /** Journeys the segments' entries started on this page. */
-  started: string[];
-  /**
-   * The last user this page went through, to resume past (`after`); undefined when the page was
-   * empty. Short of the last one listed when the page stopped at its deadline.
-   */
-  lastUserId?: string | undefined;
-  /** Whether another page may follow: the page was full, or it stopped at its deadline. */
-  more: boolean;
-}
-
-/**
- * Users a sweep page evaluates at once. Each evaluation is a few round trips to the database,
- * and a scheduled sweep need not run near it: one at a time, a page of 500 took minutes.
- */
-export const SWEEP_CONCURRENCY = 32;
-
-/**
- * Users a sweep page settles at once, in the order listed: one profile read and one bulk write
- * however many it holds, and the unit the page's deadline and resume point are kept in.
- */
-export const SWEEP_BATCH = 128;
-
-/** `run` over every item, at most `limit` at a time. */
-async function inParallel<T>(
-  items: readonly T[],
-  limit: number,
-  run: (item: T) => Promise<void>
-): Promise<void> {
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) {
-      const item = items[next++];
-      await run(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
-}
-
-/**
- * One page of the sweep: the next users (ascending, at most `limit`) the store says may have a
- * membership to change, evaluated for those segments only. The pages are what makes the sweep
- * resumable: `sweepSegmentPass` saves its place in the store after each one.
- *
- * The page goes through its users in order, `SWEEP_BATCH` at a time, and every batch settles
- * its users the same way before the next begins. A membership that changes without starting
- * anything — a leave, or an entry to a segment no workflow is routed from or that is still being
- * seeded (a new segment's first pass) — is written in bulk (`applySegmentVerdicts`), with what
- * SQL decided in the listing and what the evaluator decided on the batch's profiles, read in one
- * statement. Each such write carries the stamp of the facts its verdict was reached on and is
- * made only while they hold; a leave drops only the membership it saw. Anything else — an entry
- * that owes a start, a membership with a start pending, a write whose facts changed, a batch
- * whose bulk write failed — goes through `refreshSegments` user by user, `SWEEP_CONCURRENCY` at
- * a time. Past `deadline` (epoch ms) no batch and no per-user refresh begins, and the page
- * reports the last user up to which everyone listed is settled, so a page never holds a sweep
- * far beyond its budget and resumes exactly where it stopped.
- */
-export async function sweepSegmentsPaged(
-  env: JourneyEnv,
-  store: JourneyStore,
-  page: {
-    after?: string | undefined;
-    limit?: number | undefined;
-    now?: number | undefined;
-    deadline?: number | undefined;
-  }
-): Promise<SweepPage> {
-  const now = page.now ?? Date.now();
-  const limit = page.limit ?? SWEEP_PAGE_SIZE;
-  const [segments, routes, erasures] = await Promise.all([
-    store.listSegments(),
-    store.listSegmentTriggers(),
-    // Read per page, not once up front: an erasure requested since the last page is honored too
-    store.pendingErasures(),
-  ]);
-  const erasing = new Set(erasures);
-  const listed = await store.listSegmentCandidates({ segments, now, after: page.after, limit });
-  const lastListed = listed.at(-1)?.userId;
-  // A store that ignores `after` would hand back the same page forever: refuse to loop on it.
-  // Equality only — the order is the store's collation, which JavaScript's `<` does not know
-  if (page.after !== undefined && lastListed === page.after) {
-    throw new Error(
-      `listSegmentCandidates did not advance past ${page.after}: the store ignores 'after'`
-    );
-  }
-  const candidates = listed.filter(({ userId }) => !erasing.has(userId));
-  const definitions = new Map<string, ConditionIR | undefined>(
-    segments.map((segment) => [segment.id, segment.condition])
-  );
-
-  // An entry owes no start where refreshSegments would pass none: no route, or one seeding
-  const owesNoStart = new Set(
-    segments
-      .map(({ id }) => id)
-      .filter((id) => {
-        const own = routes.filter((route) => route.segment === id);
-        return own.length === 0 || own.some((route) => route.seeding === true);
-      })
-  );
-  const bulk = store.applySegmentVerdicts !== undefined;
-  // The evaluator's verdicts are written in bulk only on a profile read with its facts' stamp
-  const snapshots = bulk && store.getProfiles !== undefined;
-  const started: string[] = [];
-  const past = () => page.deadline !== undefined && Date.now() >= page.deadline;
-  /** The per-user path: `refreshSegments` for these segments only, a failure logged and kept for the next sweep. */
-  const refresh = async (userId: string, named: readonly string[]) => {
-    const owed = routes.filter((route) => named.includes(route.segment));
-    try {
-      started.push(...(await refreshSegments(env, store, userId, now, owed, named, definitions)));
-    } catch (error) {
-      // One user's failed start is kept for the next sweep; it must not stop everyone else's
-      console.error(`[workflow] segment refresh for ${userId} failed`, error);
-    }
-  };
-  /**
-   * Write memberships in bulk, answering those left to the per-user path: the users whose facts
-   * changed since their verdict was reached, or everyone, should the write fail (a lock or
-   * statement timeout, a full lock table): one batch in trouble does not stop the page.
-   */
-  const apply = async (
-    enter: SegmentVerdict[],
-    leave: SegmentVerdict[]
-  ): Promise<SegmentVerdict[]> => {
-    if (enter.length === 0 && leave.length === 0) return [];
-    try {
-      return (await store.applySegmentVerdicts?.({ enter, leave }, now)) ?? [];
-    } catch (error) {
-      console.error('[workflow] writing a sweep batch in bulk failed, going user by user', error);
-      return [...enter, ...leave];
-    }
-  };
-
-  let evaluated = 0;
-  /** Every user listed up to and including this one is settled: where a cut page resumes. */
-  let settledThrough = page.after;
-  for (let i = 0; i < listed.length; i += SWEEP_BATCH) {
-    // Past the deadline no batch begins; the first always does, so every page moves on
-    if (i > 0 && past()) return { evaluated, started, lastUserId: settledThrough, more: true };
-    const batch = listed.slice(i, i + SWEEP_BATCH).filter(({ userId }) => !erasing.has(userId));
-    const enter: SegmentVerdict[] = [];
-    const leave: SegmentVerdict[] = [];
-    /** Per user, the segments `refreshSegments` decides. */
-    const perUser = new Map<string, string[]>();
-    const later = (userId: string, segment: string) =>
-      perUser.set(userId, [...(perUser.get(userId) ?? []), segment]);
-    /** Per user, the segments the evaluator decides here, and the memberships they hold now. */
-    const deciding: { userId: string; segments: string[]; members: Map<string, number> }[] = [];
-    for (const { userId, segments: named, verdicts, members, stamp } of batch) {
-      // Maps of own keys: a segment may be named `constructor`
-      const verdictOf = new Map(bulk ? Object.entries(verdicts ?? {}) : []);
-      const memberOf = new Map(Object.entries(members ?? {}));
-      const decide: string[] = [];
-      for (const segment of named) {
-        const verdict = verdictOf.get(segment);
-        const since = memberOf.get(segment);
-        if (verdict === false && since !== undefined) {
-          leave.push({ segment, userId, since, stamp });
-        } else if (verdict === true && owesNoStart.has(segment)) {
-          enter.push({ segment, userId, stamp });
-        } else if (
-          verdict === null &&
-          snapshots &&
-          owesNoStart.has(segment) &&
-          members !== undefined
-        ) {
-          decide.push(segment);
-        } else later(userId, segment);
-      }
-      if (decide.length > 0) deciding.push({ userId, segments: decide, members: memberOf });
-    }
-
-    if (deciding.length > 0) {
-      // The batch's profiles in one statement, each with the stamp of the facts it was read
-      // with: a verdict reached on it is written only while those very facts hold. An event
-      // condition's reads are the only ones left per user, and an event since moves the stamp
-      let profiles: Map<string, ProfileSnapshot> | undefined;
-      try {
-        profiles = await store.getProfiles?.(deciding.map(({ userId }) => userId));
-      } catch (error) {
-        console.error('[workflow] reading a sweep batch of profiles failed', error);
-      }
-      await inParallel(
-        deciding,
-        SWEEP_CONCURRENCY,
-        async ({ userId, segments: decide, members }) => {
-          const snapshot = profiles?.get(userId);
-          if (snapshot === undefined) {
-            for (const segment of decide) later(userId, segment);
-            return;
-          }
-          const facts = new JourneyFactSource(
-            store,
-            userId,
-            () => Promise.resolve(userId),
-            () => Promise.resolve(snapshot.props)
-          );
-          for (const segment of decide) {
-            try {
-              const definition = definitions.get(segment);
-              if (definition === undefined) continue;
-              const matches = await evaluateCondition(definition, facts, now);
-              const since = members.get(segment);
-              const stamp = snapshot.stamp;
-              if (matches && since === undefined) enter.push({ segment, userId, stamp });
-              else if (!matches && since !== undefined)
-                leave.push({ segment, userId, since, stamp });
-            } catch (error) {
-              console.error(`[workflow] segment ${segment} for ${userId} failed`, error);
-              later(userId, segment);
-            }
-          }
-        }
-      );
-    }
-
-    for (const { userId, segment } of await apply(enter, leave)) later(userId, segment);
-    // User by user, in the order listed. Past the deadline none begins (but a page's first,
-    // so the page moves on), and the page stops at the first left undone
-    const order = batch.map(({ userId }) => userId).filter((userId) => perUser.has(userId));
-    const done = new Set<string>();
-    await inParallel(order, SWEEP_CONCURRENCY, async (userId) => {
-      if (past() && !(i === 0 && userId === order[0])) return;
-      await refresh(userId, perUser.get(userId) ?? []);
-      done.add(userId);
-    });
-    const settled = ({ userId }: SegmentCandidate) => !perUser.has(userId) || done.has(userId);
-    const left = batch.find((candidate) => !settled(candidate));
-    if (left !== undefined) {
-      // Users past the cut that were settled are not listed again, so they are counted here
-      evaluated += batch.filter(settled).length;
-      const at = listed.findIndex(({ userId }) => userId === left.userId);
-      return {
-        evaluated,
-        started,
-        lastUserId: at > 0 ? listed[at - 1]?.userId : page.after,
-        more: true,
-      };
-    }
-    evaluated += batch.length;
-    settledThrough = listed[Math.min(i + SWEEP_BATCH, listed.length) - 1]?.userId;
-  }
-  return {
-    evaluated,
-    started,
-    lastUserId: lastListed,
-    more: listed.length >= limit,
-  };
 }
 
 /** What a journey a date trigger started names as the event that started it. */
@@ -999,31 +688,34 @@ export async function sweepDateTriggers(
  */
 export const SWEEP_BUDGET_MS = 30_000;
 
-/** What one sweep did of the pass over the segments. */
+/** What one sweep did of the segments. */
 export interface SegmentPassSlice {
-  /** Users evaluated by this sweep. */
+  /** (segment, user) pairs evaluated by this sweep: seeding batches and due re-checks. */
   evaluated: number;
   /** Journeys the segments' entries started in this sweep. */
   started: string[];
-  /** The sizes recorded at the end of the pass; empty until then. */
+  /** The sizes recorded once nothing was left to do; empty until then. */
   sizes: { segment: string; size: number }[];
-  /** Whether the pass has now been through every user. */
+  /** Whether nothing is left: no seeding under way, no pair due, no start due. */
   finished: boolean;
   /** Whether it stopped for the budget alone, so calling again goes on at once. */
   more: boolean;
 }
 
+/** Owed starts one sweep step retries. */
+const START_BATCH = 50;
+
 /**
- * The pass over the segments, from wherever the store says it is: page after page until every
- * user has been gone through or `budgetMs` is spent (0: one page). The place is saved after each
- * page (`sweep_pass`), so a sweep that is cut off — by the budget, a timeout, a deploy — costs
- * the page in flight, and that page done again changes nothing: whoever it already recorded is
- * no longer a candidate.
- *
- * The pass ends once, however many sweeps it took: the segments that were being seeded when it
- * began are seeded (only a pass that began with them has been through every user for them),
- * and the sizes are recorded. Two sweeps on one pass (an overlap, one called by hand) both do
- * their page; the one whose place was moved under it stops there.
+ * The segments' share of the sweep, batch after batch until nothing is left or `budgetMs` is
+ * spent (0: one round of each). Each batch is one transaction under the users' locks
+ * (store/segments.ts), so a sweep cut off anywhere loses at most the batch in flight, and that
+ * batch done again changes nothing. Three kinds of work, in this order:
+ * - seeding: a new or changed segment over every known user, recording who is in it without
+ *   starting anything, then going live;
+ * - re-checks: the (segment, user) pairs whose condition can have changed by the clock alone
+ *   since they were last evaluated (`segment_state.recheck_at`);
+ * - starts: those an entry owes that failed or were never tried (`segment_start.next_attempt_at`).
+ * Every other change of membership happened on the write that caused it.
  */
 export async function sweepSegmentPass(
   env: JourneyEnv,
@@ -1032,39 +724,30 @@ export async function sweepSegmentPass(
   budgetMs = SWEEP_BUDGET_MS
 ): Promise<SegmentPassSlice> {
   const began = Date.now();
-  const pass = await store.openSweepPass(now);
   let evaluated = 0;
   const started: string[] = [];
   for (;;) {
-    const page = await sweepSegmentsPaged(env, store, {
-      after: pass.after,
-      limit: SWEEP_PAGE_SIZE,
-      now,
-      // Checked within the page too: a page of slow evaluations ran well past the budget, into
-      // the next scheduled sweep, which then did the same users again
-      ...(budgetMs > 0 ? { deadline: began + budgetMs } : {}),
-    });
-    evaluated += page.evaluated;
-    started.push(...page.started);
-    // Cut before it settled anyone: keep the place and the pass open for the next sweep
-    if (page.more && page.lastUserId === pass.after) {
-      return { evaluated, started, sizes: [], finished: false, more: true };
+    let progressed = false;
+    const seeded = await store.segments.seed(now);
+    if (seeded !== undefined) {
+      evaluated += seeded.users;
+      progressed = true;
     }
-    if (!page.more || page.lastUserId === undefined) break;
-    const progress = { after: page.lastUserId, evaluated: page.evaluated };
-    if (!(await store.advanceSweepPass(pass, progress))) {
-      return { evaluated, started, sizes: [], finished: false, more: false };
-    }
-    pass.after = page.lastUserId;
-    if (Date.now() - began >= budgetMs) {
-      return { evaluated, started, sizes: [], finished: false, more: true };
+    const due = await store.segments.sweepDue(now);
+    evaluated += due.users;
+    started.push(...(await runOwedStarts(env, store, due.owed, now)));
+    if (due.users > 0) progressed = true;
+    const starts = await store.segments.dueStarts(now, START_BATCH);
+    started.push(...(await runOwedStarts(env, store, starts, now)));
+    if (starts.length > 0) progressed = true;
+    if (!progressed) break;
+    if (budgetMs <= 0 || Date.now() - began >= budgetMs) {
+      const more = await store.segments.pending(now);
+      if (more) return { evaluated, started, sizes: [], finished: false, more: true };
+      break;
     }
   }
-  // Seeded before the pass is removed: cut off in between, the next sweep finds the pass at its
-  // last page and ends it again, which repeats nothing
-  await store.finishSeeding(pass.seeding);
   const sizes = await store.reporting.snapshotSegments(now);
-  await store.finishSweepPass(pass);
   return { evaluated, started, sizes, finished: true, more: false };
 }
 
@@ -1341,8 +1024,8 @@ export async function identifyUser(
     userId,
     Object.keys(props).map(profileUpdatedEvent)
   );
-  // A profile change can move the user into (or out of) a trigger-routed segment
-  const started = await refreshSegmentTriggers(env, store, userId, ts);
+  // A profile change can move the user into (or out of) a segment that reads what it patched
+  const started = await refreshSegments(env, store, userId, { properties: Object.keys(props) }, ts);
   return { ok: true, props: merged, woke, started };
 }
 
@@ -1384,7 +1067,7 @@ export async function linkVisitor(
     ...merge.events,
     ...merge.props.map(profileUpdatedEvent),
   ]);
-  await refreshSegmentTriggers(env, store, userId, Date.now());
+  await refreshSegments(env, store, userId, { all: true });
 }
 
 /**
@@ -1412,8 +1095,10 @@ export async function registerDevice(
     at: Date.now(),
   });
   let woke = await wakeSubscribers(env, store, subject, [DEVICES_UPDATED_EVENT]);
+  await refreshSegments(env, store, subject, { devices: true });
   for (const owner of previous) {
     woke += await wakeSubscribers(env, store, owner, [DEVICES_UPDATED_EVENT]);
+    await refreshSegments(env, store, owner, { devices: true });
   }
   return { ok: true, woke };
 }
@@ -1524,8 +1209,9 @@ export async function unbindDevice(
   store: JourneyStore
 ): Promise<{ ok: true; woke: number }> {
   const owner = await store.unbindDevice(token);
-  const woke =
-    owner === undefined ? 0 : await wakeSubscribers(env, store, owner, [DEVICES_UPDATED_EVENT]);
+  if (owner === undefined) return { ok: true, woke: 0 };
+  const woke = await wakeSubscribers(env, store, owner, [DEVICES_UPDATED_EVENT]);
+  await refreshSegments(env, store, owner, { devices: true });
   return { ok: true, woke };
 }
 
@@ -1536,8 +1222,9 @@ export async function removeDevice(
   store: JourneyStore
 ): Promise<{ ok: true; woke: number }> {
   const owner = await store.removeDevice(token);
-  const woke =
-    owner === undefined ? 0 : await wakeSubscribers(env, store, owner, [DEVICES_UPDATED_EVENT]);
+  if (owner === undefined) return { ok: true, woke: 0 };
+  const woke = await wakeSubscribers(env, store, owner, [DEVICES_UPDATED_EVENT]);
+  await refreshSegments(env, store, owner, { devices: true });
   return { ok: true, woke };
 }
 
@@ -1850,6 +1537,7 @@ export async function setSubscriptions(
           ? DEVICES_UPDATED_EVENT
           : profileUpdatedEvent(RECIPIENT_PROPERTY.email ?? 'email');
       await wakeSubscribers(env, store, userId, [wake]);
+      await refreshSegments(env, store, userId, { channels: [channel] }, now);
     }
   }
   return readSubscriptions(store, userId, topics);

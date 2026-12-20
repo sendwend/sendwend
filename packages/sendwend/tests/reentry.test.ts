@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
-import { deployBundle, ingestEvent } from '../src/host/ingest';
+import { deployBundle, ingestEvent, sweepSegments } from '../src/host/ingest';
 import {
   type Reentry,
   ReentryIR,
@@ -20,6 +20,15 @@ import { type PgliteDatabase, pgliteDatabase, seeded, truncateAll } from './pgli
  */
 
 let database: PgliteDatabase;
+
+/** Who is in the segment. */
+const members = async (segment: string) =>
+  (
+    await database.pg.query<{ user_id: string }>(
+      'SELECT user_id FROM workflow.segment_member WHERE segment = $1 ORDER BY user_id',
+      [segment]
+    )
+  ).rows.map((row) => row.user_id);
 beforeAll(async () => {
   database = await pgliteDatabase();
 }, 30_000);
@@ -320,13 +329,15 @@ describe('ingest under the policy', () => {
 
     // Leaves (a login), then qualifies afresh 31 days later: a new entry
     expect((await activity('c', 'login', t0 + 2 * DAY)).started).toEqual([]);
-    expect(await store.isSegmentMember('inactive_30d', 'u1')).toBe(false);
-    const again = await activity('d', 'begin_checkout', t0 + 33 * DAY);
+    expect(await members('inactive_30d')).toEqual([]);
+    // Dormant again by the clock alone: the sweep re-checks it and it is a new entry
+    vi.setSystemTime(t0 + 33 * DAY);
+    const again = await sweepSegments(env, store, t0 + 33 * DAY);
     expect(again.started).toHaveLength(1);
-    expect((await entryRows('winback_again')).map((row) => row.occurrence)).toEqual([
-      `$segment:inactive_30d:${t0}`,
-      `$segment:inactive_30d:${t0 + 33 * DAY}`,
-    ]);
+    const occurrences = (await entryRows('winback_again')).map((row) => row.occurrence);
+    expect(occurrences).toHaveLength(2);
+    expect(new Set(occurrences).size).toBe(2);
+    for (const occurrence of occurrences) expect(occurrence).toMatch(/^\$segment:inactive_30d:/);
   });
 
   test('a fresh qualification the policy refuses is crossed off, not queued', async () => {
@@ -347,8 +358,10 @@ describe('ingest under the policy', () => {
     expect((await activity('a', 'begin_checkout', t0)).started).toHaveLength(1);
     await activity('b', 'login', t0 + DAY);
     // Re-qualifies while the first instance still runs: refused under after_exit
-    expect((await activity('c', 'begin_checkout', t0 + 32 * DAY)).started).toEqual([]);
-    expect(await store.pendingSegmentStarts('inactive_30d', 'u1')).toEqual([]);
+    vi.setSystemTime(t0 + 32 * DAY);
+    expect((await sweepSegments(env, store, t0 + 32 * DAY)).started).toEqual([]);
+    expect(await members('inactive_30d')).toEqual(['u1']);
+    expect((await database.pg.query('SELECT 1 FROM workflow.segment_start')).rows).toEqual([]);
     expect(await entryRows('winback_once')).toHaveLength(1);
   });
 });

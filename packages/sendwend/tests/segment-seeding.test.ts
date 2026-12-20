@@ -48,7 +48,12 @@ const members = async (id = 'pro') =>
   ).map((row) => row.user_id);
 const owed = async () =>
   (await database.client.query('SELECT 1 FROM workflow.segment_start')).length;
-const seeding = () => database.store.seedingSegments().then((list) => list.map(({ id }) => id));
+const seedingRows = () =>
+  database.client.query<{ id: string; since: string; cursor: string | null }>(
+    `SELECT id, seeding_since::text AS since, seed_cursor AS cursor FROM workflow.segment
+     WHERE seeding_since IS NOT NULL ORDER BY id`
+  );
+const seeding = () => seedingRows().then((list) => list.map(({ id }) => id));
 
 describe('the people already in a segment do not enter it', () => {
   test('segment and trigger deployed together: the first sweep records them and starts nothing', async () => {
@@ -117,9 +122,9 @@ describe('what starts a seeding over', () => {
   test('redeploying the same bundle does not: every version applies it again', async () => {
     const { env, store } = setup();
     await deployBundle(env, withTrigger(pro), store);
-    const [begun] = await store.seedingSegments();
+    const [begun] = await seedingRows();
     await deployBundle(env, withTrigger(pro), store);
-    expect(await store.seedingSegments()).toEqual([begun]);
+    expect(await seedingRows()).toEqual([begun]);
 
     await sweepSegments(env, store);
     await deployBundle(env, withTrigger(pro), store);
@@ -159,18 +164,27 @@ describe('what starts a seeding over', () => {
     expect(await seeding()).toEqual(['pro', 'pro_with_email']);
   });
 
-  test('a sweep ends the seeding it began with, not one a deploy started meanwhile', async () => {
+  test('a seeding a deploy starts over begins again from the first user', async () => {
     const { env, store } = setup();
+    await store.mergeProfile('a', { subscription_plan: 'pro' });
+    await store.mergeProfile('b', { subscription_plan: 'pro' });
     await deployBundle(env, withTrigger(pro), store);
-    const begun = await store.seedingSegments();
-    // A deploy lands while that sweep is still paging: another condition, another seeding
+    // A batch of one: the seeding is under way, past 'a'
+    expect(await store.segments.seed(Date.now(), 1)).toEqual({
+      segment: 'pro',
+      users: 1,
+      done: false,
+    });
+    expect((await seedingRows())[0]?.cursor).toBe('a');
+    // A deploy lands with another condition: another seeding, from the start
     await new Promise<void>((resolve) => {
       setTimeout(resolve, 5);
     });
     await deployBundle(env, withTrigger(paid), store);
-
-    await store.finishSeeding(begun);
-    expect(await seeding()).toEqual(['pro']);
+    expect((await seedingRows())[0]?.cursor).toBeNull();
+    await sweepSegments(env, store);
+    expect(await members()).toEqual(['a', 'b']);
+    expect(await seeding()).toEqual([]);
   });
 });
 

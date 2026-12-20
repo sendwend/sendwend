@@ -230,7 +230,11 @@ describe('identify', () => {
     expect(await database.client.query('SELECT workflow, user_id FROM workflow.entry')).toEqual([
       { workflow: 'vip_welcome', user_id: 'u3' },
     ]);
-    expect(await database.store.isSegmentMember('vip', 'u3')).toBe(true);
+    expect(
+      await database.client.query(
+        "SELECT user_id FROM workflow.segment_member WHERE segment = 'vip'"
+      )
+    ).toEqual([{ user_id: 'u3' }]);
   });
 });
 
@@ -361,9 +365,6 @@ describe('a user with an erasure tombstone is refused everywhere that writes abo
     await expect(
       store.upsertDevice({ userId: 'u1', token: 't1', platform: 'ios', at: 1 })
     ).rejects.toBeInstanceOf(UserErasedError);
-    await expect(store.addSegmentMember('s', 'u1', 1, ['w'])).rejects.toBeInstanceOf(
-      UserErasedError
-    );
     await expect(
       store.enterJourney({
         occurrence: 'test',
@@ -695,8 +696,11 @@ describe('the host boundary', () => {
     const { env, store, call } = host(
       { ENVIRONMENT: 'development' },
       {
-        listSegments: async () => {
-          throw new Error('relation "workflow.segment" does not exist');
+        listSegmentTriggers: async () => {
+          throw new Error('relation "workflow.segment_trigger" does not exist');
+        },
+        dueDateTriggers: async () => {
+          throw new Error('relation "workflow.date_trigger" does not exist');
         },
       }
     );

@@ -140,10 +140,11 @@ const WRITES: Write[] = [
       store.upsertDevice({ token: `t-${userId}`, userId, platform: 'ios', at: 1 }),
   },
   {
-    name: 'addSegmentMember',
-    tables: ['segment_member', 'segment_start'],
-    refused: true,
-    run: (store, userId) => store.addSegmentMember('s', userId, 1, ['w']),
+    // An erased user is left out of the evaluation: nothing written, nothing thrown
+    name: 'segments.refresh',
+    tables: ['segment_member', 'segment_subject'],
+    refused: false,
+    run: (store, userId) => store.segments.refresh(userId, { all: true }, 1),
   },
   {
     name: 'subscribe',
@@ -240,6 +241,11 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
       `TRUNCATE ${Object.values(TABLES)
         .map((t) => `"${schema}"."${t.name}"`)
         .join(', ')}`
+    );
+    // A segment everyone is in, for the segment engine's writes
+    await a.unsafe(
+      `INSERT INTO "${schema}".segment (id, condition, hash, seeding_since, seed_cursor)
+       VALUES ('s', '{"type":"and","conditions":[]}', 'h', NULL, NULL)`
     );
   });
 
@@ -449,7 +455,7 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
       await storeB.insertEvent({ id: 'e', userId: 'u2', event: 'x', ts: 1, payload: {} })
     ).toBe(true);
     await storeB.subscribe('h2', 'u2', ['x'], 1);
-    await storeB.addSegmentMember('s', 'u2', 1, ['w']);
+    await storeB.segments.refresh('u2', { all: true }, 1);
     await storeB.reporting.instanceStarted({
       workflow: 'w',
       instanceId: 'i2',
@@ -474,7 +480,12 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
     await storeA.insertEvent({ id: 'e', userId: 'u1', event: 'x', ts: 1, payload: {} });
     await storeA.upsertDevice({ token: 't', userId: 'u1', platform: 'ios', at: 1 });
     await storeA.subscribe('h', 'u1', ['x'], 1);
-    await storeA.addSegmentMember('s', 'u1', 1, ['w']);
+    await storeA.segments.refresh('u1', { all: true }, 1);
+    // Segment 's' has no route, so the start it would owe is written by hand
+    await a.unsafe(
+      `INSERT INTO "${schema}"."segment_start" (occurrence, workflow, segment, user_id, ts, next_attempt_at, attempts)
+       VALUES ('o', 'w', 's', 'u1', now(), now(), 0)`
+    );
     expect(await storeA.enterJourney(entry('u1', 'i1'))).toBe('entered');
     expect(await storeA.admitInstance('i1', 'u1')).toBe(true);
     await storeA.reporting.instanceStarted({
@@ -494,6 +505,7 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
       'subscription',
       'segment_member',
       'segment_start',
+      'segment_subject',
       'entry',
       'execution',
       'instance',

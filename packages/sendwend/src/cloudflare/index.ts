@@ -25,7 +25,6 @@ export {
   sweepMaintenance,
   sweepSegments,
   sweepSegmentPass,
-  sweepSegmentsPaged,
   SWEEP_BUDGET_MS,
   SWEEP_PAGE_SIZE,
 } from '../host/ingest';
@@ -36,7 +35,6 @@ export type { Authorize } from '../host/auth';
 export type {
   DeployResult,
   DeviceRegistration,
-  SweepPage,
   SweepResult,
   IdentifyResult,
   IngestInput,
@@ -110,7 +108,6 @@ export type {
   JourneyStore,
   PostgresJourneyStoreOptions,
   ProfileProps,
-  SegmentCandidate,
   SegmentTriggerRoute,
   SqlClientLike,
   StoreLease,

@@ -22,20 +22,16 @@ import type {
   JourneyReporting,
   JourneyStore,
   ProfileProps,
-  ProfileSnapshot,
   RunningInstance,
   RunningPin,
-  SeedingSegment,
-  SegmentCandidate,
   SegmentTriggerRoute,
-  SegmentVerdict,
   SuppressionChanges,
-  SweepPass,
   TriggerRoute,
   UnadmittedEntry,
   VisitorMerge,
 } from './index';
 import { PostgresReporting } from './postgres-reporting';
+import { SegmentEngine } from './segments';
 import { type SqlClientLike, uuidv7 } from './sql';
 import {
   type ColumnType,
@@ -81,9 +77,6 @@ const UDT: Record<ColumnType, string> = {
 /** Epoch milliseconds → timestamptz, so the tables keep the database's native type. */
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 /** A timestamptz column as epoch milliseconds, the inverse of `TS`. */
-/** Users whose verdicts one `applySegmentVerdicts` transaction writes, under all their locks. */
-const VERDICT_BATCH_USERS = 250;
-
 const MS = (column: string) => `(extract(epoch FROM ${column}) * 1000)::double precision`;
 
 function asJson<T>(value: unknown): T {
@@ -118,6 +111,7 @@ export class PostgresJourneyStore implements JourneyStore {
   private readonly schema: string;
   readonly reporting: JourneyReporting;
   readonly executions: ExecutionRegistry;
+  readonly segments: SegmentEngine;
 
   constructor(
     private readonly sql: SqlClientLike,
@@ -130,6 +124,7 @@ export class PostgresJourneyStore implements JourneyStore {
     ) as Record<TableKey, string>;
     this.reporting = new PostgresReporting(sql, this.t, this.schema);
     this.executions = new PostgresExecutions(sql, this.t.execution, this.t.entry);
+    this.segments = new SegmentEngine(sql, this.t, this.schema);
   }
 
   /**
@@ -350,26 +345,6 @@ export class PostgresJourneyStore implements JourneyStore {
     return row === undefined ? undefined : asJson<ProfileProps>(row.props);
   }
 
-  async getProfiles(userIds: readonly string[]): Promise<Map<string, ProfileSnapshot>> {
-    if (userIds.length === 0) return new Map();
-    // One statement, one snapshot: the stamp is of the very facts the props were read with
-    const rows = await this.sql.query<{ user_id: string; props: unknown; stamp: string }>(
-      `SELECT u.user_id, p.props, ${this.factStamp('u.user_id')} AS stamp
-       FROM (SELECT DISTINCT jsonb_array_elements_text($1::text::jsonb) AS user_id) u
-       LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id`,
-      [JSON.stringify(userIds)]
-    );
-    return new Map(
-      rows.map((row) => [
-        row.user_id,
-        {
-          props: row.props === null ? undefined : asJson<ProfileProps>(row.props),
-          stamp: row.stamp,
-        },
-      ])
-    );
-  }
-
   async mergeProfile(
     userId: string,
     props: ProfileProps,
@@ -404,111 +379,6 @@ export class PostgresJourneyStore implements JourneyStore {
       if (rows.length === 0) throw new UserErasedError(userId);
       return asJson<ProfileProps>(rows[0].props);
     });
-  }
-
-  async listSegmentCandidates(page: {
-    segments: readonly { id: string; condition: ConditionIR }[];
-    now: number;
-    after?: string | undefined;
-    limit: number;
-  }): Promise<SegmentCandidate[]> {
-    if (page.segments.length === 0 || page.limit <= 0) return [];
-    const definitions = new Map(page.segments.map((segment) => [segment.id, segment.condition]));
-    const windowSize = Math.max(page.limit * 10, 5_000);
-    const visitorPrefix = `${visitorSubject('')}%`;
-    const notVisitor = `user_id NOT LIKE '${visitorPrefix}'`;
-    const results: SegmentCandidate[] = [];
-    let cursor = page.after;
-
-    while (results.length < page.limit) {
-      const params: unknown[] = [];
-      const bind = (value: unknown) => {
-        params.push(value);
-        return `$${params.length}`;
-      };
-      const branches = page.segments.map(({ id, condition }) => {
-        const segment = bind(id);
-        const matches = conditionToSql(condition, {
-          tables: this.t,
-          user: 'u.user_id',
-          props: 'p.props',
-          nowMs: page.now,
-          segments: definitions,
-          bind,
-        });
-        const key = `segment = ${segment}::text AND user_id = u.user_id`;
-        // NULL is distinct from both, so whatever SQL cannot decide goes to the evaluator. The
-        // verdict (SQL's answer, NULL when it has none) is reported where no start is pending: the
-        // sweep can then write the membership in bulk, a pending start needs the per-user path
-        return `SELECT ${segment}::text AS segment, s.matches AS verdict, s.since, s.pending
-          FROM (SELECT (${matches}) AS matches,
-            (SELECT ${MS('ts')} FROM ${this.t.segmentMember} WHERE ${key}) AS since,
-            EXISTS (SELECT 1 FROM ${this.t.segmentStart} WHERE ${key}) AS pending) s
-          WHERE s.matches IS DISTINCT FROM (s.since IS NOT NULL) OR s.pending`;
-      });
-      const boundWindow = bind(windowSize);
-      const cursorFilter = cursor === undefined ? '' : ` AND user_id > ${bind(cursor)}::text`;
-      const remaining = bind(page.limit - results.length);
-      const rows = await this.sql.query<{
-        scanned: number | string;
-        last_scanned: string | null;
-        rows: unknown;
-      }>(
-        `WITH u AS MATERIALIZED (
-           SELECT user_id FROM (
-             (SELECT user_id FROM ${this.t.profile}
-               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
-             UNION
-             (SELECT DISTINCT user_id FROM ${this.t.event}
-               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
-             UNION
-             (SELECT DISTINCT user_id FROM ${this.t.segmentMember}
-               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
-             UNION
-             (SELECT DISTINCT user_id FROM ${this.t.device}
-               WHERE user_id IS NOT NULL AND ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
-           ) known
-           -- Segments are about users: a visitor is not one until they sign in
-           ORDER BY user_id
-           LIMIT ${boundWindow}::int
-         ),
-         matched AS (
-           SELECT u.user_id, json_agg(c.segment) AS segments,
-             coalesce(json_object_agg(c.segment, c.verdict) FILTER (WHERE NOT c.pending), '{}') AS verdicts,
-             coalesce(json_object_agg(c.segment, c.since) FILTER (WHERE NOT c.pending AND c.since IS NOT NULL), '{}') AS members,
-             ${this.factStamp('u.user_id')} AS stamp
-           FROM u
-           LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
-           CROSS JOIN LATERAL (${branches.join('\n UNION ALL ')}) c
-           GROUP BY u.user_id
-           ORDER BY u.user_id
-           LIMIT ${remaining}::int
-         )
-         SELECT
-           (SELECT count(*)::int FROM u) AS scanned,
-           (SELECT user_id FROM u ORDER BY user_id DESC LIMIT 1) AS last_scanned,
-           coalesce(
-             (SELECT json_agg(json_build_object('userId', user_id, 'segments', segments, 'verdicts', verdicts, 'members', members, 'stamp', stamp) ORDER BY user_id) FROM matched),
-             '[]'::json
-           ) AS rows`,
-        params
-      );
-      const summary = rows.at(0);
-      if (summary === undefined) break;
-      const batch = asJson<SegmentCandidate[]>(summary.rows);
-      results.push(...batch);
-      const scanned = Number(summary.scanned);
-      if (
-        results.length >= page.limit ||
-        scanned < windowSize ||
-        summary.last_scanned === null ||
-        summary.last_scanned === cursor
-      ) {
-        break;
-      }
-      cursor = summary.last_scanned;
-    }
-    return results;
   }
 
   async listDateCandidates(page: {
@@ -943,6 +813,8 @@ export class PostgresJourneyStore implements JourneyStore {
       this.t.subscription,
       this.t.segmentStart,
       this.t.segmentMember,
+      this.t.segmentState,
+      this.t.segmentSubject,
       // The opt-outs too: the tombstone keeps the id from ever being sent to again
       this.t.suppression,
       this.t.device,
@@ -1052,80 +924,6 @@ export class PostgresJourneyStore implements JourneyStore {
       id: row.id,
       condition: ConditionIR.parse(asJson(row.condition)),
     }));
-  }
-
-  async seedingSegments(): Promise<SeedingSegment[]> {
-    const rows = await this.sql.query<{ id: string; since: number | string }>(
-      `SELECT id, ${MS('seeding_since')} AS since FROM ${this.t.segment}
-       WHERE seeding_since IS NOT NULL ORDER BY id`
-    );
-    return rows.map((row) => ({ id: row.id, since: Number(row.since) }));
-  }
-
-  async finishSeeding(segments: readonly SeedingSegment[]): Promise<void> {
-    for (const { id, since } of segments) {
-      await this.sql.query(
-        `UPDATE ${this.t.segment} SET seeding_since = NULL
-         WHERE id = $1 AND seeding_since = ${TS('$2')}`,
-        [id, since]
-      );
-    }
-  }
-
-  async openSweepPass(now: number): Promise<SweepPass> {
-    // One transaction: the pass and the seeding it begins with are read together, and Hyperdrive
-    // answers from the database instead of handing a sweep the cursor of the sweep before it
-    return this.sql.transaction(async (tx) => {
-      const seeding = await tx.query<{ id: string; since: number | string }>(
-        `SELECT id, ${MS('seeding_since')} AS since FROM ${this.t.segment}
-         WHERE seeding_since IS NOT NULL ORDER BY id`
-      );
-      await tx.query(
-        `INSERT INTO ${this.t.sweepPass} (id, started_at, cursor, seeding, evaluated)
-         VALUES ('segments', ${TS('$1')}, NULL, $2::text::jsonb, 0)
-         ON CONFLICT (id) DO NOTHING`,
-        [now, JSON.stringify(seeding.map((row) => ({ id: row.id, since: Number(row.since) })))]
-      );
-      const [row] = await tx.query<{
-        started_at: number | string;
-        cursor: string | null;
-        seeding: unknown;
-        evaluated: number;
-      }>(
-        `SELECT ${MS('started_at')} AS started_at, cursor, seeding, evaluated
-         FROM ${this.t.sweepPass} WHERE id = 'segments'`
-      );
-      if (row === undefined) throw new Error('sweep_pass: the pass just opened is gone');
-      return {
-        startedAt: Number(row.started_at),
-        after: row.cursor ?? undefined,
-        seeding: asJson<SeedingSegment[]>(row.seeding),
-        evaluated: row.evaluated,
-      };
-    });
-  }
-
-  async advanceSweepPass(
-    pass: SweepPass,
-    progress: { after: string; evaluated: number }
-  ): Promise<boolean> {
-    const rows = await this.sql.query(
-      `UPDATE ${this.t.sweepPass} SET cursor = $1, evaluated = evaluated + $2::int
-       WHERE id = 'segments' AND started_at = ${TS('$3')} AND cursor IS NOT DISTINCT FROM $4
-       RETURNING id`,
-      [progress.after, progress.evaluated, pass.startedAt, pass.after ?? null]
-    );
-    return rows.length > 0;
-  }
-
-  async finishSweepPass(pass: SweepPass): Promise<boolean> {
-    const rows = await this.sql.query(
-      `DELETE FROM ${this.t.sweepPass}
-       WHERE id = 'segments' AND started_at = ${TS('$1')} AND cursor IS NOT DISTINCT FROM $2
-       RETURNING id`,
-      [pass.startedAt, pass.after ?? null]
-    );
-    return rows.length > 0;
   }
 
   async getSegmentCondition(id: string): Promise<ConditionIR | undefined> {
@@ -1338,27 +1136,45 @@ export class PostgresJourneyStore implements JourneyStore {
     await tx.query(`DELETE FROM ${this.t.dateTrigger}`);
     const before = new Map(
       (
-        await tx.query<{ id: string; hash: string; since: number | string | null }>(
-          `SELECT id, hash, ${MS('seeding_since')} AS since FROM ${this.t.segment}`
+        await tx.query<{
+          id: string;
+          hash: string;
+          since: number | string | null;
+          cursor: string | null;
+        }>(
+          `SELECT id, hash, ${MS('seeding_since')} AS since, seed_cursor AS cursor FROM ${this.t.segment}`
         )
       ).map((row) => [row.id, row])
     );
     await tx.query(`DELETE FROM ${this.t.segment}`);
     // A segment that is new, or whose members may differ from the recorded ones (its condition
-    // changed, or that of a segment it is built on), is seeded again: the next sweep records who
-    // is in it without starting a journey for anyone. One that is as it was keeps its state,
-    // seeding included — every version redeploys the bundle, and that must not start it over.
+    // changed, or that of a segment it is built on), is seeded again: the sweep records who is in
+    // it without starting a journey for anyone. One that is as it was keeps its state, seeding
+    // and its cursor included — every version redeploys the bundle, and that must not start it over.
     const reseeded = changedSegments(bundle.segments, before);
     const now = Date.now();
     for (const segment of bundle.segments) {
-      const kept = before.get(segment.id)?.since ?? null;
-      const since = reseeded.has(segment.id) ? now : kept === null ? null : Number(kept);
+      const previous = before.get(segment.id);
+      const kept = previous?.since ?? null;
+      const reseed = reseeded.has(segment.id);
+      const since = reseed ? now : kept === null ? null : Number(kept);
       await tx.query(
-        `INSERT INTO ${this.t.segment} (id, condition, hash, seeding_since)
-         VALUES ($1, $2::text::jsonb, $3, ${TS('$4')})`,
-        [segment.id, JSON.stringify(segment.condition), segment.contentHash, since]
+        `INSERT INTO ${this.t.segment} (id, condition, hash, seeding_since, seed_cursor)
+         VALUES ($1, $2::text::jsonb, $3, ${TS('$4')}, $5)`,
+        [
+          segment.id,
+          JSON.stringify(segment.condition),
+          segment.contentHash,
+          since,
+          reseed ? null : (previous?.cursor ?? null),
+        ]
       );
     }
+    // A segment no longer deployed is no longer looked at again
+    await tx.query(
+      `DELETE FROM ${this.t.segmentState} st
+       WHERE NOT EXISTS (SELECT 1 FROM ${this.t.segment} s WHERE s.id = st.segment)`
+    );
     for (const workflow of bundle.workflows) {
       if (workflow.trigger.type === 'event') {
         await tx.query(
@@ -1426,195 +1242,6 @@ export class PostgresJourneyStore implements JourneyStore {
          WHERE t.segment = s.segment AND t.workflow = s.workflow
        )`
     );
-  }
-
-  async isSegmentMember(segment: string, userId: string): Promise<boolean> {
-    const rows = await this.sql.query(
-      `SELECT 1 AS x FROM ${this.t.segmentMember} WHERE segment = $1 AND user_id = $2`,
-      [segment, userId]
-    );
-    return rows.length > 0;
-  }
-
-  async addSegmentMember(
-    segment: string,
-    userId: string,
-    ts: number,
-    workflows: readonly string[]
-  ): Promise<void> {
-    // One locked transaction: the membership and the starts it owes commit together
-    await this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, userId);
-      const member = await tx.query(
-        `INSERT INTO ${this.t.segmentMember} (segment, user_id, ts)
-         SELECT $1, $2, ${TS('$3')} ${this.notErased('$2')}
-         ON CONFLICT DO NOTHING RETURNING segment`,
-        [segment, userId, ts]
-      );
-      // Already a member, or refused: no entry happened here, so no start is owed. The caller
-      // read "not a member" outside the lock, and a concurrent evaluation (another event, the
-      // sweep) may have entered the user since — and already started and crossed off its
-      // starts. Writing them again, under this call's `ts`, would be a second occurrence of the
-      // one qualification, and a second journey wherever the re-entry policy allows one.
-      if (member.length === 0) {
-        await this.refuseIfErased(tx, userId);
-        return;
-      }
-      for (const workflow of workflows) {
-        await tx.query(
-          `INSERT INTO ${this.t.segmentStart} (segment, workflow, user_id, ts)
-           SELECT $1, $2, $3, ${TS('$4')} ${this.notErased('$3')}
-           ON CONFLICT DO NOTHING`,
-          [segment, workflow, userId, ts]
-        );
-      }
-    });
-  }
-
-  /**
-   * The user's facts as one value: what a condition can read of them — the profile, the events
-   * (their number and ids), the opt-outs and the devices. Any write about them changes it. A
-   * fact a condition can newly read (a `JourneyFactSource` method) must be added here:
-   * `tests/sweep-parity.test.ts` fails until it is.
-   */
-  private factStamp(user: string): string {
-    return `md5(concat_ws('|',
-      (SELECT props::text FROM ${this.t.profile} WHERE user_id = ${user}),
-      -- The events' ids as well as their number: a merge can drop a duplicate as one arrives
-      (SELECT count(*)::text || ':' || coalesce(sum(hashtext(event_id)::bigint)::text, '')
-         FROM ${this.t.event} WHERE user_id = ${user}),
-      (SELECT string_agg(channel || ':' || coalesce(topic, '') || ':' || ts::text, ',' ORDER BY channel, topic)
-         FROM ${this.t.suppression} WHERE user_id = ${user}),
-      (SELECT string_agg(token || ':' || platform, ',' ORDER BY token)
-         FROM ${this.t.device} WHERE user_id = ${user})))`;
-  }
-
-  async applySegmentVerdicts(
-    verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },
-    ts: number
-  ): Promise<SegmentVerdict[]> {
-    // Batches of users, each its own transaction: one page's 500 locks at once can fill the
-    // server's lock table, and hold ingest for those users for longer than a batch does
-    const users = [...new Set([...verdicts.enter, ...verdicts.leave].map((v) => v.userId))].sort();
-    const skipped: SegmentVerdict[] = [];
-    for (let i = 0; i < users.length; i += VERDICT_BATCH_USERS) {
-      const batch = new Set(users.slice(i, i + VERDICT_BATCH_USERS));
-      skipped.push(
-        ...(await this.applyVerdictBatch(
-          [...batch],
-          verdicts.enter.filter((v) => batch.has(v.userId)),
-          verdicts.leave.filter((v) => batch.has(v.userId)),
-          ts
-        ))
-      );
-    }
-    return skipped;
-  }
-
-  private async applyVerdictBatch(
-    users: readonly string[],
-    enter: readonly SegmentVerdict[],
-    leave: readonly SegmentVerdict[],
-    ts: number
-  ): Promise<SegmentVerdict[]> {
-    return this.sql.transaction(async (tx) => {
-      // The per-user protocol (user-lock.ts) for every user of the batch, in one statement: always
-      // taken in the same order, so two of these cannot deadlock, and one-user writers hold only
-      // their own. Locked before anything about them is read, as lockUser is.
-      await beginReadCommitted(tx);
-      await tx.query(
-        `SELECT count(pg_advisory_xact_lock(hashtext($1), hashtext(u)))
-         FROM (SELECT u FROM jsonb_array_elements_text($2::text::jsonb) u ORDER BY u) o`,
-        [this.schema, JSON.stringify(users)]
-      );
-      // Whose facts changed since the verdicts about them were reached: an event, a profile
-      // update, an opt-out in between. Nothing is written for them; the caller decides again
-      const stamps = new Map<string, string>();
-      for (const v of [...enter, ...leave]) {
-        if (v.stamp !== undefined) stamps.set(v.userId, v.stamp);
-      }
-      const changed = new Set(
-        stamps.size === 0
-          ? []
-          : (
-              await tx.query<{ user_id: string }>(
-                `SELECT s.user_id FROM jsonb_to_recordset($1::text::jsonb) AS s(user_id text, stamp text)
-                 WHERE ${this.factStamp('s.user_id')} IS DISTINCT FROM s.stamp`,
-                [JSON.stringify([...stamps].map(([user_id, stamp]) => ({ user_id, stamp })))]
-              )
-            ).map((row) => row.user_id)
-      );
-      const kept = (list: readonly SegmentVerdict[]) => list.filter((v) => !changed.has(v.userId));
-      const rows = (list: readonly SegmentVerdict[]) =>
-        JSON.stringify(
-          list.map(({ segment, userId, since }) => ({
-            segment,
-            user_id: userId,
-            since: since ?? null,
-          }))
-        );
-      const set = (param: string) =>
-        `jsonb_to_recordset(${param}::text::jsonb) AS v(segment text, user_id text, since double precision)`;
-      const entering = kept(enter);
-      if (entering.length > 0) {
-        // addSegmentMember with no start owed: a member already, or erased, writes nothing
-        await tx.query(
-          `INSERT INTO ${this.t.segmentMember} (segment, user_id, ts)
-           SELECT v.segment, v.user_id, ${TS('$2')} FROM ${set('$1')}
-           WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} e WHERE e.user_id = v.user_id)
-           ON CONFLICT DO NOTHING`,
-          [rows(entering), ts]
-        );
-      }
-      const leaving = kept(leave);
-      if (leaving.length > 0) {
-        // Only the membership the verdict was about: one begun since (left and entered again
-        // meanwhile) is another qualification, and one that owes a start now is the per-user
-        // path's, which starts what is owed before anything is dropped
-        await tx.query(
-          `DELETE FROM ${this.t.segmentMember} m USING ${set('$1')}
-           WHERE m.segment = v.segment AND m.user_id = v.user_id
-             AND (v.since IS NULL OR ${MS('m.ts')} = v.since)
-             AND NOT EXISTS (SELECT 1 FROM ${this.t.segmentStart} s
-               WHERE s.segment = m.segment AND s.user_id = m.user_id)`,
-          [rows(leaving)]
-        );
-      }
-      return [...enter, ...leave].filter((v) => changed.has(v.userId));
-    });
-  }
-
-  async pendingSegmentStarts(
-    segment: string,
-    userId: string
-  ): Promise<{ workflow: string; since: number }[]> {
-    const rows = await this.sql.query<{ workflow: string; since: number | string }>(
-      `SELECT workflow, (extract(epoch from ts) * 1000)::double precision AS since
-       FROM ${this.t.segmentStart} WHERE segment = $1 AND user_id = $2`,
-      [segment, userId]
-    );
-    return rows.map((row) => ({ workflow: row.workflow, since: Number(row.since) }));
-  }
-
-  async completeSegmentStart(segment: string, userId: string, workflow: string): Promise<void> {
-    await this.sql.query(
-      `DELETE FROM ${this.t.segmentStart} WHERE segment = $1 AND user_id = $2 AND workflow = $3`,
-      [segment, userId, workflow]
-    );
-  }
-
-  async removeSegmentMember(segment: string, userId: string): Promise<void> {
-    await this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, userId);
-      await tx.query(`DELETE FROM ${this.t.segmentStart} WHERE segment = $1 AND user_id = $2`, [
-        segment,
-        userId,
-      ]);
-      await tx.query(`DELETE FROM ${this.t.segmentMember} WHERE segment = $1 AND user_id = $2`, [
-        segment,
-        userId,
-      ]);
-    });
   }
 
   async enterJourney(entry: EntryInput): Promise<EntryOutcome> {
