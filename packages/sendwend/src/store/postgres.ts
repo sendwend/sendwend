@@ -1473,8 +1473,9 @@ export class PostgresJourneyStore implements JourneyStore {
 
   /**
    * The user's facts as one value: what a condition can read of them — the profile, the events
-   * (only ever added, or erased all at once, so their number tells), the opt-outs and the
-   * devices. Any write about them changes it.
+   * (their number and ids), the opt-outs and the devices. Any write about them changes it. A
+   * fact a condition can newly read (a `JourneyFactSource` method) must be added here:
+   * `tests/sweep-parity.test.ts` fails until it is.
    */
   private factStamp(user: string): string {
     return `md5(concat_ws('|',
