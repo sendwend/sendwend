@@ -98,7 +98,7 @@ function makeContext() {
     id: string;
   }[] = [];
   const ctx: JourneyContext = {
-    userId: 'u_1',
+    subject: 'u_1',
     instanceId: 'inst_1',
     enteredAtMs: Date.now(),
     step,
@@ -222,7 +222,7 @@ describe('runJourney: reengagement (wait_until)', () => {
   test('cohort bucketing is deterministic per user', async () => {
     const run = async (userId: string) => {
       const { ctx, sent } = makeContext();
-      ctx.userId = userId;
+      ctx.subject = userId;
       await runJourney(ir, ctx);
       return sent.some((m) => m.template === 'n2_limited_time_offer');
     };
@@ -500,7 +500,7 @@ describe('runJourney: action', () => {
       {
         action: 'sync_crm',
         args: { plan: 'pro' },
-        userId: 'u_1',
+        subject: 'u_1',
         idempotencyKey: 'inst_1:0',
       },
     ]);
@@ -516,6 +516,7 @@ describe('runJourney: action', () => {
 describe('RegistryActionInvoker', () => {
   const base = {
     args: {},
+    subject: 's_1',
     userId: 'u_1',
     idempotencyKey: 'inst_1:0',
   };
@@ -531,7 +532,9 @@ describe('RegistryActionInvoker', () => {
       },
     ]);
     await invoker.invoke({ ...base, action: 'sync_crm', args: { plan: 'pro' } });
-    expect(calls).toEqual([[{ plan: 'pro' }, { userId: 'u_1', idempotencyKey: 'inst_1:0' }]]);
+    expect(calls).toEqual([
+      [{ plan: 'pro' }, { userId: 'u_1', subject: 's_1', idempotencyKey: 'inst_1:0' }],
+    ]);
   });
 
   test('the handler sees one idempotency key across a replayed step, so it can de-duplicate', async () => {
@@ -1057,7 +1060,7 @@ describe('cohort experiment key', () => {
 
   const armOf = async (builder: ReturnType<typeof workflow>, userId: string) => {
     const { ctx, sent } = makeContext();
-    ctx.userId = userId;
+    ctx.subject = userId;
     await runJourney(builder.toIR(), ctx);
     return sent.some((m) => m.template === 'pro_tips');
   };
@@ -1340,7 +1343,7 @@ describe('murmur3 bucketing', () => {
     const total = 4000;
     for (let i = 0; i < total; i++) {
       const { ctx, sent } = makeContext();
-      ctx.userId = `user_${i}`;
+      ctx.subject = `user_${i}`;
       await runJourney(ir, ctx);
       if (sent.length > 0) tiny += 1;
     }

@@ -57,7 +57,7 @@ describe('B4a: Cloudflare adapter fixes', () => {
     await database.store.putWorkflowIR(ir);
     await database.store.enterJourney({
       workflow: 'w_wait',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'inst-1',
       occurrence: 'occ-1',
       reentry: { mode: 'never' },
@@ -113,7 +113,7 @@ describe('B4a: Cloudflare adapter fixes', () => {
           payload: {
             workflowId: 'w_wait',
             contentHash: ir.contentHash,
-            userId: 'u1',
+            subject: 'u1',
             trigger: { event: 'done', payload: {}, ts: 100 },
           },
         },
@@ -179,7 +179,7 @@ describe('B4b: AWS adapter fixes', () => {
     const executions = store.executions;
     await store.enterJourney({
       workflow: 'w1',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'inst-reconcile',
       occurrence: 'occ-1',
       reentry: { mode: 'never' },
@@ -208,7 +208,7 @@ describe('B4b: AWS adapter fixes', () => {
     await instances.maintain();
 
     const subs = await database.pg.query(
-      `SELECT wake_handle FROM workflow.subscription WHERE user_id = $1 AND event = $2`,
+      `SELECT wake_handle FROM workflow.subscription WHERE subject_id = $1 AND event = $2`,
       ['u1', 'login']
     );
     expect(subs.rows).toEqual([]);
@@ -250,7 +250,7 @@ describe('B4c: Node runtime & RunStore fixes', () => {
       });
       await runs.create(
         'inst-timeout',
-        { workflowId: 'w', contentHash: 'h', userId: 'u1', trigger: { event: 'go', payload: {} } },
+        { workflowId: 'w', contentHash: 'h', subject: 'u1', trigger: { event: 'go', payload: {} } },
         now,
         now
       );
@@ -273,13 +273,13 @@ describe('B4c: Node runtime & RunStore fixes', () => {
 
     await runs.create(
       'run-sleep',
-      { workflowId: 'w', contentHash: 'h', userId: 'u1', trigger: { event: 'go', payload: {} } },
+      { workflowId: 'w', contentHash: 'h', subject: 'u1', trigger: { event: 'go', payload: {} } },
       t0,
       t0
     );
     await runs.create(
       'run-wait',
-      { workflowId: 'w', contentHash: 'h', userId: 'u2', trigger: { event: 'go', payload: {} } },
+      { workflowId: 'w', contentHash: 'h', subject: 'u2', trigger: { event: 'go', payload: {} } },
       t0,
       t0
     );
@@ -342,7 +342,7 @@ describe('B4d: WebPush invalid P-256 curve key', () => {
       channel: 'push',
       template: 't',
       props: {},
-      userId: 'u1',
+      subject: 'u1',
       recipient: token,
       device: { token, platform: 'web' },
       idempotencyKey: 'i1:n1',

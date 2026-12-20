@@ -8,7 +8,7 @@ import { handleTracking, recordPushOpen } from '../src/reporting/tracking';
 import { type Engagement, UserErasedError } from '../src/store/index';
 import { PostgresJourneyStore, type SqlClientLike } from '../src/store/postgres';
 import { isUnsubscribeLink } from '../src/template-rules';
-import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, truncateAll } from './pglite';
 
 /**
  * Reporting on Postgres: what the observer records as a journey runs, and what the tracking
@@ -30,6 +30,7 @@ afterAll(async () => {
 beforeEach(async () => {
   vi.useRealTimers();
   await truncateAll(pg);
+  await seedUsers(database.client);
 });
 
 const reporting = () => database.storeIn().reporting;
@@ -41,7 +42,7 @@ const email = (overrides: Partial<OutboundMessage> = {}): OutboundMessage => ({
   channel: 'email',
   template: 'welcome',
   props: {},
-  userId: 'u1',
+  subject: 'u1',
   recipient: 'ada@example.com',
   idempotencyKey: 'i1:n1',
   topic: 'promotions',
@@ -73,11 +74,11 @@ const get = (path: string, userAgent = 'Mozilla/5.0 (Macintosh) AppleWebKit Vers
 describe('observer', () => {
   test('an instance a guard ends at entry still has its row, with its conversion', async () => {
     const observer = reportingObserver(reporting(), undefined);
-    await observer.started?.({ workflow: 'welcome', instanceId: 'i9', userId: 'u1', at: 1_000 });
+    await observer.started?.({ workflow: 'welcome', instanceId: 'i9', subject: 'u1', at: 1_000 });
     await observer.finished?.({
       workflow: 'welcome',
       instanceId: 'i9',
-      userId: 'u1',
+      subject: 'u1',
       status: 'goal',
       at: 1_500,
       convertedAt: 1_200,
@@ -86,7 +87,7 @@ describe('observer', () => {
     await observer.finished?.({
       workflow: 'welcome',
       instanceId: 'i10',
-      userId: 'u2',
+      subject: 'u2',
       status: 'completed',
       at: 3_000,
     });
@@ -110,7 +111,7 @@ describe('observer', () => {
     await observer.nodeReached?.({
       workflow: 'welcome',
       instanceId: 'i1',
-      userId: 'u1',
+      subject: 'u1',
       nodeId: 'n1',
       at: 1_000,
     });
@@ -127,7 +128,7 @@ describe('observer', () => {
     await observer.finished?.({
       workflow: 'welcome',
       instanceId: 'i1',
-      userId: 'u1',
+      subject: 'u1',
       status: 'goal',
       at: 2_000,
     });
@@ -525,12 +526,12 @@ describe('tracking', () => {
   test('an unsubscribe yields the recipient from its own transaction, the same one every time', async () => {
     const { id } = await sendEmail([]);
     expect(await reporting().recordUnsubscribe(id, 5_000)).toEqual({
-      userId: 'u1',
+      subject: 'u1',
       topic: 'promotions',
     });
     // Repeated: the first time stands, the recipient is still named
     expect(await reporting().recordUnsubscribe(id, 9_000)).toEqual({
-      userId: 'u1',
+      subject: 'u1',
       topic: 'promotions',
     });
     const [row] = (
@@ -546,7 +547,7 @@ describe('tracking', () => {
 
   test('the host hears the unsubscribe with its recipient; its failure never fails the page', async () => {
     const { id } = await sendEmail([]);
-    const heard: { messageId: string; userId: string; at: number; topic: string; all: boolean }[] =
+    const heard: { messageId: string; subject: string; at: number; topic: string; all: boolean }[] =
       [];
     const post = () => new Request(`https://wf.example.com/t/u/${id}`, { method: 'POST' });
     // The recipient comes from the unsubscribe itself: no read of the copy on the side
@@ -559,7 +560,7 @@ describe('tracking', () => {
     });
     expect(first?.status).toBe(200);
     expect(heard).toEqual([
-      { messageId: id, userId: 'u1', at: expect.any(Number), topic: 'promotions', all: false },
+      { messageId: id, subject: 'u1', at: expect.any(Number), topic: 'promotions', all: false },
     ]);
 
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -579,7 +580,7 @@ describe('tracking', () => {
     });
     expect(heard.at(-1)).toMatchObject({
       messageId: id,
-      userId: 'u1',
+      subject: 'u1',
       topic: 'promotions',
       all: true,
     });
@@ -687,9 +688,9 @@ describe('tracking', () => {
     const observer = reportingObserver(reporting(), 'https://wf.example.com');
     const push = email({ channel: 'push', device: { token: 't', platform: 'web' } });
     const id = (await observer.messagePrepared?.(push))?.data?.message_id ?? '';
-    const opened: { messageId: string; userId: string }[] = [];
-    const pushOpened = async (open: { messageId: string; userId: string }) =>
-      void opened.push({ messageId: open.messageId, userId: open.userId });
+    const opened: { messageId: string; subject: string }[] = [];
+    const pushOpened = async (open: { messageId: string; subject: string }) =>
+      void opened.push({ messageId: open.messageId, subject: open.subject });
     const post = (path: string) =>
       handleTracking(
         new Request(`https://wf.example.com${path}`, { method: 'POST' }),
@@ -700,7 +701,7 @@ describe('tracking', () => {
       );
 
     expect((await post(`/t/p/${id}`))?.status).toBe(204);
-    expect(opened).toEqual([{ messageId: id, userId: 'u1' }]);
+    expect(opened).toEqual([{ messageId: id, subject: 'u1' }]);
     // An unknown copy is no tap at all
     expect((await post('/t/p/0190f000-0000-7000-8000-000000000000'))?.status).toBe(404);
     expect(opened).toHaveLength(1);
@@ -746,12 +747,12 @@ describe('forgetUser', () => {
   async function seed(store: PostgresJourneyStore) {
     await sendEmail(['https://app.example.com/a']);
     await store.mergeProfile('u1', { email: 'ada@example.com' });
-    await store.upsertDevice({ userId: 'u1', token: 't', platform: 'ios', at: 1 });
+    await store.upsertDevice({ subject: 'u1', token: 't', platform: 'ios', at: 1 });
     await store.enterJourney({
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i9',
       hash: 'h',
       ts: 1,
@@ -799,7 +800,7 @@ describe('forgetUser', () => {
 describe('reporting after a tombstone', () => {
   const instanceRows = async () =>
     (await pg.query('SELECT instance_id, status FROM workflow.instance')).rows;
-  const instance = { workflow: 'w', instanceId: 'i1', userId: 'u1' };
+  const instance = { workflow: 'w', instanceId: 'i1', subject: 'u1' };
 
   test.each(['erasing', 'erased'] as const)(
     'a late start, node or finish of a user %s leaves no instance row',
@@ -816,11 +817,11 @@ describe('reporting after a tombstone', () => {
       expect(await instanceRows()).toEqual([]);
 
       // Another user's reporting is untouched
-      await reporting.instanceStarted({ ...instance, instanceId: 'i2', userId: 'u2', at: 7 });
+      await reporting.instanceStarted({ ...instance, instanceId: 'i2', subject: 'u2', at: 7 });
       await reporting.instanceFinished({
         ...instance,
         instanceId: 'i2',
-        userId: 'u2',
+        subject: 'u2',
         status: 'completed',
         at: 9,
       });
@@ -850,7 +851,7 @@ describe('reporting after a tombstone', () => {
       template: 'welcome',
       channel: 'email',
       topic: null,
-      userId: 'u1',
+      subject: 'u1',
       sentAt: 1,
     };
     expect(await store.reporting.recordMessage(copy)).toEqual(expect.any(String));
@@ -858,7 +859,7 @@ describe('reporting after a tombstone', () => {
 
     const refused = store.reporting.recordMessage({ ...copy, idempotencyKey: 'i1:n2' });
     await expect(refused).rejects.toBeInstanceOf(UserErasedError);
-    await expect(refused).rejects.toMatchObject({ userId: 'u1', retryable: false });
+    await expect(refused).rejects.toMatchObject({ subject: 'u1', retryable: false });
     // A retry of the copy already recorded is refused too: nothing of theirs goes out
     await expect(store.reporting.recordMessage(copy)).rejects.toBeInstanceOf(UserErasedError);
     const rows = await pg.query('SELECT idempotency_key FROM workflow.message');
@@ -900,7 +901,7 @@ describe('reporting after a tombstone', () => {
     expect((await pg.query('SELECT 1 FROM workflow.message_click')).rows).toEqual([]);
     // The unsubscribe is the compliance exception: recorded whatever the user's state
     expect(await store.reporting.recordUnsubscribe(id, 6)).toEqual({
-      userId: 'u1',
+      subject: 'u1',
       topic: 'promotions',
     });
     expect(await store.isSuppressed('u1', 'email', 'promotions')).toBe(true);
@@ -919,7 +920,7 @@ describe('snapshotSegments', () => {
     await pg.exec(`
       INSERT INTO workflow.segment (id, condition, hash) VALUES
         ('a', '{}', 'h'), ('b', '{}', 'h');
-      INSERT INTO workflow.segment_member (segment, user_id, occurrence, ts) VALUES
+      INSERT INTO workflow.segment_member (segment, subject_id, occurrence, ts) VALUES
         ('a', 'u1', 'o1', now()), ('a', 'u2', 'o2', now()), ('gone', 'u1', 'o3', now());`);
     expect(await reporting().snapshotSegments(5_000)).toEqual([
       { segment: 'a', size: 2 },

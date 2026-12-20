@@ -11,7 +11,7 @@ export class UserErasedError extends Error {
   override readonly name = 'UserErasedError';
   /** The tombstone is permanent: a retry meets it again. */
   readonly retryable = false;
-  constructor(readonly userId: string) {
-    super(`user ${userId} is erased`);
+  constructor(readonly subject: string) {
+    super(`user ${subject} is erased`);
   }
 }

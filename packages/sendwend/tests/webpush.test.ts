@@ -117,7 +117,7 @@ const message = (recipient: string): OutboundMessage => ({
   channel: 'push',
   template: 'tip',
   props: {},
-  userId: 'u1',
+  subject: 'u1',
   recipient,
   device: { token: recipient, platform: 'web' },
   idempotencyKey: 'i1:n1:t',

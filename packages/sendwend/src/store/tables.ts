@@ -72,39 +72,54 @@ const nullable = <C extends ColumnSpec>(column: C, doc?: string): ColumnSpec => 
 export const TABLES = {
   event: table({
     name: 'event',
-    doc: "Every ingested event, the fact base for `performed(...)` conditions. `event_id` is the occurrence's identity as the sender chose it (a retrying producer sends the same one again), scoped to the user: the (user_id, event_id) unique index makes a second delivery a no-op, and one sender's id can never block another user's event.",
-    columns: { id: uuid, eventId: text, userId: text, name: text, ts, payload: jsonb },
+    doc: "Every ingested event, the fact base for `performed(...)` conditions. `event_id` is the occurrence's identity as the sender chose it (a retrying producer sends the same one again), scoped to the user: the (subject_id, event_id) unique index makes a second delivery a no-op, and one sender's id can never block another user's event.",
+    columns: { id: uuid, eventId: text, subjectId: text, name: text, ts, payload: jsonb },
     primaryKey: ['id'],
     uuidV7: 'id',
-    uniqueIndexes: [['userId', 'eventId']],
-    indexes: [['userId', 'name', 'ts']],
+    uniqueIndexes: [['subjectId', 'eventId']],
+    indexes: [['subjectId', 'name', 'ts']],
   }),
   profile: table({
     name: 'profile',
     doc: 'Identified properties per user (`/ingest` merges into `props`; a null value means unset).',
     columns: {
-      userId: text,
+      subjectId: text,
       props: jsonb,
       propsAt: nullable(
         jsonb,
         'When each property was last written, epoch ms by key (a cleared one too): an older patch cannot overwrite it. Null for a row older than this column.'
       ),
     },
-    primaryKey: ['userId'],
+    primaryKey: ['subjectId'],
+  }),
+  subject: table({
+    name: 'subject',
+    doc: "Who the engine's rows are about: one row per person, signed in or not. Every fact (events, profile, devices, opt-outs) and every journey hangs on `subject_id`; the ids the app knows them by map to it in `identity`. An anonymous subject that signs in becomes a user in place; one that turns out to be an existing user is merged into them: its rows move there and the subject goes, its ids now mapping to the user.",
+    columns: {
+      id: text,
+      kind: { type: 'text', doc: '`user` once a user id maps to it, `anonymous` before.' },
+      createdAt: ts,
+      seenAt: { type: 'timestamptz', doc: 'Last heard from: an idle anonymous subject is pruned.' },
+    },
+    primaryKey: ['id'],
+    indexes: [['kind', 'seenAt']],
+  }),
+  identity: table({
+    name: 'identity',
+    doc: "The app's ids for a subject: a `user` id once signed in, the `anonymous` ids of the installs it used before. Kept after an erasure, so a late write under the same id finds the erased subject and is refused.",
+    columns: { kind: text, value: text, subjectId: text, createdAt: ts },
+    primaryKey: ['kind', 'value'],
+    indexes: [['subjectId']],
   }),
   device: table({
     name: 'device',
-    doc: 'Push devices, one row per device, holding only who it belongs to now (`JourneyClient.registerDevice`): a signed-in `user_id`, or a `visitor_id` alone before sign-in. Signing out clears both rather than removing the row; a token APNs / FCM reports as gone is removed.',
+    doc: 'Push devices, one row per token, always owned by a subject (`JourneyClient.registerDevice`): the signed-in user, or the anonymous subject of the install before sign-in and after sign-out. A token APNs / FCM reports as gone is removed.',
     columns: {
       deviceId: nullable(
         text,
         'The device across token rotations: a new token replaces the old one. Null when the producer sent none.'
       ),
-      userId: nullable(text),
-      visitorId: nullable(
-        text,
-        "The visitor on the device now, kept once signed in: it tells one of a user's devices from another."
-      ),
+      subjectId: text,
       token: text,
       platform: text,
       createdAt: ts,
@@ -112,36 +127,24 @@ export const TABLES = {
     },
     primaryKey: ['token'],
     uniqueIndexes: [['deviceId']],
-    indexes: [['userId'], ['visitorId']],
-  }),
-  visitor: table({
-    name: 'visitor',
-    doc: "Visitors the engine has heard from. `user_id` is who they became (`linkVisitor`): a late event of the visitor reaches the user, and the row outlives the user's erasure, so such an event finds the tombstone instead of starting a new visitor. One that never signs in is pruned once idle.",
-    columns: {
-      visitorId: text,
-      userId: nullable(text),
-      createdAt: ts,
-      updatedAt: ts,
-    },
-    primaryKey: ['visitorId'],
-    indexes: [['userId'], ['updatedAt']],
+    indexes: [['subjectId']],
   }),
   erasure: table({
     name: 'erasure',
-    doc: "Erasure tombstones (`forgetUser`): every write about a user is conditional on no row here. While `erased_at` is null the user's data stays until every running instance is stopped, and the scheduled sweep retries what is left; once set, the data is gone and the row stays so the user id is never written again.",
+    doc: "Erasure tombstones (`forgetUser`): every write about a subject is conditional on no row here. While `erased_at` is null the data stays until every running instance is stopped, and the scheduled sweep retries what is left; once set, the data is gone and the row stays, with the subject's identities, so its ids are never written again.",
     columns: {
-      userId: text,
+      subjectId: text,
       requestedAt: ts,
       erasedAt: nullable(ts, 'When the data was erased; null while the erasure is under way.'),
     },
-    primaryKey: ['userId'],
+    primaryKey: ['subjectId'],
     indexes: [['erasedAt']],
   }),
   suppression: table({
     name: 'suppression',
     doc: 'What a user opted out of: a topic on a channel (an email unsubscribe from one topic, a push topic switched off in the app), or the whole channel when `topic` is null — the engine sends nothing there, and `reachable(channel)` is false. One row per (user, channel, topic), nulls included.',
     columns: {
-      userId: text,
+      subjectId: text,
       channel: text,
       topic: nullable(
         text,
@@ -149,7 +152,7 @@ export const TABLES = {
       ),
       ts,
     },
-    uniqueConstraints: [{ columns: ['userId', 'channel', 'topic'], nullsNotDistinct: true }],
+    uniqueConstraints: [{ columns: ['subjectId', 'channel', 'topic'], nullsNotDistinct: true }],
   }),
   segment: table({
     name: 'segment',
@@ -253,17 +256,17 @@ export const TABLES = {
     doc: 'Who is in each deployed segment and since when, kept by the segment engine (store/segments.ts) on every write and by the sweep.',
     columns: {
       segment: text,
-      userId: text,
+      subjectId: text,
       ts,
       occurrence: {
         type: 'text',
         doc: "This entry's id: a new one each time the user enters, so the starts it owes and the journeys it starts are told apart from the next entry's.",
       },
     },
-    primaryKey: ['segment', 'userId'],
-    // userId: an erasure deletes every row of a user under their lock (`deleteSubjectRows`), and
-    // the primary key leads with the segment — the same for the other tables indexed on userId
-    indexes: [['userId']],
+    primaryKey: ['segment', 'subjectId'],
+    // subjectId: an erasure deletes every row of a user under their lock (`deleteSubjectRows`), and
+    // the primary key leads with the segment — the same for the other tables indexed on subjectId
+    indexes: [['subjectId']],
   }),
   segmentStart: table({
     name: 'segment_start',
@@ -272,7 +275,7 @@ export const TABLES = {
       occurrence: text,
       workflow: text,
       segment: text,
-      userId: text,
+      subjectId: text,
       ts: { type: 'timestamptz', doc: 'When the membership began.' },
       nextAttemptAt: {
         type: 'timestamptz',
@@ -284,20 +287,20 @@ export const TABLES = {
       },
     },
     primaryKey: ['occurrence', 'workflow'],
-    indexes: [['userId'], ['nextAttemptAt'], ['segment', 'workflow']],
+    indexes: [['subjectId'], ['nextAttemptAt'], ['segment', 'workflow']],
   }),
   segmentState: table({
     name: 'segment_state',
     doc: 'When each (segment, user) must be evaluated again because its condition can change by the clock alone (a window moving past an event). No row: only a write can change it.',
-    columns: { segment: text, userId: text, recheckAt: ts },
-    primaryKey: ['segment', 'userId'],
-    indexes: [['recheckAt'], ['userId']],
+    columns: { segment: text, subjectId: text, recheckAt: ts },
+    primaryKey: ['segment', 'subjectId'],
+    indexes: [['recheckAt'], ['subjectId']],
   }),
   segmentSubject: table({
     name: 'segment_subject',
     doc: 'Users the segment engine has evaluated: the first write about anyone else evaluates every segment, so one about something never done is decided too.',
-    columns: { userId: text, ts },
-    primaryKey: ['userId'],
+    columns: { subjectId: text, ts },
+    primaryKey: ['subjectId'],
   }),
   segmentSnapshot: table({
     name: 'segment_snapshot',
@@ -310,7 +313,7 @@ export const TABLES = {
     doc: "Entry ledger, one row per entry: the instance it started and how that ended (`status`). The workflow's `reentry` policy is decided on a user's rows of the workflow; the (workflow, user, occurrence) key makes a redelivered trigger enter at most once in every mode.",
     columns: {
       workflow: text,
-      userId: text,
+      subjectId: text,
       instanceId: text,
       occurrence: {
         type: 'text',
@@ -329,17 +332,17 @@ export const TABLES = {
       ),
     },
     primaryKey: ['instanceId'],
-    uniqueIndexes: [['workflow', 'userId', 'occurrence']],
+    uniqueIndexes: [['workflow', 'subjectId', 'occurrence']],
     // admittedAt / (status, admittedAt): maintenance looks up unadmitted or running entries.
     // The re-entry decision reads a user's rows of a workflow through the unique index.
-    indexes: [['admittedAt'], ['status', 'admittedAt'], ['userId']],
+    indexes: [['admittedAt'], ['status', 'admittedAt'], ['subjectId']],
   }),
   subscription: table({
     name: 'subscription',
     doc: 'wait_until wake routing; the primary key makes repeated subscribes idempotent.',
-    columns: { userId: text, event: text, wakeHandle: text, ts },
+    columns: { subjectId: text, event: text, wakeHandle: text, ts },
     primaryKey: ['wakeHandle', 'event'],
-    indexes: [['userId', 'event']],
+    indexes: [['subjectId', 'event']],
   }),
   execution: table({
     name: 'execution',
@@ -347,7 +350,7 @@ export const TABLES = {
     columns: {
       instanceId: text,
       workflow: text,
-      userId: text,
+      subjectId: text,
       name: text,
       target: text,
       input: text,
@@ -374,7 +377,7 @@ export const TABLES = {
       ),
     },
     primaryKey: ['instanceId'],
-    indexes: [['workflow', 'userId'], ['submittedAt'], ['checkedAt'], ['userId']],
+    indexes: [['workflow', 'subjectId'], ['submittedAt'], ['checkedAt'], ['subjectId']],
   }),
   run: table({
     name: 'run',
@@ -446,7 +449,7 @@ export const TABLES = {
     columns: {
       instanceId: text,
       workflow: text,
-      userId: text,
+      subjectId: text,
       enteredAt: ts,
       nodeId: nullable(text),
       nodeAt: nullable(ts),
@@ -458,7 +461,7 @@ export const TABLES = {
       ),
     },
     primaryKey: ['instanceId'],
-    indexes: [['workflow', 'status'], ['workflow', 'finishedAt'], ['userId']],
+    indexes: [['workflow', 'status'], ['workflow', 'finishedAt'], ['subjectId']],
   }),
   message: table({
     name: 'message',
@@ -471,7 +474,7 @@ export const TABLES = {
       nodeId: text,
       template: text,
       channel: text,
-      userId: text,
+      subjectId: text,
       topic: nullable(
         text,
         "An email or push copy: its template's subscription topic (what an email's unsubscribe link opts out of); null for a transactional message, and for every other channel."
@@ -503,7 +506,7 @@ export const TABLES = {
     primaryKey: ['id'],
     uuidV7: 'id',
     uniqueIndexes: [['idempotencyKey']],
-    indexes: [['workflow', 'sentAt'], ['instanceId'], ['userId']],
+    indexes: [['workflow', 'sentAt'], ['instanceId'], ['subjectId']],
   }),
   messageLink: table({
     name: 'message_link',

@@ -166,7 +166,7 @@ let pg: PGlite;
 beforeAll(async () => {
   pg = await PGlite.create();
   await pg.exec(`
-    CREATE TABLE subject (id text PRIMARY KEY, user_id text, props jsonb);
+    CREATE TABLE subject (id text PRIMARY KEY, subject_id text, props jsonb);
     CREATE TABLE event (subject text, name text, ts timestamptz, payload jsonb);
     CREATE INDEX ON event (subject, name, ts);
     CREATE TABLE suppression (subject text, channel text, topic text);
@@ -209,7 +209,7 @@ function context(params: unknown[], options: { triggerPayload?: boolean } = {}):
     tables: { event: 'event', suppression: 'suppression', device: 'device' },
     subjectColumn: 'subject',
     subject: 'su.id',
-    userId: 'su.user_id',
+    userId: 'su.subject_id',
     props: 'su.props',
     now: 'to_timestamp($1::double precision / 1000)',
     triggerPayload: options.triggerPayload === true ? 'tp.payload' : undefined,

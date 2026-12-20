@@ -21,7 +21,10 @@
 
 /** Runtime context handed to the handler; deliberately small — facts and messaging have their own nodes. */
 export interface ActionContext {
-  userId: string;
+  /** The app's id for the user; undefined in a journey a visitor started and has not signed in to. */
+  userId: string | undefined;
+  /** The engine's id for the person (a UUID): stable across sign-in, for a visitor too. */
+  subject: string;
   /**
    * `${instanceId}:${nodeId}` — stable across replays and retries of this one
    * action node. A handler with an external side effect (charging, issuing,

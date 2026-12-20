@@ -1,7 +1,6 @@
 import type { PGlite as PGliteClass } from '@electric-sql/pglite';
 import type { PushDevice } from '../engine/ports';
 import type { ChannelIR, ConditionIR, ScalarIR } from '../ir';
-import { visitorIdOf } from '../store/identity';
 import { uuidv7 } from '../store/sql';
 import { DEFAULT_SCHEMA, TABLES, renderPostgresDdl } from '../store/tables';
 import { type HoldsQuestion, holdsStatement } from './holds';
@@ -15,7 +14,9 @@ import { type HoldsQuestion, holdsStatement } from './holds';
  */
 
 export interface EmbeddedFacts {
+  /** The subject, and the user id it is signed in as unless `anonymous`. */
   userId: string;
+  anonymous?: boolean;
   events: readonly { event: string; payload: Record<string, unknown>; ts: number }[];
   profile: Record<string, ScalarIR>;
   devices: readonly PushDevice[];
@@ -49,7 +50,7 @@ function openEmbedded(): Promise<Embedded> {
   return embedded;
 }
 
-const qualified = (key: 'event' | 'profile' | 'device' | 'suppression') =>
+const qualified = (key: 'event' | 'profile' | 'device' | 'suppression' | 'identity') =>
   `"${DEFAULT_SCHEMA}"."${TABLES[key].name}"`;
 
 const TABLE_NAMES = {
@@ -57,6 +58,7 @@ const TABLE_NAMES = {
   profile: qualified('profile'),
   device: qualified('device'),
   suppression: qualified('suppression'),
+  identity: qualified('identity'),
 };
 
 export async function embeddedHolds(
@@ -67,13 +69,12 @@ export async function embeddedHolds(
   const db = await openEmbedded();
   const { text, params } = holdsStatement(question, TABLE_NAMES, segments);
   const t = TABLE_NAMES;
-  const visitor = visitorIdOf(facts.userId);
   return db.transaction(async (tx) => {
     await tx.exec(
-      `DELETE FROM ${t.event}; DELETE FROM ${t.profile}; DELETE FROM ${t.device}; DELETE FROM ${t.suppression};`
+      `DELETE FROM ${t.event}; DELETE FROM ${t.profile}; DELETE FROM ${t.device}; DELETE FROM ${t.suppression}; DELETE FROM ${t.identity};`
     );
     await tx.query(
-      `INSERT INTO ${t.event} (id, event_id, user_id, name, ts, payload)
+      `INSERT INTO ${t.event} (id, event_id, subject_id, name, ts, payload)
        SELECT e.id, e.id::text, $1, e.name,
          to_timestamp(e.ts / 1000), coalesce(e.payload, '{}'::jsonb)
        FROM jsonb_to_recordset($2::text::jsonb) AS e(id uuid, name text, ts double precision, payload jsonb)`,
@@ -84,17 +85,23 @@ export async function embeddedHolds(
         ),
       ]
     );
-    await tx.query(`INSERT INTO ${t.profile} (user_id, props) VALUES ($1, $2::text::jsonb)`, [
+    await tx.query(`INSERT INTO ${t.profile} (subject_id, props) VALUES ($1, $2::text::jsonb)`, [
       facts.userId,
       JSON.stringify(facts.profile),
     ]);
+    // The scenario's user is their own subject, signed in under the same id unless anonymous
+    if (facts.anonymous !== true) {
+      await tx.query(
+        `INSERT INTO ${t.identity} (kind, value, subject_id, created_at) VALUES ('user', $1, $1, now())`,
+        [facts.userId]
+      );
+    }
     await tx.query(
-      `INSERT INTO ${t.device} (user_id, visitor_id, token, platform, created_at, updated_at)
-       SELECT $1, $2, d.token, d.platform, now(), now()
-       FROM jsonb_to_recordset($3::text::jsonb) AS d(token text, platform text)`,
+      `INSERT INTO ${t.device} (subject_id, token, platform, created_at, updated_at)
+       SELECT $1, d.token, d.platform, now(), now()
+       FROM jsonb_to_recordset($2::text::jsonb) AS d(token text, platform text)`,
       [
-        visitor === undefined ? facts.userId : null,
-        visitor ?? null,
+        facts.userId,
         JSON.stringify(facts.devices.map((d) => ({ token: d.token, platform: d.platform }))),
       ]
     );
@@ -102,7 +109,7 @@ export async function embeddedHolds(
       [...topics].map((topic) => ({ channel, topic: topic === '*' ? null : topic }))
     );
     await tx.query(
-      `INSERT INTO ${t.suppression} (user_id, channel, topic, ts)
+      `INSERT INTO ${t.suppression} (subject_id, channel, topic, ts)
        SELECT $1, s.channel, s.topic, now()
        FROM jsonb_to_recordset($2::text::jsonb) AS s(channel text, topic text)`,
       [facts.userId, JSON.stringify(opted)]

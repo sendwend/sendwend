@@ -375,7 +375,7 @@ export class WebPushSender implements MessageSender {
       throw new Error(`WebPushSender: unsupported channel '${message.channel}'`);
     }
     if (message.recipient === undefined) {
-      throw new Error(`WebPushSender: no subscription for user '${message.userId}'`);
+      throw new Error(`WebPushSender: no subscription for '${message.subject}'`);
     }
     const subscription = parseSubscription(message.recipient, this.options.pushServices);
     if (subscription === undefined) {
@@ -389,7 +389,7 @@ export class WebPushSender implements MessageSender {
         !isPushServiceEndpoint(endpoint, this.options.pushServices)
       ) {
         console.warn(
-          `[webpush] subscription for user ${message.userId} not sent to: its endpoint is not a known push service's (${hostOf(endpoint)}); see webPush.pushServices`
+          `[webpush] subscription for ${message.subject} not sent to: its endpoint is not a known push service's (${hostOf(endpoint)}); see webPush.pushServices`
         );
         return { delivered: false, reason: 'UnlistedPushService' };
       }
@@ -443,7 +443,7 @@ export class WebPushSender implements MessageSender {
     const { status } = response;
     if (status === 404 || status === 410) {
       // The browser unsubscribed or the subscription expired: it will never deliver again
-      console.warn(`[webpush] subscription gone for user ${message.userId}: ${status}`);
+      console.warn(`[webpush] subscription gone for ${message.subject}: ${status}`);
       return { delivered: false, reason: status === 410 ? 'Gone' : 'NotFound' };
     }
     const text = await response.text();
@@ -457,7 +457,7 @@ export class WebPushSender implements MessageSender {
     // This subscription, or this sender: the answer does not say. Settled with the device kept,
     // and loud — if it is the VAPID key, every subscription answers so
     console.error(
-      `[webpush] push service refused the request for user ${message.userId}: ${status} ${text}`
+      `[webpush] push service refused the request for ${message.subject}: ${status} ${text}`
     );
     return { delivered: false, reason: `Refused${status}` };
   }

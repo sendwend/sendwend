@@ -97,7 +97,7 @@ describe('running the compiled IR on in-memory ports', () => {
       ['upgraded', { type: 'performed', event: 'upgraded' }],
     ]);
     const promise = runJourney(onboarding.toIR(), {
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       enteredAtMs: Date.now(),
       step,

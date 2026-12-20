@@ -74,6 +74,12 @@ function message(body: unknown, attempts = 1) {
 
 const login = { event: 'login', payload: { method: 'email' }, id: 'evt-1', ts: 1_000 };
 
+/** The profile of the user the app knows by `userId`. */
+const profileOf = async (userId: string) => {
+  const subject = await database.store.findSubject({ userId });
+  return subject === undefined ? undefined : database.store.getProfile(subject);
+};
+
 describe('POST /ingest', () => {
   test('the profile is in place when the event starts the journey', async () => {
     const { call, journey } = await setup();
@@ -90,7 +96,7 @@ describe('POST /ingest', () => {
     expect(merge.mock.invocationCallOrder[0]).toBeLessThan(
       insert.mock.invocationCallOrder[0] ?? Number.NaN
     );
-    expect(await database.store.getProfile('u1')).toEqual({
+    expect(await profileOf('u1')).toEqual({
       name: 'Ada',
       email: 'ada@example.com',
     });
@@ -107,7 +113,7 @@ describe('POST /ingest', () => {
     });
 
     expect(response.status).toBe(400);
-    expect(await database.store.getProfile('u1')).toBeUndefined();
+    expect(await profileOf('u1')).toBeUndefined();
     expect(journey.created).toHaveLength(0);
   });
 
@@ -149,7 +155,7 @@ describe('journeyWorker queue', () => {
 
     expect(delivered.ack).toHaveBeenCalledTimes(1);
     expect(delivered.retry).not.toHaveBeenCalled();
-    expect(await database.store.getProfile('u1')).toEqual({ name: 'Ada' });
+    expect(await profileOf('u1')).toEqual({ name: 'Ada' });
     expect(journey.created).toHaveLength(1);
   });
 
@@ -372,8 +378,15 @@ describe('a visitor before and after sign-in', () => {
     return { journey, post };
   }
   const browse = (id: string) => ({ event: 'browse', payload: { page: '/' }, id, ts: 1_000 });
-  const count = async (store: typeof database.store, subject: string) =>
-    store.countEvents(subject, 'browse', {});
+  const count = async (subject: string | undefined) =>
+    subject === undefined ? 0 : database.store.countEvents(subject, 'browse', {});
+  /** The subject an app id names now; undefined when none does. */
+  const user = (userId: string) => database.store.findSubject({ userId });
+  const visitor = (visitorId: string) => database.store.findSubject({ visitorId });
+  const kinds = async () =>
+    (
+      await database.pg.query<{ kind: string }>('SELECT kind FROM workflow.subject ORDER BY kind')
+    ).rows.map((row) => row.kind);
 
   test('a visitor enters only a workflow that asked for visitors', async () => {
     const { journey, post } = await visitorSetup();
@@ -382,114 +395,147 @@ describe('a visitor before and after sign-in', () => {
 
     expect(journey.created).toHaveLength(1);
     expect(journey.created[0]?.id).toMatch(/^for_visitors-/);
-    expect(await database.store.getEntry('open', 'visitor:v1', 'a')).toBeUndefined();
+    const subject = await visitor('v1');
+    expect(subject).toMatch(/^[0-9a-f-]{36}$/);
+    expect(await database.store.getEntry('open', subject ?? '', 'a')).toBeUndefined();
+    expect(await database.store.userIdOf(subject ?? '')).toBeUndefined();
   });
 
-  test('no id at all is refused, and a user id cannot pose as a visitor', async () => {
+  test("no id at all is refused; any user id is the app's own", async () => {
     const { post } = await visitorSetup();
     expect((await post('/ingest', { events: [browse('a')] })).status).toBe(400);
-    expect((await post('/ingest', { userId: 'visitor:v1', events: [] })).status).toBe(400);
+    expect((await post('/ingest', { userId: 'visitor:v1', events: [] })).status).toBe(200);
+    expect(await user('visitor:v1')).toBeDefined();
   });
 
-  test('naming both ids moves what the visitor had to the user, once', async () => {
+  test('a new user takes over the visitor in place: nothing moves', async () => {
     const { post } = await visitorSetup();
     await post('/devices', { visitorId: 'v1', deviceId: 'd1', token: 't1', platform: 'ios' });
     await post('/ingest', { visitorId: 'v1', profile: { name: 'Guest' }, at: 1_000 });
     await post('/ingest', { visitorId: 'v1', events: [browse('a')] });
+    const before = await visitor('v1');
 
     await post('/ingest', { userId: 'u1', visitorId: 'v1', profile: { name: 'Ada' }, at: 2_000 });
 
     const { store } = database;
-    expect(await count(store, 'u1')).toBe(1);
-    expect(await count(store, 'visitor:v1')).toBe(0);
-    expect(await store.getProfile('u1')).toEqual({ name: 'Ada' });
-    expect(await store.getProfile('visitor:v1')).toBeUndefined();
-    expect(await store.listDevices('u1')).toEqual([{ token: 't1', platform: 'ios' }]);
-    expect(await store.listDevices('visitor:v1')).toEqual([]);
+    const subject = await user('u1');
+    expect(subject).toBe(before);
+    expect(await kinds()).toEqual(['user']);
+    expect(await count(subject)).toBe(1);
+    expect(await store.getProfile(subject ?? '')).toEqual({ name: 'Ada' });
+    expect(await store.listDevices(subject ?? '')).toEqual([{ token: 't1', platform: 'ios' }]);
+    expect(await store.userIdOf(subject ?? '')).toBe('u1');
+  });
+
+  test('a visitor signing in as an existing user moves what they had to the user, once', async () => {
+    const { post } = await visitorSetup();
+    await post('/ingest', { userId: 'u1', profile: { name: 'Ada' }, at: 500 });
+    await post('/devices', { visitorId: 'v1', deviceId: 'd1', token: 't1', platform: 'ios' });
+    await post('/ingest', { visitorId: 'v1', profile: { name: 'Guest' }, at: 1_000 });
+    await post('/ingest', { visitorId: 'v1', events: [browse('a')] });
+    const anonymous = await visitor('v1');
+
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', profile: { name: 'Ada' }, at: 2_000 });
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [] });
+
+    const { store } = database;
+    const subject = await user('u1');
+    expect(subject).not.toBe(anonymous);
+    expect(await visitor('v1')).toBe(subject);
+    expect(await kinds()).toEqual(['user']);
+    expect(await count(subject)).toBe(1);
+    expect(await count(anonymous)).toBe(0);
+    expect(await store.getProfile(subject ?? '')).toEqual({ name: 'Ada' });
+    expect(await store.listDevices(subject ?? '')).toEqual([{ token: 't1', platform: 'ios' }]);
     expect(
-      await store.entryOwner((await store.getEntry('for_visitors', 'u1', 'a'))?.instanceId ?? '')
-    ).toBe('u1');
+      await store.entryOwner(
+        (await store.getEntry('for_visitors', subject ?? '', 'a'))?.instanceId ?? ''
+      )
+    ).toBe(subject);
   });
 
   test('what moved wakes the waits on it, and the visitor of a dropped journey no longer wakes it', async () => {
     const { journey, post } = await visitorSetup();
     const { store } = database;
-    await store.enterJourney({
-      occurrence: 'test',
-      reentry: { mode: 'never' },
-      workflow: 'w',
-      userId: 'u1',
-      instanceId: 'own',
-      hash: 'h',
-      ts: 1,
-    });
-    await store.enterJourney({
-      occurrence: 'test',
-      reentry: { mode: 'never' },
-      workflow: 'w',
-      userId: 'visitor:v1',
-      instanceId: 'dup',
-      hash: 'h',
-      ts: 1,
-    });
-    await store.subscribe('dup', 'visitor:v1', ['browse'], 1);
-    await store.subscribe('waiting', 'u1', ['browse'], 1);
+    await post('/ingest', { userId: 'u1', events: [] });
+    await post('/ingest', { visitorId: 'v1', events: [] });
+    const [own, anonymous] = [(await user('u1')) ?? '', (await visitor('v1')) ?? ''];
+    for (const [subject, instanceId] of [
+      [own, 'own'],
+      [anonymous, 'dup'],
+    ] as const) {
+      await store.enterJourney({
+        occurrence: 'test',
+        reentry: { mode: 'never' },
+        workflow: 'w',
+        subject,
+        instanceId,
+        hash: 'h',
+        ts: 1,
+      });
+    }
+    await store.subscribe('dup', anonymous, ['browse'], 1);
+    await store.subscribe('waiting', own, ['browse'], 1);
     journey.known.add('waiting');
     await post('/ingest', { visitorId: 'v1', events: [browse('a')] });
 
     await post('/ingest', { userId: 'u1', visitorId: 'v1', profile: { name: 'Ada' } });
 
     expect(journey.wakes).toContainEqual(expect.objectContaining({ id: 'waiting' }));
-    expect(await store.findWakeHandles('u1', 'browse')).not.toContain('dup');
+    expect(await store.findWakeHandles(own, 'browse')).not.toContain('dup');
   });
 
   test("the user's later clear of a property is not undone by the visitor's older value", async () => {
-    const { store } = database;
-    await store.mergeProfile('visitor:v1', { plan: 'old', city: 'Oslo' }, 1_000);
-    await store.mergeProfile('u1', { plan: null }, 5_000);
+    const { post } = await visitorSetup();
+    await post('/ingest', {
+      visitorId: 'v1',
+      profile: { name: 'Guest', email: 'a@b.co' },
+      at: 1_000,
+    });
+    await post('/ingest', { userId: 'u1', profile: { name: 'Ada', email: null }, at: 5_000 });
 
-    await store.linkVisitor('v1', 'u1', 6_000);
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', events: [] });
 
-    expect(await store.getProfile('u1')).toEqual({ city: 'Oslo' });
+    expect(await database.store.getProfile((await user('u1')) ?? '')).toEqual({ name: 'Ada' });
   });
 
   test('a visitor who never signs in is pruned once idle, leaving no tombstone', async () => {
     const { post } = await visitorSetup();
     const { store } = database;
     // An event no workflow for visitors is routed to: no journey of theirs is running
-    await store.touchVisitor('idle', Date.now());
-    await store.insertEvent({
-      id: 'i',
-      userId: 'visitor:idle',
-      event: 'browse',
-      ts: 1,
-      payload: {},
-    });
-    await post('/devices', { visitorId: 'idle', token: 'ti', platform: 'ios' });
+    await post('/ingest', { visitorId: 'idle', events: [] });
+    const idle = (await visitor('idle')) ?? '';
+    await store.insertEvent({ id: 'i', subject: idle, event: 'browse', ts: 1, payload: {} });
+    // One with a device stays, and so does one who signed in
+    await post('/devices', { visitorId: 'device', token: 'td', platform: 'ios' });
     await post('/ingest', { visitorId: 'linked', events: [browse('l')] });
     await post('/ingest', { userId: 'u1', visitorId: 'linked', profile: { name: 'A' } });
+    await post('/ingest', { visitorId: 'busy', events: [] });
+    const busy = (await visitor('busy')) ?? '';
     await store.enterJourney({
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'x',
-      userId: 'visitor:busy',
+      subject: busy,
       instanceId: 'b',
       hash: 'h',
       ts: 1,
     });
-    await store.touchVisitor('busy', 1);
     const future = Date.now() + 60_000;
 
-    expect(await store.pruneVisitors(future, 10)).toBe(1);
+    expect(await store.pruneAnonymous(future, 10)).toBe(1);
 
-    expect(await store.countEvents('visitor:idle', 'browse', {})).toBe(0);
-    expect(await store.listDevices('visitor:idle')).toEqual([]);
-    expect(await store.erasureState('visitor:idle')).toBe('none');
-    expect(await store.linkedUser('linked')).toBe('u1');
-    expect(await store.touchVisitor('busy', 1)).toBe('visitor:busy');
+    expect(await visitor('idle')).toBeUndefined();
+    expect(await store.countEvents(idle, 'browse', {})).toBe(0);
+    expect(await store.erasureState(idle)).toBe('none');
+    expect(await visitor('device')).toBeDefined();
+    expect(await visitor('linked')).toBe(await user('u1'));
+    expect(await visitor('busy')).toBe(busy);
+    // Back after the prune: a new subject
     expect((await post('/ingest', { visitorId: 'idle', events: [browse('again')] })).status).toBe(
       200
     );
+    expect(await visitor('idle')).not.toBe(idle);
   });
 
   test('a late report of a linked visitor reaches the user', async () => {
@@ -498,8 +544,8 @@ describe('a visitor before and after sign-in', () => {
 
     await post('/ingest', { visitorId: 'v1', events: [browse('late')] });
 
-    expect(await count(database.store, 'u1')).toBe(1);
-    expect(await count(database.store, 'visitor:v1')).toBe(0);
+    expect(await count(await user('u1'))).toBe(1);
+    expect(await visitor('v1')).toBe(await user('u1'));
   });
 
   test('a visitor linked once stays with its first user', async () => {
@@ -509,30 +555,31 @@ describe('a visitor before and after sign-in', () => {
 
     await post('/ingest', { userId: 'u2', visitorId: 'v1', profile: { name: 'B' } });
 
-    expect(await database.store.linkedUser('v1')).toBe('u1');
-    expect(await count(database.store, 'u1')).toBe(1);
-    expect(await count(database.store, 'u2')).toBe(0);
+    expect(await visitor('v1')).toBe(await user('u1'));
+    expect(await count(await user('u1'))).toBe(1);
+    expect(await count(await user('u2'))).toBe(0);
   });
 
   test("an opt-out made as a visitor survives, and the user's own journey wins over the visitor's", async () => {
     const { journey, post } = await visitorSetup();
     await post('/ingest', { userId: 'u1', events: [browse('own')] });
     await post('/ingest', { visitorId: 'v1', events: [browse('a')] });
+    const anonymous = (await visitor('v1')) ?? '';
     await database.store.updateSuppressions(
-      'visitor:v1',
+      anonymous,
       'push',
       [{ topic: null, suppressed: true }],
       1
     );
     const before = journey.created.length;
-    const visitorInstance = (await database.store.getEntry('for_visitors', 'visitor:v1', 'a'))
+    const visitorInstance = (await database.store.getEntry('for_visitors', anonymous, 'a'))
       ?.instanceId;
 
     await post('/ingest', { userId: 'u1', visitorId: 'v1', profile: { name: 'Ada' } });
 
     expect(journey.created).toHaveLength(before);
     expect(await database.store.entryOwner(visitorInstance ?? '')).toBeUndefined();
-    expect(await database.store.isSuppressed('u1', 'push')).toBe(true);
+    expect(await database.store.isSuppressed((await user('u1')) ?? '', 'push')).toBe(true);
   });
 
   test('the user is erased, and a later report of their visitor is refused', async () => {
@@ -541,7 +588,17 @@ describe('a visitor before and after sign-in', () => {
     await post('/users/forget', { userId: 'u1' });
 
     expect((await post('/ingest', { visitorId: 'v1', events: [browse('late')] })).status).toBe(410);
-    expect(await database.store.linkedUser('v1')).toBe('u1');
+    expect((await post('/ingest', { userId: 'u1', events: [browse('late')] })).status).toBe(410);
+    expect(await visitor('v1')).toBe(await user('u1'));
+  });
+
+  test('forgetting a visitor who signed in is refused: the user is forgotten by their id', async () => {
+    const { post } = await visitorSetup();
+    await post('/ingest', { userId: 'u1', visitorId: 'v1', profile: { name: 'Ada' } });
+    expect((await post('/users/forget', { visitorId: 'v1' })).status).toBe(409);
+    await post('/ingest', { visitorId: 'v2', events: [] });
+    expect((await post('/users/forget', { visitorId: 'v2' })).status).toBe(200);
+    expect(await database.store.erasureState((await visitor('v2')) ?? '')).toBe('erased');
   });
 
   test('visitors stay out of the segment sweep', async () => {
@@ -555,10 +612,10 @@ describe('a visitor before and after sign-in', () => {
        VALUES ('everyone', '{"type":"and","conditions":[]}', 'h', now(), NULL)`
     );
     while ((await database.store.segments.seed(Date.now())) !== undefined);
-    const members = await database.pg.query<{ user_id: string }>(
-      `SELECT user_id FROM workflow.segment_member WHERE segment = 'everyone'`
+    const members = await database.pg.query<{ subject_id: string }>(
+      `SELECT subject_id FROM workflow.segment_member WHERE segment = 'everyone'`
     );
-    expect(members.rows.map((row) => row.user_id)).toEqual(['u1']);
+    expect(members.rows.map((row) => row.subject_id)).toEqual([await user('u1')]);
   });
 });
 
@@ -567,12 +624,16 @@ describe('one row per device, holding its current owner', () => {
     const env = { JOURNEY: new FakeJourney(), ENVIRONMENT: 'development' };
     return registerDevice(env, device as never, store);
   };
+  const devicesOf = async (ids: { userId?: string; visitorId?: string }) => {
+    const subject = await database.store.findSubject(ids);
+    return subject === undefined ? [] : database.store.listDevices(subject);
+  };
 
   test('a new token of a device replaces the old one', async () => {
     const { store } = database;
     await register(store, { userId: 'u1', deviceId: 'd1', token: 'old', platform: 'ios' });
     await register(store, { userId: 'u1', deviceId: 'd1', token: 'new', platform: 'ios' });
-    expect(await store.listDevices('u1')).toEqual([{ token: 'new', platform: 'ios' }]);
+    expect(await devicesOf({ userId: 'u1' })).toEqual([{ token: 'new', platform: 'ios' }]);
   });
 
   test("naming another owner's device id does not touch their token", async () => {
@@ -581,14 +642,14 @@ describe('one row per device, holding its current owner', () => {
 
     await register(store, { visitorId: 'x', deviceId: 'd1', token: 'mine', platform: 'ios' });
 
-    expect(await store.listDevices('a')).toEqual([{ token: 'theirs', platform: 'ios' }]);
-    expect(await store.listDevices('visitor:x')).toEqual([{ token: 'mine', platform: 'ios' }]);
+    expect(await devicesOf({ userId: 'a' })).toEqual([{ token: 'theirs', platform: 'ios' }]);
+    expect(await devicesOf({ visitorId: 'x' })).toEqual([{ token: 'mine', platform: 'ios' }]);
   });
 
-  test('a token nobody holds gives way to the same device under a new token', async () => {
+  test('a token signed out of gives way to the same device under a new token', async () => {
     const { store } = database;
     await register(store, { userId: 'a', deviceId: 'd1', token: 'old', platform: 'ios' });
-    await store.unbindDevice('old');
+    await store.unbindDevice('old', Date.now());
 
     await register(store, { visitorId: 'v', deviceId: 'd1', token: 'new', platform: 'ios' });
 
@@ -605,11 +666,18 @@ describe('one row per device, holding its current owner', () => {
       token: 't',
       platform: 'ios',
     });
-    await store.unbindDevice('t');
-    expect(await store.listDevices('a')).toEqual([]);
+    const a = await store.findSubject({ userId: 'a' });
+    // Signing out hands the device to a new anonymous subject: it is still reachable, not as A
+    const anonymous = await store.unbindDevice('t', Date.now());
+    expect(anonymous).toBe(a);
+    expect(await devicesOf({ userId: 'a' })).toEqual([]);
+    const owners = await database.pg.query<{ kind: string }>(
+      'SELECT s.kind FROM workflow.device d JOIN workflow.subject s ON s.id = d.subject_id'
+    );
+    expect(owners.rows).toEqual([{ kind: 'anonymous' }]);
 
     await register(store, { visitorId: 'v2', deviceId: 'd1', token: 't', platform: 'ios' });
-    expect(await store.listDevices('visitor:v2')).toEqual([{ token: 't', platform: 'ios' }]);
+    expect(await devicesOf({ visitorId: 'v2' })).toEqual([{ token: 't', platform: 'ios' }]);
 
     await register(store, {
       userId: 'b',
@@ -618,9 +686,8 @@ describe('one row per device, holding its current owner', () => {
       token: 't',
       platform: 'ios',
     });
-    expect(await store.listDevices('b')).toEqual([{ token: 't', platform: 'ios' }]);
-    expect(await store.listDevices('a')).toEqual([]);
-    expect(await store.listDevices('visitor:v2')).toEqual([]);
+    expect(await devicesOf({ userId: 'b' })).toEqual([{ token: 't', platform: 'ios' }]);
+    expect(await devicesOf({ userId: 'a' })).toEqual([]);
   });
 
   test('registering keeps when the device first appeared', async () => {

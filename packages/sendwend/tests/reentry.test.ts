@@ -11,7 +11,7 @@ import {
 import type { EntryInput, JourneyStore } from '../src/store/index';
 import { makeEnv } from './fake-cloudflare';
 import { allSegments, e, firstTimeRecovery, inactive30d } from './fixtures';
-import { type PgliteDatabase, pgliteDatabase, seeded, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, seeded, truncateAll } from './pglite';
 
 /**
  * The per-workflow re-entry policy (`workflow({ reentry })`): the compile step's validation, the
@@ -24,11 +24,11 @@ let database: PgliteDatabase;
 /** Who is in the segment. */
 const members = async (segment: string) =>
   (
-    await database.pg.query<{ user_id: string }>(
-      'SELECT user_id FROM workflow.segment_member WHERE segment = $1 ORDER BY user_id',
+    await database.pg.query<{ subject_id: string }>(
+      'SELECT subject_id FROM workflow.segment_member WHERE segment = $1 ORDER BY subject_id',
       [segment]
     )
-  ).rows.map((row) => row.user_id);
+  ).rows.map((row) => row.subject_id);
 beforeAll(async () => {
   database = await pgliteDatabase();
 }, 30_000);
@@ -37,6 +37,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await truncateAll(database.pg);
+  await seedUsers(database.client);
 });
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -44,7 +45,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const entryRows = (workflow: string, userId = 'u1') =>
   database.client.query<{ instance_id: string; status: string; occurrence: string | null }>(
     `SELECT instance_id, status, occurrence FROM workflow.entry
-     WHERE workflow = $1 AND user_id = $2 ORDER BY ts, instance_id`,
+     WHERE workflow = $1 AND subject_id = $2 ORDER BY ts, instance_id`,
     [workflow, userId]
   );
 
@@ -106,7 +107,7 @@ describe('the store decides on the per-entry ledger', () => {
   let n = 0;
   const entry = (reentry: EntryInput['reentry'], occurrence: string, ts: number): EntryInput => ({
     workflow: 'w',
-    userId: 'u1',
+    subject: 'u1',
     instanceId: `i-${occurrence}-${n++}`,
     hash: 'h',
     ts,
@@ -259,7 +260,7 @@ describe('ingest under the policy', () => {
     return { env, journey, store: database.store as JourneyStore, flow };
   };
   const checkout = (id: string, ts: number) => ({
-    userId: 'u1',
+    subject: 'u1',
     event: 'begin_checkout',
     id,
     ts,
@@ -316,7 +317,7 @@ describe('ingest under the policy', () => {
     const activity = (id: string, event: string, ts: number) => {
       // Membership is judged on the host's clock: each event arrives when it happened
       vi.setSystemTime(ts);
-      return ingestEvent(env, { userId: 'u1', event, id, ts }, store);
+      return ingestEvent(env, { subject: 'u1', event, id, ts }, store);
     };
 
     // Qualifies (no login in 30 days) and enters
@@ -353,7 +354,7 @@ describe('ingest under the policy', () => {
     const activity = (id: string, event: string, ts: number) => {
       // Membership is judged on the host's clock: each event arrives when it happened
       vi.setSystemTime(ts);
-      return ingestEvent(env, { userId: 'u1', event, id, ts }, store);
+      return ingestEvent(env, { subject: 'u1', event, id, ts }, store);
     };
     expect((await activity('a', 'begin_checkout', t0)).started).toHaveLength(1);
     await activity('b', 'login', t0 + DAY);

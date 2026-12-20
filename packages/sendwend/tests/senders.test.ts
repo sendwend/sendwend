@@ -51,7 +51,7 @@ const message: OutboundMessage = {
   channel: 'email',
   template: 'welcome',
   props: {},
-  userId: 'u_1',
+  subject: 'u_1',
   recipient: 'ada@example.com',
   idempotencyKey: 'inst_1:2',
 };

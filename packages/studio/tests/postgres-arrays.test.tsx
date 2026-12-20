@@ -36,13 +36,13 @@ describe.each(['parsed', 'text'] as const)(
         ],
       ];
       for (const [id, props, optOuts] of people) {
-        await db.pg.query('insert into workflow.profile (user_id, props) values ($1, $2)', [
+        await db.pg.query('insert into workflow.profile (subject_id, props) values ($1, $2)', [
           id,
           JSON.stringify(props),
         ]);
         for (const [channel, topic] of optOuts) {
           await db.pg.query(
-            'insert into workflow.suppression (user_id, channel, topic, ts) values ($1, $2, $3, $4)',
+            'insert into workflow.suppression (subject_id, channel, topic, ts) values ($1, $2, $3, $4)',
             [id, channel, topic, AT]
           );
         }

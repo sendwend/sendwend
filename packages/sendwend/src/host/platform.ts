@@ -35,7 +35,7 @@ export interface WorkflowBindingLike {
     version?: string | undefined;
   }): Promise<ExecutionStart>;
   /** Retry the recorded, unconfirmed start of the (workflow, user) entry still running, if any. */
-  resume?(entry: { workflow: string; userId: string }): Promise<void>;
+  resume?(entry: { workflow: string; subject: string }): Promise<void>;
   /**
    * Maintenance the sweep runs first: old unconfirmed starts retried (or given up on), and
    * executions the platform ended on its own (timeout, stop, crash) reconciled into the ledger.
@@ -65,7 +65,10 @@ export interface JourneyParams {
   workflowId: string;
   /** The IR version pinned at entry. */
   contentHash: string;
-  userId: string;
+  /** Who the instance runs for: the engine's subject id. */
+  subject: string;
+  /** The app's user id when the instance started; absent for a visitor who had not signed in. */
+  userId?: string | undefined;
   /** `ts`: when the trigger happened, which can be long before a delayed delivery created this. */
   trigger: { event: string; payload: Record<string, unknown>; ts?: number };
   [key: string]: unknown;

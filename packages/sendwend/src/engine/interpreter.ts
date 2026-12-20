@@ -1,4 +1,4 @@
-import type { JourneyBounds } from '../condition/compile';
+import { type JourneyBounds, USER_ID_PROPERTY } from '../condition/compile';
 import type { ConditionIR, NodeIR, PropValueIR, ScalarIR, WorkflowIR } from '../ir';
 import { hashToBucket } from './bucket';
 import { payloadScalar, relevantEvents } from './condition';
@@ -67,7 +67,7 @@ interface GoalState {
 
 /** Who a message or report is about now: a journey started by a visitor moves when they sign in. */
 function ownerOf(ctx: JourneyContext): Promise<string> {
-  return ctx.currentUserId?.() ?? Promise.resolve(ctx.userId);
+  return ctx.currentSubject?.() ?? Promise.resolve(ctx.subject);
 }
 
 const goalStates = new WeakMap<JourneyContext, GoalState>();
@@ -157,7 +157,7 @@ async function started(ir: WorkflowIR, ctx: JourneyContext): Promise<void> {
       await observer.started?.({
         workflow: ir.id,
         instanceId: ctx.instanceId,
-        userId: await ownerOf(ctx),
+        subject: await ownerOf(ctx),
         at: ctx.enteredAtMs,
       });
     },
@@ -178,7 +178,7 @@ async function reached(node: NodeIR, ir: WorkflowIR, ctx: JourneyContext): Promi
       await observer.nodeReached?.({
         workflow: ir.id,
         instanceId: ctx.instanceId,
-        userId: await ownerOf(ctx),
+        subject: await ownerOf(ctx),
         nodeId: node.id,
         at: Date.now(),
       });
@@ -473,7 +473,7 @@ async function sendPush(
   // null: the topic or the channel is opted out
   if (plan === null) return;
   if (plan.devices.length === 0) {
-    console.log(`[journey] push ${node.template} skipped: no device for user ${ctx.userId}`);
+    console.log(`[journey] push ${node.template} skipped: no device for ${ctx.subject}`);
     return;
   }
   // Settled once with the plan, so every device's copy goes out under the topic the step checked
@@ -488,7 +488,7 @@ async function sendPush(
           channel: 'push',
           template: node.template,
           props: plan.props,
-          userId: await ownerOf(ctx),
+          subject: await ownerOf(ctx),
           recipient: device.token,
           device,
           idempotencyKey: `${ctx.instanceId}:${node.id}:${device.token}`,
@@ -523,7 +523,7 @@ async function runNode(node: NodeIR, ir: WorkflowIR, ctx: JourneyContext): Promi
             channel: node.channel,
             template: node.template,
             props,
-            userId: await ownerOf(ctx),
+            subject: await ownerOf(ctx),
             recipient: recipient === undefined ? undefined : String(recipient),
             idempotencyKey: `${ctx.instanceId}:${node.id}`,
             ...carried(node, policy),
@@ -608,7 +608,7 @@ async function runNode(node: NodeIR, ir: WorkflowIR, ctx: JourneyContext): Promi
       // workflow, because structural ids ('2', '1.c0.0') repeat across
       // workflows and a bare one would put a user in the same arm of every
       // unrelated split at that position.
-      const bucket = hashToBucket(`${ctx.userId}:${node.key ?? `${ir.id}:${node.id}`}`);
+      const bucket = hashToBucket(`${ctx.subject}:${node.key ?? `${ir.id}:${node.id}`}`);
       // Integer basis points on both sides (the DSL guarantees weights sit on
       // the 0.01% grid), so no float ever meets the comparison.
       let cumulative = 0;
@@ -650,7 +650,8 @@ async function runNode(node: NodeIR, ir: WorkflowIR, ctx: JourneyContext): Promi
         await invoker.invoke({
           action: node.action,
           args,
-          userId: await ownerOf(ctx),
+          subject: await ownerOf(ctx),
+          userId: (await ctx.facts.getProperty(USER_ID_PROPERTY)) as string | undefined,
           idempotencyKey: `${ctx.instanceId}:${node.id}`,
         });
       });

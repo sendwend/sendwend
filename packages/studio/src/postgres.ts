@@ -287,6 +287,17 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
   const channelFilter = (channel: MetricChannel | undefined) =>
     channel === undefined ? sql`true` : sql`m.channel = ${channel}`;
 
+  /**
+   * The engine keys everything by subject (a UUID); people are shown and looked up by the app's
+   * user id. A visitor nobody signed in as has none: their subject id stands in for it.
+   */
+  const userIdOf = (subject: postgres.PendingQuery<postgres.Row[]>) =>
+    sql`coalesce((select ui.value from ${t('identity')} ui
+      where ui.subject_id = ${subject} and ui.kind = 'user'), ${subject})`;
+  const subjectOf = (id: string) =>
+    sql`coalesce((select ui.subject_id from ${t('identity')} ui
+      where ui.kind = 'user' and ui.value = ${id}), ${id})`;
+
   /** Workflow id → display name, for the timeline's sentences. */
   const workflowNames = new Map(
     options.config.workflows.map((builder) => {
@@ -300,7 +311,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
    * profile row. Only the opt-out of all email counts; without it, an email address is enough.
    */
   const emailOptOut = sql`(select s.ts from ${t('suppression')} s
-    where s.user_id = p.user_id and s.channel = 'email' and s.topic is null)`;
+    where s.subject_id = p.subject_id and s.channel = 'email' and s.topic is null)`;
   const emailStatus = sql`(case
     when exists ${emailOptOut} then 'unsubscribed'
     when jsonb_typeof(p.props->'email') = 'string' and p.props->>'email' <> '' then 'subscribed'
@@ -320,13 +331,13 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     const text =
       needle === ''
         ? sql`true`
-        : sql`(p.user_id ilike ${like} or p.props->>'email' ilike ${like}
+        : sql`(${userIdOf(sql`p.subject_id`)} ilike ${like} or p.props->>'email' ilike ${like}
             or p.props->>'name' ilike ${like})`;
     const member =
       segment === undefined
         ? sql`true`
         : sql`exists (select 1 from ${t('segment_member')} sm
-            where sm.user_id = p.user_id and sm.segment = ${segment})`;
+            where sm.subject_id = p.subject_id and sm.segment = ${segment})`;
     const email = status === undefined ? sql`true` : sql`${emailStatus} = ${status}`;
     return sql`${text} and ${member} and ${email}`;
   };
@@ -381,7 +392,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         segments: { id: string; since: string }[] | null;
       }[]
     >`
-      select p.user_id as id, p.props,
+      select ${userIdOf(sql`p.subject_id`)} as id, p.props,
         ${onJourneyClock(sql`seen.first_ts`)} as first_seen,
         ${onJourneyClock(sql`p.last_ts`)} as last_seen,
         coalesce(i.active, 0) as active, coalesce(i.total, 0) as total,
@@ -391,38 +402,38 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         ${onJourneyClock(sql`p.email_opt_out_at`)} as email_opt_out_at
       from (
         -- The page first, by the one thing it is ordered by: the rest is counted for its people only
-        select p.user_id, p.props,
-          (select max(ts) from ${t('event')} e where e.user_id = p.user_id) as last_ts,
+        select p.subject_id, p.props,
+          (select max(ts) from ${t('event')} e where e.subject_id = p.subject_id) as last_ts,
           ${emailStatus} as email_status, ${emailOptOut} as email_opt_out_at
         from ${t('profile')} p
         where ${where}
-        order by last_ts desc nulls last, p.user_id
+        order by last_ts desc nulls last, p.subject_id
         limit ${limit} offset ${offset}
       ) p
       left join lateral (
-        select min(ts) as first_ts from ${t('event')} e where e.user_id = p.user_id
+        select min(ts) as first_ts from ${t('event')} e where e.subject_id = p.subject_id
       ) seen on true
       left join lateral (
         select count(*) filter (where status = 'running')::int as active, count(*)::int as total
-        from ${t('instance')} i where i.user_id = p.user_id
+        from ${t('instance')} i where i.subject_id = p.subject_id
       ) i on true
       left join lateral (
         select count(*)::int as sent,
           count(opened_at) filter (where ${reached} is not null)::int as opened,
           count(clicked_at) filter (where ${reached} is not null)::int as clicked,
           count(*) filter (where undelivered_reason is not null)::int as undelivered
-        from ${t('message')} m where m.user_id = p.user_id and ${toPerson}
+        from ${t('message')} m where m.subject_id = p.subject_id and ${toPerson}
       ) msg on true
       left join lateral (
         select json_agg(coalesce(topic, channel) order by ts) as opted_out
-        from ${t('suppression')} s where s.user_id = p.user_id
+        from ${t('suppression')} s where s.subject_id = p.subject_id
       ) sup on true
       left join lateral (
         select json_agg(json_build_object('id', sm.segment, 'since', ${onJourneyClock(sql`sm.ts`)})
           order by sm.ts desc, sm.segment) as segments
-        from ${t('segment_member')} sm where sm.user_id = p.user_id
+        from ${t('segment_member')} sm where sm.subject_id = p.subject_id
       ) seg on true
-      order by p.last_ts desc nulls last, p.user_id`;
+      order by p.last_ts desc nulls last, p.subject_id`;
     return rows.map((row) => {
       const { email, ...properties } = row.props ?? {};
       const person: Person = {
@@ -761,7 +772,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       const window = realRange({ from: days[0] ?? '', to: days.at(-1) ?? '' });
       const [sizes, baselines, snapshots] = await Promise.all([
         sql<{ id: string; size: number }[]>`
-          select s.id, count(m.user_id)::int as size
+          select s.id, count(m.subject_id)::int as size
           from ${t('segment')} s
           left join ${t('segment_member')} m on m.segment = s.id
           group by s.id`,
@@ -795,25 +806,25 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     async segment(id, range) {
       const { local, realRange } = await openClock();
       const { from, to } = realRange(range);
-      const member = sql`select user_id from ${t('segment_member')} where segment = ${id}`;
+      const member = sql`select subject_id from ${t('segment_member')} where segment = ${id}`;
       /** Not switched off as a whole: opting out of one topic leaves the channel open. */
       const open = (channel: string) => sql`not exists (
         select 1 from ${t('suppression')} s
-        where s.user_id = m.user_id and s.channel = ${channel} and s.topic is null)`;
+        where s.subject_id = m.subject_id and s.channel = ${channel} and s.topic is null)`;
       const [now, baseline, snapshots, joined, messages, calendar] = await Promise.all([
         sql<SegmentStats['now'][]>`
           select count(*)::int as size,
             (select count(*)::int from ${t('profile')}) as everyone,
             count(*) filter (where exists (select 1 from ${t('instance')} i
-              where i.user_id = m.user_id and i.status = 'running'))::int as active,
+              where i.subject_id = m.subject_id and i.status = 'running'))::int as active,
             count(*) filter (where
               (exists (select 1 from ${t('profile')} p
-                where p.user_id = m.user_id and coalesce(p.props->>'email', '') <> '')
+                where p.subject_id = m.subject_id and coalesce(p.props->>'email', '') <> '')
                 and ${open('email')})
-              or (exists (select 1 from ${t('device')} d where d.user_id = m.user_id)
+              or (exists (select 1 from ${t('device')} d where d.subject_id = m.subject_id)
                 and ${open('push')}))::int as reachable,
             count(*) filter (where exists (select 1 from ${t('suppression')} s
-              where s.user_id = m.user_id))::int as "optedOut"
+              where s.subject_id = m.subject_id))::int as "optedOut"
           from (${member}) m`,
         sql<{ size: number }[]>`
           select size from ${t('segment_snapshot')}
@@ -836,7 +847,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           from (
             select to_char(${local('delivered_at')}, 'YYYY-MM-DD') as day, opened_at, clicked_at
             from ${t('message')} m
-            where user_id in (${member}) and ${toPerson} and ${reached} is not null
+            where subject_id in (${member}) and ${toPerson} and ${reached} is not null
               and delivered_at >= ${from} and delivered_at < ${to}
           ) d group by day`,
         sql<{ day: string }[]>`
@@ -882,7 +893,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           ? sql<{ total: number }[]>`
               select count(*)::int as total from ${t('segment_member')} m
               where m.segment = ${segment}
-                and exists (select 1 from ${t('profile')} p where p.user_id = m.user_id)`
+                and exists (select 1 from ${t('profile')} p where p.subject_id = m.subject_id)`
           : sql<{ total: number }[]>`
               select count(*)::int as total from ${t('profile')} p where ${where}`;
       // Both at once: each is a round trip, and to a database far away that is most of the wait
@@ -895,11 +906,12 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
 
     async person(id) {
       const { onJourneyClock } = await openClock();
-      const rows = await personRows(onJourneyClock, sql`p.user_id = ${id}`, 1, 0);
+      const rows = await personRows(onJourneyClock, sql`p.subject_id = ${subjectOf(id)}`, 1, 0);
       return rows.at(0) ?? null;
     },
 
     async timeline(id) {
+      const subject = subjectOf(id);
       const { onJourneyClock } = await openClock();
       const at = (column: postgres.PendingQuery<postgres.Row[]>) => onJourneyClock(column);
       const iso = (value: Date | string) => new Date(value).toISOString();
@@ -907,7 +919,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         [
           sql<{ at: Date; name: string; payload: Record<string, unknown> | null }[]>`
           select ${at(sql`ts`)} as at, name, payload from ${t('event')}
-          where user_id = ${id} order by ts desc limit ${TIMELINE_LIMIT}`,
+          where subject_id = ${subject} order by ts desc limit ${TIMELINE_LIMIT}`,
           sql<
             {
               instance_id: string;
@@ -922,7 +934,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           select instance_id, workflow, ${at(sql`entered_at`)} as entered_at,
             ${at(sql`converted_at`)} as converted_at, ${at(sql`finished_at`)} as finished_at, status,
             ${converted} as converted
-          from ${t('instance')} where user_id = ${id}
+          from ${t('instance')} where subject_id = ${subject}
           order by entered_at desc limit ${TIMELINE_LIMIT}`,
           sql<
             {
@@ -937,7 +949,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           >`
           select ${at(sql`sent_at`)} as at, workflow, template, channel, node_id,
             ${reached} is not null as delivered, undelivered_reason as reason
-          from ${t('message')} m where user_id = ${id}
+          from ${t('message')} m where subject_id = ${subject}
           order by sent_at desc limit ${TIMELINE_LIMIT}`,
           sql<
             {
@@ -952,17 +964,17 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           select ${at(sql`o.opened_at`)} as at, m.template, m.channel, o.machine,
             o.user_agent, o.country
           from ${t('message_open')} o join ${t('message')} m on m.id = o.message_id
-          where m.user_id = ${id} order by o.opened_at desc limit ${TIMELINE_LIMIT}`,
+          where m.subject_id = ${subject} order by o.opened_at desc limit ${TIMELINE_LIMIT}`,
           sql<{ at: Date; template: string; url: string; machine: boolean }[]>`
           select ${at(sql`c.clicked_at`)} as at, m.template, c.url, c.machine
           from ${t('message_click')} c join ${t('message')} m on m.id = c.message_id
-          where m.user_id = ${id} order by c.clicked_at desc limit ${TIMELINE_LIMIT}`,
+          where m.subject_id = ${subject} order by c.clicked_at desc limit ${TIMELINE_LIMIT}`,
           sql<{ at: Date; channel: string; topic: string | null }[]>`
           select ${at(sql`ts`)} as at, channel, topic from ${t('suppression')}
-          where user_id = ${id}`,
+          where subject_id = ${subject}`,
           sql<{ at: Date; platform: string; token: string }[]>`
           select ${at(sql`created_at`)} as at, platform, token from ${t('device')}
-          where user_id = ${id}`,
+          where subject_id = ${subject}`,
         ]
       );
       const name = (workflow: string) => workflowNames.get(workflow) ?? workflow;
@@ -1056,15 +1068,15 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         sql<{ total: number }[]>`
           select count(*)::int as total from ${t('segment_member')} where segment = ${segment}`,
         sql<{ id: string; props: Record<string, unknown> | null; created_at: Date | null }[]>`
-        select m.user_id as id, p.props,
+        select ${userIdOf(sql`m.subject_id`)} as id, p.props,
           ${onJourneyClock(sql`first_event.ts`)} as created_at
         from ${t('segment_member')} m
-        left join ${t('profile')} p on p.user_id = m.user_id
+        left join ${t('profile')} p on p.subject_id = m.subject_id
         left join lateral (
-          select min(ts) as ts from ${t('event')} e where e.user_id = m.user_id
+          select min(ts) as ts from ${t('event')} e where e.subject_id = m.subject_id
         ) first_event on true
         where m.segment = ${segment}
-        order by m.ts desc, m.user_id
+        order by m.ts desc, m.subject_id
         limit ${limit} offset ${offset}`,
       ]);
       const count = counts.at(0);

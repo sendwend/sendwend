@@ -5,6 +5,7 @@ import { storeFacts } from '../src/store/facts';
 import { type PgliteDatabase, pgliteDatabase } from './pglite';
 
 let database: PgliteDatabase;
+let SUBJECT = '';
 
 const evaluateCondition = (condition: ConditionIR, facts: FactSource, now: number) =>
   facts.holds(condition, { now });
@@ -12,6 +13,9 @@ const factsOf = (userId: string) => storeFacts(database.store, () => Promise.res
 
 beforeAll(async () => {
   database = await pgliteDatabase();
+  // The subject is the engine's id; `u_1` is the app's id for it
+  const { subject } = await database.store.resolveSubject({ userId: 'u_1' }, 0);
+  SUBJECT = subject;
 }, 30_000);
 
 afterAll(async () => {
@@ -28,10 +32,10 @@ describe('a profile property: the scalar boundary', () => {
   /** A fact source over u_1 with `props` written straight into the profile row, bypassing the merge. */
   async function factsFor(props: Record<string, unknown>) {
     await database.pg.query(
-      'INSERT INTO workflow.profile (user_id, props) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET props = EXCLUDED.props',
-      ['u_1', JSON.stringify(props)]
+      'INSERT INTO workflow.profile (subject_id, props) VALUES ($1, $2) ON CONFLICT (subject_id) DO UPDATE SET props = EXCLUDED.props',
+      [SUBJECT, JSON.stringify(props)]
     );
-    return factsOf('u_1');
+    return factsOf(SUBJECT);
   }
 
   test("u.userId reads the user's own id, which no profile stores", async () => {

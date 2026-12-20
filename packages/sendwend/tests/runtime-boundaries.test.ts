@@ -49,7 +49,7 @@ describe('SQL row boundaries', () => {
         template: 'hello',
         channel: 'email',
         topic: null,
-        userId: 'user-1',
+        subject: 'user-1',
         sentAt: 1000,
       })
     ).rejects.toThrow('message copy-1 was not recorded');

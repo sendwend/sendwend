@@ -13,7 +13,7 @@ import type { JourneyStore } from '../src/store/index';
 import { TemplateValidationError } from '../src/templates';
 import { makeEnv } from './fake-cloudflare';
 import { e, gettingStarted, nudge } from './fixtures';
-import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, truncateAll } from './pglite';
 import { EvictionError, FakeCfStep } from './stubs/cf-step';
 import { NonRetryableError } from './stubs/cloudflare-workflows';
 
@@ -66,7 +66,7 @@ async function enter(
     occurrence: 'test',
     reentry: { mode: 'never' },
     workflow: ir.id,
-    userId: 'u1',
+    subject: 'u1',
     instanceId,
     hash: ir.contentHash,
     ts: Date.now(),
@@ -118,19 +118,21 @@ describe('a journey a visitor started', () => {
   test('carries on as the user after sign-in, reading what the user did', async () => {
     const ir = compileBundle({ workflows: [flow] }).workflows[0];
     await database.store.putWorkflowIR(ir);
+    await seedUsers(database.client, ['u9']);
+    const { subject: visitor } = await database.store.resolveSubject({ visitorId: 'v9' }, 1_000);
     await database.store.enterJourney({
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: ir.id,
-      userId: 'visitor:v9',
+      subject: visitor,
       instanceId: 'visitor-inst',
       hash: ir.contentHash,
       ts: 1_000,
     });
-    await database.store.linkVisitor('v9', 'u9', 2_000);
+    await database.store.resolveSubject({ userId: 'u9', visitorId: 'v9' }, 2_000);
     await database.store.insertEvent({
       id: 'bought',
-      userId: 'u9',
+      subject: 'u9',
       event: 'purchase',
       ts: Date.now(),
       payload: {},
@@ -142,7 +144,7 @@ describe('a journey a visitor started', () => {
         payload: {
           workflowId: ir.id,
           contentHash: ir.contentHash,
-          userId: 'visitor:v9',
+          subject: visitor,
           trigger: { event: 'sign_up', payload: {} },
         },
         timestamp: new Date(1_000),
@@ -169,7 +171,7 @@ describe('a trigger delivered late', () => {
     await enter(ir, instanceId);
     await database.store.insertEvent({
       id: `purchase-${instanceId}`,
-      userId,
+      subject: userId,
       event: 'purchase',
       ts: 2_000,
       payload: {},
@@ -180,7 +182,7 @@ describe('a trigger delivered late', () => {
         payload: {
           workflowId: ir.id,
           contentHash: ir.contentHash,
-          userId,
+          subject: userId,
           trigger: {
             event: 'sign_up',
             payload: {},
@@ -222,7 +224,7 @@ describe('an instance that dies stops reading as running', () => {
       payload: {
         workflowId: ir.id,
         contentHash: ir.contentHash,
-        userId: 'u1',
+        subject: 'u1',
         trigger: { event: 'sign_up', payload: {} },
       },
       timestamp: new Date(),
@@ -280,7 +282,7 @@ describe('the observer hears how each instance ended', () => {
         payload: {
           workflowId: ir.id,
           contentHash: ir.contentHash,
-          userId: 'u1',
+          subject: 'u1',
           trigger: { event: 'sign_up', payload: {} },
         },
         timestamp: new Date(),
@@ -331,7 +333,7 @@ describe('a template refusing its props', () => {
       payload: {
         workflowId: ir.id,
         contentHash: ir.contentHash,
-        userId: 'u1',
+        subject: 'u1',
         trigger: { event: 'sign_up', payload: {} },
       },
       timestamp: new Date(),
@@ -379,7 +381,7 @@ describe('an emitted event the contract refuses', () => {
       payload: {
         workflowId: ir.id,
         contentHash: ir.contentHash,
-        userId: 'u1',
+        subject: 'u1',
         trigger: { event: 'sign_up', payload: {} },
       },
       timestamp: new Date(),
@@ -435,7 +437,7 @@ async function seeded(flow: typeof waiter, instanceId: string) {
     payload: {
       workflowId: ir.id,
       contentHash: ir.contentHash,
-      userId: 'u1',
+      subject: 'u1',
       trigger: { event: 'sign_up', payload: {} },
     },
     timestamp: new Date(),
@@ -532,7 +534,7 @@ describe('a wait that throws', () => {
       override async waitForEvent(name: string, options: { type: string; timeout?: number }) {
         await database.store.insertEvent({
           id: 'ev1',
-          userId: 'u1',
+          subject: 'u1',
           event: 'login',
           ts: Date.now(),
           payload: {},
@@ -728,7 +730,7 @@ describe('a finalize interrupted on Cloudflare is replayed by the same instance'
       payload: {
         workflowId: ir.id,
         contentHash: ir.contentHash,
-        userId: 'u1',
+        subject: 'u1',
         trigger: { event: 'sign_up', payload: {} },
       },
       timestamp: new Date(),

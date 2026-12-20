@@ -39,8 +39,8 @@ const hi = emailTemplate({
 });
 /** Who the `record` action ran for: a business step whose repeat a replay must not make. */
 const acted: string[] = [];
-const record = action('record', async (_args, { userId }) => {
-  acted.push(userId);
+const record = action('record', async (_args, { subject }) => {
+  acted.push(subject);
 });
 const config = defineConfig({
   workflows: [
@@ -95,7 +95,7 @@ async function setup(failures: number) {
     occurrence: 'test',
     reentry: { mode: 'never' },
     workflow: 'w',
-    userId: 'u1',
+    subject: 'u1',
     instanceId: 'i1',
     hash: ir.contentHash,
     ts: Date.now(),
@@ -121,7 +121,7 @@ async function setup(failures: number) {
   const params = {
     workflowId: 'w',
     contentHash: ir.contentHash,
-    userId: 'u1',
+    subject: 'u1',
     trigger: { event: 'login', payload: {} },
   };
   return { parts, params };
@@ -189,7 +189,7 @@ describe('the trigger payload', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'cart',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: ir.contentHash,
       ts: 1_000,
@@ -197,7 +197,7 @@ describe('the trigger payload', () => {
     // A later occurrence in the log: the journey still reads the one it entered with
     await store.insertEvent({
       id: 'later',
-      userId: 'u1',
+      subject: 'u1',
       event: 'begin_checkout',
       ts: 2_000,
       payload: { value: 5, currency: 'USD' },
@@ -208,7 +208,7 @@ describe('the trigger payload', () => {
         params: {
           workflowId: 'cart',
           contentHash: ir.contentHash,
-          userId: 'u1',
+          subject: 'u1',
           trigger: { event: 'begin_checkout', payload: { value: 120, currency: 'EUR' }, ts: 1_000 },
         },
         enteredAtMs: 1_000,
@@ -245,7 +245,7 @@ async function admissionSetup(admitFailures: { count: number; error?: Error } = 
     occurrence: 'test',
     reentry: { mode: 'never' },
     workflow: 'mail',
-    userId: 'u1',
+    subject: 'u1',
     instanceId: 'i1',
     hash: ir.contentHash,
     ts: Date.now(),
@@ -288,7 +288,7 @@ async function admissionSetup(admitFailures: { count: number; error?: Error } = 
   const params = {
     workflowId: 'mail',
     contentHash: ir.contentHash,
-    userId: 'u1',
+    subject: 'u1',
     trigger: { event: 'login', payload: {} },
   };
   const run = (step: EngineStep = retryingStep(0)) =>
@@ -420,7 +420,7 @@ async function finalizeSetup(workflowId: 'mail' | 'acted', options: { sendFails?
     occurrence: 'test',
     reentry: { mode: 'never' },
     workflow: workflowId,
-    userId: 'u1',
+    subject: 'u1',
     instanceId: 'i1',
     hash: ir.contentHash,
     ts: Date.now(),
@@ -471,7 +471,7 @@ async function finalizeSetup(workflowId: 'mail' | 'acted', options: { sendFails?
   const params = {
     workflowId,
     contentHash: ir.contentHash,
-    userId: 'u1',
+    subject: 'u1',
     trigger: { event: 'login', payload: {} },
   };
   const run = (step: EngineStep) =>

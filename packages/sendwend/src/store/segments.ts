@@ -5,7 +5,6 @@ import {
 } from '../condition/compile';
 import { scaleCondition } from '../engine/time-scale';
 import { ConditionIR } from '../ir';
-import { visitorSubject } from './identity';
 import type { SqlClientLike } from './sql';
 import type { TableKey } from './tables';
 import { beginReadCommitted } from './user-lock';
@@ -42,7 +41,7 @@ import { beginReadCommitted } from './user-lock';
 export interface OwedStart {
   segment: string;
   workflow: string;
-  userId: string;
+  subject: string;
   /** The entry's occurrence id: the same on every retry, a new one on the next entry. */
   occurrence: string;
   /** When the membership began, epoch ms. */
@@ -55,7 +54,7 @@ export interface SegmentChanges {
   properties?: readonly string[] | 'all' | undefined;
   channels?: readonly string[] | undefined;
   devices?: boolean | undefined;
-  /** Every segment (a visitor's history merged into a user). */
+  /** Every segment (an anonymous subject's history merged into a user). */
   all?: boolean | undefined;
 }
 
@@ -96,8 +95,6 @@ function add(map: Map<string, string[]>, key: string, id: string): void {
 
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 const MS = (column: string) => `(extract(epoch FROM ${column}) * 1000)::double precision`;
-
-const notVisitor = (column: string) => `${column} NOT LIKE '${visitorSubject('')}%'`;
 
 export class SegmentEngine {
   constructor(
@@ -158,9 +155,9 @@ export class SegmentEngine {
       try {
         result = compileCondition(condition, {
           tables: { event: this.t.event, suppression: this.t.suppression, device: this.t.device },
-          subjectColumn: 'user_id',
-          subject: 'pair.user_id',
-          userId: 'pair.user_id',
+          subjectColumn: 'subject_id',
+          subject: 'pair.subject_id',
+          userId: 'uid.value',
           props: 'prof.props',
           now: TS('$2'),
           segments: definitions,
@@ -193,59 +190,63 @@ export class SegmentEngine {
     const t = this.t;
     const now = TS('$2');
     const statement = `WITH pair AS MATERIALIZED (
-        SELECT DISTINCT p.segment, p.user_id
-        FROM jsonb_to_recordset($1::text::jsonb) AS p(segment text, user_id text, if_new boolean)
-        WHERE NOT EXISTS (SELECT 1 FROM ${t.erasure} e WHERE e.user_id = p.user_id)
+        SELECT DISTINCT p.segment, p.subject_id
+        FROM jsonb_to_recordset($1::text::jsonb) AS p(segment text, subject_id text, if_new boolean)
+        -- Segments are about users: an anonymous subject is in none until they sign in
+        JOIN ${t.subject} subj ON subj.id = p.subject_id AND subj.kind = 'user'
+        WHERE NOT EXISTS (SELECT 1 FROM ${t.erasure} e WHERE e.subject_id = p.subject_id)
           AND (p.if_new IS NOT TRUE
-            OR NOT EXISTS (SELECT 1 FROM ${t.segmentSubject} ss WHERE ss.user_id = p.user_id))
+            OR NOT EXISTS (SELECT 1 FROM ${t.segmentSubject} ss WHERE ss.subject_id = p.subject_id))
       ),
       verdict AS MATERIALIZED (
-        SELECT pair.segment, pair.user_id, ${holds} AS holds, ${recheck} AS recheck_at
-        FROM pair LEFT JOIN ${t.profile} prof ON prof.user_id = pair.user_id
+        SELECT pair.segment, pair.subject_id, ${holds} AS holds, ${recheck} AS recheck_at
+        FROM pair
+        LEFT JOIN ${t.profile} prof ON prof.subject_id = pair.subject_id
+        LEFT JOIN ${t.identity} uid ON uid.subject_id = pair.subject_id AND uid.kind = 'user'
       ),
       seen AS (
-        INSERT INTO ${t.segmentSubject} (user_id, ts)
-        SELECT DISTINCT user_id, ${now} FROM pair
-        ON CONFLICT (user_id) DO NOTHING
+        INSERT INTO ${t.segmentSubject} (subject_id, ts)
+        SELECT DISTINCT subject_id, ${now} FROM pair
+        ON CONFLICT (subject_id) DO NOTHING
       ),
       entered AS (
-        INSERT INTO ${t.segmentMember} (segment, user_id, ts, occurrence)
-        SELECT v.segment, v.user_id, ${now}, gen_random_uuid()::text FROM verdict v
+        INSERT INTO ${t.segmentMember} (segment, subject_id, ts, occurrence)
+        SELECT v.segment, v.subject_id, ${now}, gen_random_uuid()::text FROM verdict v
         WHERE v.holds AND NOT EXISTS (
-          SELECT 1 FROM ${t.segmentMember} m WHERE m.segment = v.segment AND m.user_id = v.user_id)
+          SELECT 1 FROM ${t.segmentMember} m WHERE m.segment = v.segment AND m.subject_id = v.subject_id)
         ON CONFLICT DO NOTHING
-        RETURNING segment, user_id, occurrence, ts
+        RETURNING segment, subject_id, occurrence, ts
       ),
       owed AS (
-        INSERT INTO ${t.segmentStart} (occurrence, workflow, segment, user_id, ts, next_attempt_at, attempts)
-        SELECT e.occurrence, r.workflow, e.segment, e.user_id, e.ts,
+        INSERT INTO ${t.segmentStart} (occurrence, workflow, segment, subject_id, ts, next_attempt_at, attempts)
+        SELECT e.occurrence, r.workflow, e.segment, e.subject_id, e.ts,
           ${now} + $3::double precision * interval '1 millisecond', 0
         FROM entered e
         JOIN ${t.segmentTrigger} r ON r.segment = e.segment
         JOIN ${t.segment} s ON s.id = e.segment AND s.seeding_since IS NULL
-        RETURNING occurrence, workflow, segment, user_id, ts
+        RETURNING occurrence, workflow, segment, subject_id, ts
       ),
       gone AS (
         DELETE FROM ${t.segmentMember} m USING verdict v
-        WHERE m.segment = v.segment AND m.user_id = v.user_id AND NOT v.holds
+        WHERE m.segment = v.segment AND m.subject_id = v.subject_id AND NOT v.holds
         RETURNING m.occurrence
       ),
       dropped AS (
         DELETE FROM ${t.segmentStart} s USING gone g WHERE s.occurrence = g.occurrence
       ),
       kept AS (
-        INSERT INTO ${t.segmentState} (segment, user_id, recheck_at)
-        SELECT segment, user_id, recheck_at FROM verdict WHERE recheck_at IS NOT NULL
-        ON CONFLICT (segment, user_id) DO UPDATE SET recheck_at = EXCLUDED.recheck_at
+        INSERT INTO ${t.segmentState} (segment, subject_id, recheck_at)
+        SELECT segment, subject_id, recheck_at FROM verdict WHERE recheck_at IS NOT NULL
+        ON CONFLICT (segment, subject_id) DO UPDATE SET recheck_at = EXCLUDED.recheck_at
       ),
       cleared AS (
         DELETE FROM ${t.segmentState} st USING verdict v
-        WHERE st.segment = v.segment AND st.user_id = v.user_id AND v.recheck_at IS NULL
+        WHERE st.segment = v.segment AND st.subject_id = v.subject_id AND v.recheck_at IS NULL
       )
       SELECT
         coalesce((SELECT json_agg(json_build_object(
-          'segment', segment, 'workflow', workflow, 'userId', user_id,
-          'occurrence', occurrence, 'since', ${MS('ts')}) ORDER BY user_id, segment, workflow)
+          'segment', segment, 'workflow', workflow, 'subject', subject_id,
+          'occurrence', occurrence, 'since', ${MS('ts')}) ORDER BY subject_id, segment, workflow)
           FROM owed), '[]'::json) AS owed,
         (SELECT count(*) FROM entered)::int AS entered,
         (SELECT count(*) FROM gone)::int AS left`;
@@ -257,7 +258,7 @@ export class SegmentEngine {
     tx: SqlClientLike,
     program: Program,
     users: readonly string[],
-    pairs: readonly { segment: string; user_id: string; if_new?: boolean }[],
+    pairs: readonly { segment: string; subject_id: string; if_new?: boolean }[],
     now: number
   ): Promise<TransitionResult> {
     await beginReadCommitted(tx);
@@ -288,7 +289,7 @@ export class SegmentEngine {
   }
 
   /** The segments a write can move, for one user: what it changed, and everything if they are new. */
-  async refresh(userId: string, changes: SegmentChanges, now: number): Promise<TransitionResult> {
+  async refresh(subject: string, changes: SegmentChanges, now: number): Promise<TransitionResult> {
     const program = await this.program();
     const affected = new Set<string>();
     if (changes.all === true) for (const id of program.ids) affected.add(id);
@@ -307,14 +308,14 @@ export class SegmentEngine {
     }
     if (changes.devices === true) for (const id of program.onDevices) affected.add(id);
     const pairs = [
-      ...[...affected].map((segment) => ({ segment, user_id: userId })),
+      ...[...affected].map((segment) => ({ segment, subject_id: subject })),
       // A user evaluated for the first time is evaluated for everything
       ...program.ids
         .filter((id) => !affected.has(id))
-        .map((segment) => ({ segment, user_id: userId, if_new: true })),
+        .map((segment) => ({ segment, subject_id: subject, if_new: true })),
     ];
     if (pairs.length === 0) return { owed: [], entered: 0, left: 0 };
-    return this.sql.transaction((tx) => this.transition(tx, program, [userId], pairs, now));
+    return this.sql.transaction((tx) => this.transition(tx, program, [subject], pairs, now));
   }
 
   /** The pairs whose time to be looked at again has come, the earliest first. */
@@ -324,12 +325,12 @@ export class SegmentEngine {
   ): Promise<TransitionResult & { users: number }> {
     return this.sql.transaction(async (tx) => {
       const program = await this.program(tx);
-      const due = await tx.query<{ segment: string; user_id: string }>(
-        `SELECT segment, user_id FROM ${this.t.segmentState}
-         WHERE recheck_at <= ${TS('$1')} ORDER BY recheck_at, segment, user_id LIMIT $2::int`,
+      const due = await tx.query<{ segment: string; subject_id: string }>(
+        `SELECT segment, subject_id FROM ${this.t.segmentState}
+         WHERE recheck_at <= ${TS('$1')} ORDER BY recheck_at, segment, subject_id LIMIT $2::int`,
         [now, limit]
       );
-      const users = [...new Set(due.map((row) => row.user_id))];
+      const users = [...new Set(due.map((row) => row.subject_id))];
       const result = await this.transition(tx, program, users, due, now);
       return { ...result, users: due.length };
     });
@@ -355,20 +356,16 @@ export class SegmentEngine {
       );
       if (segment === undefined) return undefined;
       const after = segment.cursor ?? '';
-      const known = (table: string, extra = '') =>
-        `(SELECT DISTINCT user_id FROM ${table} WHERE user_id > $1 AND ${notVisitor('user_id')}${extra}
-          ORDER BY user_id LIMIT $2::int)`;
+      // Segments are about users: an anonymous subject is not in one until they sign in
       const users = (
-        await tx.query<{ user_id: string }>(
-          `SELECT user_id FROM (${known(this.t.profile)} UNION ${known(this.t.event)}
-             UNION ${known(this.t.device, ' AND user_id IS NOT NULL')}) k
-           ORDER BY user_id LIMIT $2::int`,
+        await tx.query<{ id: string }>(
+          `SELECT id FROM ${this.t.subject} WHERE kind = 'user' AND id > $1 ORDER BY id LIMIT $2::int`,
           [after, limit]
         )
-      ).map((row) => row.user_id);
+      ).map((row) => row.id);
       const program = await this.program(tx);
       const pairs = program.ids.includes(segment.id)
-        ? users.map((user_id) => ({ segment: segment.id, user_id }))
+        ? users.map((subject_id) => ({ segment: segment.id, subject_id }))
         : [];
       await this.transition(tx, program, users, pairs, now);
       const done = users.length < limit;
@@ -392,18 +389,18 @@ export class SegmentEngine {
     const rows = await this.sql.query<{
       segment: string;
       workflow: string;
-      user_id: string;
+      subject_id: string;
       occurrence: string;
       since: number | string;
     }>(
-      `SELECT segment, workflow, user_id, occurrence, ${MS('ts')} AS since FROM ${this.t.segmentStart}
+      `SELECT segment, workflow, subject_id, occurrence, ${MS('ts')} AS since FROM ${this.t.segmentStart}
        WHERE next_attempt_at <= ${TS('$1')} ORDER BY next_attempt_at LIMIT $2::int`,
       [now, limit]
     );
     return rows.map((row) => ({
       segment: row.segment,
       workflow: row.workflow,
-      userId: row.user_id,
+      subject: row.subject_id,
       occurrence: row.occurrence,
       since: Number(row.since),
     }));

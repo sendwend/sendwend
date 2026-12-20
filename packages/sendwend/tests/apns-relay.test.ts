@@ -122,7 +122,7 @@ describe('startApnsRelay', () => {
       channel: 'push',
       template: 'x',
       props: {},
-      userId: 'u',
+      subject: 'u',
       recipient: 'tok',
       idempotencyKey: 'i:1',
     });

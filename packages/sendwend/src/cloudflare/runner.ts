@@ -32,7 +32,7 @@ class CfEngineStep implements EngineStep {
   constructor(
     private readonly step: WorkflowStep,
     private readonly store: JourneyStore,
-    private readonly userId: string,
+    private readonly subject: string,
     private readonly instanceId: string
   ) {}
 
@@ -66,7 +66,7 @@ class CfEngineStep implements EngineStep {
     // attempt (one-shot-callback contract) and registrations persist here.
     // Run through `this.do` so non-retryable errors (e.g. UserErasedError) become NonRetryableError.
     return this.do(name, () =>
-      instanceOwner(this.store, this.instanceId, this.userId).then((owner) =>
+      instanceOwner(this.store, this.instanceId, this.subject).then((owner) =>
         this.store.subscribe(this.instanceId, owner, events, Date.now())
       )
     );
@@ -228,14 +228,14 @@ export class JourneyRunner extends WorkflowEntrypoint<JourneyEnv, JourneyParams>
   async run(event: WorkflowEvent<JourneyParams>, step: WorkflowStep): Promise<JourneyOutcome> {
     const store = this.createStore();
     try {
-      const { userId } = event.payload;
+      const { subject } = event.payload;
       return await executeJourney(
         {
           instanceId: event.instanceId,
           params: event.payload,
           // Trigger-event creation time: replay-stable, unlike Date.now() here
           enteredAtMs: event.timestamp.getTime(),
-          step: new CfEngineStep(step, store, userId, event.instanceId),
+          step: new CfEngineStep(step, store, subject, event.instanceId),
         },
         this.createRunParts(store, event.payload)
       );

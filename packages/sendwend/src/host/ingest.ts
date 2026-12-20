@@ -19,9 +19,9 @@ import {
   type ProfileProps,
   SchemaMismatchError,
   type SegmentChanges,
+  type SubjectIds,
   type SuppressionChange,
   UserErasedError,
-  isVisitorSubject,
 } from '../store/index';
 import {
   InstanceNotFoundError,
@@ -46,8 +46,8 @@ import {
  * ingest-side entry point starts here and does no work for them. The gate itself is the store's
  * conditional write, which throws the same error when the tombstone lands after this check.
  */
-async function refuseIfErased(store: JourneyStore, userId: string): Promise<void> {
-  if ((await store.erasureState(userId)) !== 'none') throw new UserErasedError(userId);
+async function refuseIfErased(store: JourneyStore, subject: string): Promise<void> {
+  if ((await store.erasureState(subject)) !== 'none') throw new UserErasedError(subject);
 }
 
 /**
@@ -73,7 +73,10 @@ export class EventPayloadTooLargeError extends Error {
 }
 
 export interface IngestInput {
-  userId: string;
+  /** The subject the event is about (`store.resolveSubject`). */
+  subject: string;
+  /** Whether that subject is anonymous, when the caller knows: asked of the store otherwise. */
+  anonymous?: boolean | undefined;
   event: string;
   payload?: Record<string, unknown>;
   ts?: number;
@@ -117,7 +120,7 @@ export async function ingestEvent(
   if (oversized !== undefined) throw new EventPayloadTooLargeError(oversized);
   // Also reached from a running instance's send_event: an erased user's instances are stopped
   // before the erase, so one that still gets here is refused like any other writer
-  await refuseIfErased(store, input.userId);
+  await refuseIfErased(store, input.subject);
   let ts = input.ts ?? Date.now();
   let payload = input.payload ?? {};
   // No id means the sender is not claiming this is a repeat of anything, which
@@ -127,7 +130,7 @@ export async function ingestEvent(
 
   const stored = await store.insertEvent({
     id,
-    userId: input.userId,
+    subject: input.subject,
     event: input.event,
     ts,
     payload,
@@ -138,7 +141,7 @@ export async function ingestEvent(
     // that repeats the id but not the `ts` (send_event, a client that stamps `now` on each
     // attempt) would otherwise derive another instance id, and the retry could not finish the
     // start the first attempt left behind: the ledger answers "duplicate" and nothing is created.
-    const first = await store.storedEvent(input.userId, id);
+    const first = await store.storedEvent(input.subject, id);
     if (first !== undefined && first.event === input.event) {
       ts = first.ts;
       payload = first.payload;
@@ -152,12 +155,12 @@ export async function ingestEvent(
    * halves are independently idempotent: waking an instance that already moved
    * on is a no-op, and the entry ledger never enters the same event twice.
    */
-  const woke = await wakeSubscribers(env, store, input.userId, [input.event]);
+  const woke = await wakeSubscribers(env, store, input.subject, [input.event]);
   const started = await startTriggeredJourneys(env, store, { ...input, payload }, id, ts);
   // Membership is about now, not about when the event happened: an old event delivered late
   // (an offline buffer, a backfill) evaluated on its own clock would move every `within` window
   // back with it, enter the user into a segment they are not in today and start its journeys
-  started.push(...(await refreshSegments(env, store, input.userId, { events: [input.event] })));
+  started.push(...(await refreshSegments(env, store, input.subject, { events: [input.event] })));
   return { id, stored, woke, started };
 }
 
@@ -169,12 +172,12 @@ export async function ingestEvent(
 export async function wakeSubscribers(
   env: JourneyEnv,
   store: JourneyStore,
-  userId: string,
+  subject: string,
   events: readonly string[]
 ): Promise<number> {
   const handles = new Map<string, string>(); // handle → the event that matched it first
   for (const event of events) {
-    for (const handle of await store.findWakeHandles(userId, event)) {
+    for (const handle of await store.findWakeHandles(subject, event)) {
       if (!handles.has(handle)) handles.set(handle, event);
     }
   }
@@ -213,14 +216,18 @@ async function startTriggeredJourneys(
   ts: number
 ): Promise<string[]> {
   const started: string[] = [];
+  let anonymous = input.anonymous;
   for (const route of await store.findTriggers(input.event)) {
-    // A visitor enters only where the workflow asked for them
-    if (isVisitorSubject(input.userId) && !route.visitors) continue;
+    // An anonymous subject (a device nobody has logged in on) enters only where the workflow
+    // asked for them
+    if (!route.visitors && (anonymous ??= (await store.userIdOf(input.subject)) === undefined)) {
+      continue;
+    }
 
     // The payload gate (`where`) and the profile gate (`filter`), in one statement
     if (route.where !== null || route.filter !== null) {
       const passes = await store.conditionHolds({
-        subject: input.userId,
+        subject: input.subject,
         now: ts,
         condition: route.filter ?? undefined,
         where: route.where === null ? undefined : { where: route.where, payload: input.payload },
@@ -228,7 +235,7 @@ async function startTriggeredJourneys(
       if (!passes) continue;
     }
 
-    const { instanceId } = await startJourney(env, store, route, input.userId, ts, occurrence, {
+    const { instanceId } = await startJourney(env, store, route, input.subject, ts, occurrence, {
       event: input.event,
       payload: input.payload,
       ts,
@@ -249,13 +256,12 @@ async function startTriggeredJourneys(
 export async function refreshSegments(
   env: JourneyEnv,
   store: JourneyStore,
-  userId: string,
+  subject: string,
   changes: SegmentChanges,
   now = Date.now()
 ): Promise<string[]> {
-  // Segments are about users: a visitor is not one until they sign in
-  if (isVisitorSubject(userId)) return [];
-  const { owed } = await store.segments.refresh(userId, changes, now);
+  // Segments are about users: the engine leaves an anonymous subject out
+  const { owed } = await store.segments.refresh(subject, changes, now);
   return runOwedStarts(env, store, owed, now);
 }
 
@@ -294,7 +300,7 @@ export async function runOwedStarts(
         env,
         store,
         route,
-        start.userId,
+        start.subject,
         start.since,
         occurrence,
         { event: '$segment_entry', payload: { segment: start.segment } }
@@ -305,7 +311,7 @@ export async function runOwedStarts(
       if (
         instanceId !== null ||
         outcome === 'refused' ||
-        (await entryStarted(env, store, route.workflow, start.userId, occurrence))
+        (await entryStarted(env, store, route.workflow, start.subject, occurrence))
       ) {
         await store.segments.completeStart(start);
       } else {
@@ -313,7 +319,7 @@ export async function runOwedStarts(
       }
     } catch (error) {
       console.warn(
-        `[workflow] starting ${start.workflow} for ${start.userId} on entering ${start.segment} failed`,
+        `[workflow] starting ${start.workflow} for ${start.subject} on entering ${start.segment} failed`,
         error
       );
       try {
@@ -463,7 +469,7 @@ export async function failLostInstances(
     await store.reporting.instanceFinished({
       workflow: entry.workflow,
       instanceId: entry.instanceId,
-      userId: entry.userId,
+      subject: entry.subject,
       status: 'failed',
       at: now,
     });
@@ -506,18 +512,18 @@ export async function sweepMaintenance(env: JourneyEnv, store: JourneyStore): Pr
     console.error('[workflow] reclaiming lost instances failed', error);
   }
   try {
-    await store.pruneVisitors(Date.now() - VISITOR_RETENTION_MS, VISITOR_PRUNE_BATCH);
+    await store.pruneAnonymous(Date.now() - VISITOR_RETENTION_MS, VISITOR_PRUNE_BATCH);
   } catch (error) {
     console.error('[workflow] pruning idle visitors failed', error);
   }
   // Erasures left pending (an admitted instance would not stop, or is still draining): retried
   // until every one of them is confirmed stopped and the data is gone
-  for (const userId of await store.pendingErasures()) {
+  for (const subject of await store.pendingErasures()) {
     try {
-      await eraseUser(env, userId, store, Date.now());
+      await eraseUser(env, subject, store, Date.now());
     } catch (error) {
       // Still pending: the next sweep tries again, and the rest of this one goes on
-      console.error(`[workflow] erasure of ${userId} failed`, error);
+      console.error(`[workflow] erasure of ${subject} failed`, error);
     }
   }
 }
@@ -597,10 +603,10 @@ export async function fanOutDatePage(
   const occurrence = `$date:${at}`;
   const started: string[] = [];
   let failed = false;
-  const enter = async ({ userId }: DateCandidate): Promise<void> => {
-    if (erasing.has(userId)) return;
+  const enter = async ({ subject }: DateCandidate): Promise<void> => {
+    if (erasing.has(subject)) return;
     try {
-      const { instanceId } = await startJourney(env, store, run, userId, at, occurrence, {
+      const { instanceId } = await startJourney(env, store, run, subject, at, occurrence, {
         event: DATE_TRIGGER_EVENT,
         payload: {},
         ts: at,
@@ -610,7 +616,7 @@ export async function fanOutDatePage(
       // Erased since the page was listed: nothing of theirs is started, and nothing is owed
       if (error instanceof UserErasedError) return;
       failed = true;
-      console.error(`[workflow] date trigger of '${workflow}': start for ${userId} failed`, error);
+      console.error(`[workflow] date trigger of '${workflow}': start for ${subject} failed`, error);
     }
   };
   for (let i = 0; i < candidates.length; i += DATE_FANOUT_CONCURRENCY) {
@@ -624,7 +630,7 @@ export async function fanOutDatePage(
       `[workflow] date trigger of '${workflow}': still failing a day past its time, the users of this page it could not start are passed over`
     );
   }
-  const last = candidates.at(-1)?.userId;
+  const last = candidates.at(-1)?.subject;
   const finished = !kept && candidates.length < limit;
   await store.advanceDateRun(run, {
     after: kept ? undefined : last,
@@ -785,10 +791,10 @@ async function entryStarted(
   env: JourneyEnv,
   store: JourneyStore,
   workflow: string,
-  userId: string,
+  subject: string,
   occurrence: string
 ): Promise<boolean> {
-  const entry = await store.getEntry(workflow, userId, occurrence);
+  const entry = await store.getEntry(workflow, subject, occurrence);
   // A failed entry is reclaimed by the occurrence's next evaluation: its start is still owed
   if (entry === undefined || entry.status === 'failed') return false;
   if (entry.admitted || entry.status !== 'running') return true;
@@ -880,19 +886,26 @@ async function startJourney(
   env: JourneyEnv,
   store: JourneyStore,
   route: StartRoute,
-  userId: string,
+  subject: string,
   ts: number,
   occurrence: string,
   trigger: { event: string; payload: Record<string, unknown>; ts?: number }
 ): Promise<StartResult> {
   const { workflow, hash, reentry, version } = route;
-  const instanceId = buildInstanceId(workflow, hash, userId, ts, occurrence);
-  const params: JourneyParams = { workflowId: workflow, contentHash: hash, userId, trigger };
+  const instanceId = buildInstanceId(workflow, hash, subject, ts, occurrence);
+  const userId = await store.userIdOf(subject);
+  const params: JourneyParams = {
+    workflowId: workflow,
+    contentHash: hash,
+    subject,
+    ...(userId === undefined ? {} : { userId }),
+    trigger,
+  };
   const execution = await env.JOURNEY.plan?.({ id: instanceId, params, ts, version });
 
   const outcome = await store.enterJourney({
     workflow,
-    userId,
+    subject,
     instanceId,
     hash,
     ts,
@@ -907,13 +920,13 @@ async function startJourney(
     // through: this retry is the first chance to finish it
     if (env.JOURNEY.resume !== undefined) {
       // A runtime that records its starts (AWS) retries the recorded one
-      await env.JOURNEY.resume({ workflow, userId });
+      await env.JOURNEY.resume({ workflow, subject });
       return { instanceId: null, outcome: 'duplicate' };
     }
     // A runtime that does not (Cloudflare): the ledger alone says a start is owed. Only a retry
     // of this very attempt — same instance id, so same occurrence and ts — may finish it. The id
     // is the platform's identity too, so creating it again is idempotent (`createInstance`).
-    const entry = await store.getEntry(workflow, userId, occurrence);
+    const entry = await store.getEntry(workflow, subject, occurrence);
     if (entry?.instanceId !== instanceId || entry.status !== 'running' || entry.admitted) {
       return { instanceId: null, outcome: 'duplicate' };
     }
@@ -956,7 +969,7 @@ const utf8 = new TextEncoder();
 /**
  * Instance id: addressable (the host gets it directly to wake it), ≤100
  * chars, legal charset. The murmur3 fingerprints keep ids distinct when the
- * sanitized/truncated userId alone would collide, and tell apart two entries
+ * sanitized/truncated subject alone would collide, and tell apart two entries
  * of one user made at the same ts by different occurrences (re-entry). The
  * same occurrence always yields the same id: a retried start is idempotent on
  * the platform too.
@@ -969,12 +982,13 @@ const utf8 = new TextEncoder();
 function buildInstanceId(
   workflow: string,
   hash: string,
-  userId: string,
+  subject: string,
   ts: number,
   occurrence: string
 ): string {
-  const uid = userId.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 24);
-  const fingerprint = murmur3(utf8.encode(userId)).toString(36);
+  // A subject is a UUID: its dashes go, so the id still splits on them
+  const uid = subject.replace(/[^a-zA-Z0-9_]/g, '').slice(0, 24);
+  const fingerprint = murmur3(utf8.encode(subject)).toString(36);
   const occurrenceFingerprint = murmur3(utf8.encode(occurrence)).toString(36);
   const name = workflow
     .slice(0, 32)
@@ -999,25 +1013,31 @@ export interface IdentifyResult {
  */
 export async function identifyUser(
   env: JourneyEnv,
-  userId: string,
+  subject: string,
   props: ProfileProps,
   store: JourneyStore,
   /** When these values were read; a property written later stays. The Worker's clock by default. */
   at?: number
 ): Promise<IdentifyResult> {
-  await refuseIfErased(store, userId);
+  await refuseIfErased(store, subject);
   const ts = Date.now();
-  const merged = await store.mergeProfile(userId, props, at ?? ts);
+  const merged = await store.mergeProfile(subject, props, at ?? ts);
   // A property wait subscribes to its own property's channel (see relevantEvents): only the
   // waits on what this patch touched wake up
   const woke = await wakeSubscribers(
     env,
     store,
-    userId,
+    subject,
     Object.keys(props).map(profileUpdatedEvent)
   );
   // A profile change can move the user into (or out of) a segment that reads what it patched
-  const started = await refreshSegments(env, store, userId, { properties: Object.keys(props) }, ts);
+  const started = await refreshSegments(
+    env,
+    store,
+    subject,
+    { properties: Object.keys(props) },
+    ts
+  );
   return { ok: true, props: merged, woke, started };
 }
 
@@ -1030,36 +1050,31 @@ export interface DeviceRegistration {
 }
 
 /**
- * The visitor signed in as the user: what the engine knows of them moves to the user, once. Their
- * journeys carry on as the user's (`instanceOwner`), except one the user is already in, which
- * stops. Answers nothing to do when already linked: every signed-in batch names its visitor.
+ * The subject the ids name, made on first use. A visitor signing in as a user becomes them: a new
+ * user takes over the anonymous subject as it is, and an existing one takes in what it holds,
+ * once. Its journeys carry on as the user's (`instanceOwner`), except one the user is already
+ * in, which stops. Every signed-in batch names both ids, and after the first sign-in this is one
+ * lookup.
  */
-export async function linkVisitor(
+export async function resolveSubject(
   env: JourneyEnv,
-  visitorId: string,
-  userId: string,
   store: JourneyStore,
+  ids: SubjectIds,
   at = Date.now()
-): Promise<void> {
-  await refuseIfErased(store, userId);
-  const linked = await store.linkedUser(visitorId);
-  if (linked !== undefined) {
-    // Signing out renews the visitor, so a second user means a client bug or a claimed id
-    if (linked !== userId) {
-      console.warn(`[workflow] visitor ${visitorId} stays with its first user, not ${userId}`);
-    }
-    return;
+): Promise<{ subject: string; anonymous: boolean }> {
+  const { subject, anonymous, merge } = await store.resolveSubject(ids, at);
+  await refuseIfErased(store, subject);
+  if (merge !== undefined) {
+    for (const instanceId of merge.dropped) await stopInstance(env, instanceId);
+    // What moved can settle what the user's journeys wait on, or put them in a segment
+    await wakeSubscribers(env, store, subject, [
+      DEVICES_UPDATED_EVENT,
+      ...merge.events,
+      ...merge.props.map(profileUpdatedEvent),
+    ]);
+    await refreshSegments(env, store, subject, { all: true });
   }
-  const merge = await store.linkVisitor(visitorId, userId, at);
-  if (merge === null) return;
-  for (const instanceId of merge.dropped) await stopInstance(env, instanceId);
-  // What moved can settle what the user's journeys wait on, or put them in a segment
-  await wakeSubscribers(env, store, userId, [
-    DEVICES_UPDATED_EVENT,
-    ...merge.events,
-    ...merge.props.map(profileUpdatedEvent),
-  ]);
-  await refreshSegments(env, store, userId, { all: true });
+  return { subject, anonymous };
 }
 
 /**
@@ -1073,19 +1088,8 @@ export async function registerDevice(
   store: JourneyStore
 ): Promise<{ ok: true; woke: number }> {
   const { deviceId, userId, visitorId, token, platform } = device;
-  if (userId !== undefined && visitorId !== undefined) {
-    await linkVisitor(env, visitorId, userId, store);
-  }
-  const subject = userId ?? (await store.touchVisitor(visitorId ?? '', Date.now()));
-  await refuseIfErased(store, subject);
-  const previous = await store.upsertDevice({
-    deviceId,
-    userId: isVisitorSubject(subject) ? null : subject,
-    visitorId,
-    token,
-    platform,
-    at: Date.now(),
-  });
+  const { subject } = await resolveSubject(env, store, { userId, visitorId });
+  const previous = await store.upsertDevice({ deviceId, subject, token, platform, at: Date.now() });
   let woke = await wakeSubscribers(env, store, subject, [DEVICES_UPDATED_EVENT]);
   await refreshSegments(env, store, subject, { devices: true });
   for (const owner of previous) {
@@ -1157,17 +1161,17 @@ async function stopInstance(env: JourneyEnv, instanceId: string): Promise<boolea
  */
 async function eraseUser(
   env: JourneyEnv,
-  userId: string,
+  subject: string,
   store: JourneyStore,
   now: number
 ): Promise<{ erased: boolean; pending: string[] }> {
   const pending: string[] = [];
-  for (const { instanceId, admitted } of await store.runningInstances(userId)) {
+  for (const { instanceId, admitted } of await store.runningInstances(subject)) {
     if (!admitted) continue;
     if (!(await stopInstance(env, instanceId))) pending.push(instanceId);
   }
   if (pending.length > 0) return { erased: false, pending };
-  await store.forgetUser(userId, now);
+  await store.forgetUser(subject, now);
   return { erased: true, pending };
 }
 
@@ -1182,12 +1186,12 @@ async function eraseUser(
  */
 export async function forgetUser(
   env: JourneyEnv,
-  userId: string,
+  subject: string,
   store: JourneyStore,
   now = Date.now()
 ): Promise<{ ok: true; erased: boolean; pending: string[] }> {
-  await store.requestErasure(userId, now);
-  return { ok: true, ...(await eraseUser(env, userId, store, now)) };
+  await store.requestErasure(subject, now);
+  return { ok: true, ...(await eraseUser(env, subject, store, now)) };
 }
 
 /**
@@ -1200,7 +1204,7 @@ export async function unbindDevice(
   token: string,
   store: JourneyStore
 ): Promise<{ ok: true; woke: number }> {
-  const owner = await store.unbindDevice(token);
+  const owner = await store.unbindDevice(token, Date.now());
   if (owner === undefined) return { ok: true, woke: 0 };
   const woke = await wakeSubscribers(env, store, owner, [DEVICES_UPDATED_EVENT]);
   await refreshSegments(env, store, owner, { devices: true });
@@ -1387,7 +1391,7 @@ export interface ChannelSubscriptions<T extends string = string> {
 }
 
 /**
- * A user's subscriptions, topic × channel — what `GET /subscriptions/:userId` answers. Every
+ * A user's subscriptions, topic × channel — what `GET /subscriptions/:subject` answers. Every
  * channel lists every declared topic: a topic is a content category, and the user chooses per
  * channel whether to get it.
  */
@@ -1403,7 +1407,7 @@ export interface ChannelSubscriptionsPatch<T extends string = string> {
 }
 
 /**
- * What `PUT /subscriptions/:userId` takes: only what changes; an omitted channel or field stays
+ * What `PUT /subscriptions/:subject` takes: only what changes; an omitted channel or field stays
  * as it is. `all: true` clears the channel-wide opt-out only — a topic opted out on its own stays
  * off until the patch names it (a "subscribe to all" sends `all: true` plus every topic `true`).
  */
@@ -1473,11 +1477,11 @@ export function parseSubscriptionsPatch(
 
 async function readSubscriptions(
   store: JourneyStore,
-  userId: string,
+  subject: string,
   topics: readonly string[]
 ): Promise<Subscriptions> {
   const read = async (channel: SubscriptionChannel): Promise<ChannelSubscriptions> => {
-    const suppressed = new Set(await store.listSuppressions(userId, channel));
+    const suppressed = new Set(await store.listSuppressions(subject, channel));
     return {
       all: !suppressed.has(null),
       topics: Object.fromEntries(topics.map((topic) => [topic, !suppressed.has(topic)])),
@@ -1489,11 +1493,11 @@ async function readSubscriptions(
 /** The user's subscriptions over the declared `topics`; a user with an erasure tombstone is refused. */
 export async function getSubscriptions(
   store: JourneyStore,
-  userId: string,
+  subject: string,
   topics: readonly string[]
 ): Promise<Subscriptions> {
-  await refuseIfErased(store, userId);
-  return readSubscriptions(store, userId, topics);
+  await refuseIfErased(store, subject);
+  return readSubscriptions(store, subject, topics);
 }
 
 /**
@@ -1507,12 +1511,12 @@ export async function getSubscriptions(
 export async function setSubscriptions(
   env: JourneyEnv,
   store: JourneyStore,
-  userId: string,
+  subject: string,
   patch: SubscriptionsPatch,
   topics: readonly string[],
   now = Date.now()
 ): Promise<Subscriptions> {
-  await refuseIfErased(store, userId);
+  await refuseIfErased(store, subject);
   for (const channel of SUBSCRIPTION_CHANNELS) {
     const part = patch[channel];
     if (part === undefined) continue;
@@ -1522,17 +1526,17 @@ export async function setSubscriptions(
       if (subscribed !== undefined) changes.push({ topic, suppressed: !subscribed });
     }
     if (changes.length === 0) continue;
-    await store.updateSuppressions(userId, channel, changes, now);
+    await store.updateSuppressions(subject, channel, changes, now);
     if (part.all !== undefined) {
       const wake =
         channel === 'push'
           ? DEVICES_UPDATED_EVENT
           : profileUpdatedEvent(RECIPIENT_PROPERTY.email ?? 'email');
-      await wakeSubscribers(env, store, userId, [wake]);
-      await refreshSegments(env, store, userId, { channels: [channel] }, now);
+      await wakeSubscribers(env, store, subject, [wake]);
+      await refreshSegments(env, store, subject, { channels: [channel] }, now);
     }
   }
-  return readSubscriptions(store, userId, topics);
+  return readSubscriptions(store, subject, topics);
 }
 
 /** The copy a message-scoped request came from: the channel it went out on, and its topic. */
@@ -1560,17 +1564,17 @@ export interface MessageSubscriptions<T extends string = string> extends Subscri
 export async function resolveMessageOwner(
   store: JourneyStore,
   messageId: string
-): Promise<{ userId: string; message: MessageOrigin } | undefined> {
+): Promise<{ subject: string; message: MessageOrigin } | undefined> {
   if (!isMessageId(messageId)) return undefined;
   const found = await store.reporting.lookupMessage(messageId);
   if (found === undefined) return undefined;
-  const { userId, topic } = found;
+  const { subject, topic } = found;
   // A transactional copy has no topic, and a Slack or Discord copy no subscriptions at all
   if (topic === null) return undefined;
   const channel =
     found.channel === 'email' ? 'email' : found.channel.startsWith('push') ? 'push' : undefined;
   if (channel === undefined) return undefined;
-  return { userId, message: { channel, topic } };
+  return { subject, message: { channel, topic } };
 }
 
 /** `getSubscriptions` for the copy's recipient, with the copy's channel and topic; undefined when `resolveMessageOwner` is. */
@@ -1581,7 +1585,7 @@ export async function getSubscriptionsByMessage(
 ): Promise<MessageSubscriptions | undefined> {
   const owner = await resolveMessageOwner(store, messageId);
   if (owner === undefined) return undefined;
-  return { ...(await getSubscriptions(store, owner.userId, topics)), message: owner.message };
+  return { ...(await getSubscriptions(store, owner.subject, topics)), message: owner.message };
 }
 
 /** `setSubscriptions` for the copy's recipient, answering as `getSubscriptionsByMessage` does; undefined when `resolveMessageOwner` is. */
@@ -1596,7 +1600,7 @@ export async function setSubscriptionsByMessage(
   const owner = await resolveMessageOwner(store, messageId);
   if (owner === undefined) return undefined;
   return {
-    ...(await setSubscriptions(env, store, owner.userId, patch, topics, now)),
+    ...(await setSubscriptions(env, store, owner.subject, patch, topics, now)),
     message: owner.message,
   };
 }

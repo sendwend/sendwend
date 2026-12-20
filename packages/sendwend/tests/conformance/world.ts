@@ -1,6 +1,6 @@
 import ms from 'ms';
 import type { Duration } from '../../src/index';
-import type { PgliteDatabase } from '../pglite';
+import { type PgliteDatabase, seedUsers } from '../pglite';
 import type { Host, HostName, Reply } from './driver';
 import { type ActionCall, type SentCopy, probe } from './journeys';
 
@@ -39,6 +39,14 @@ export interface BatchEvent {
   payload?: Record<string, unknown>;
 }
 
+/** The app's id of a table's subject: the user id once signed in, the visitor id before. */
+const NAME = (table: string) =>
+  `(SELECT i.value FROM workflow.identity i WHERE i.subject_id = ${table}.subject_id
+     ORDER BY i.kind = 'user' DESC, i.created_at LIMIT 1)`;
+
+/** The subjects an app id names. */
+const NAMED = `subject_id IN (SELECT subject_id FROM workflow.identity WHERE value = $1)`;
+
 export class World {
   constructor(
     readonly hostName: HostName,
@@ -64,6 +72,14 @@ export class World {
     await this.batch({ userId, events: [{ event, payload }] });
   }
 
+  /**
+   * The users a scenario names are subjects of the same id, so what the tables say reads in the
+   * scenario's words; a visitor gets the UUID the store gives out.
+   */
+  private async known(userId: string | undefined): Promise<void> {
+    if (userId !== undefined) await seedUsers(this.database.client, [userId]);
+  }
+
   /** A raw `/ingest` batch, then everything it set off. */
   async batch(batch: {
     userId?: string;
@@ -71,6 +87,7 @@ export class World {
     profile?: Record<string, unknown>;
     events?: BatchEvent[];
   }): Promise<void> {
+    await this.known(batch.userId);
     await this.ok(this.host.request('POST', '/ingest', batch));
     await this.host.settle();
   }
@@ -81,18 +98,21 @@ export class World {
   }
 
   async device(userId: string, token: string, platform: 'ios' | 'android'): Promise<void> {
+    await this.known(userId);
     await this.ok(this.host.request('POST', '/devices', { userId, token, platform }));
     await this.host.settle();
   }
 
   /** `PUT /subscriptions/:userId`: what the user opts out of (or back into). */
   async subscriptions(userId: string, patch: Record<string, unknown>): Promise<void> {
+    await this.known(userId);
     await this.ok(this.host.request('PUT', `/subscriptions/${userId}`, patch));
     await this.host.settle();
   }
 
   /** `POST /users/forget`: the user is erased; what the host answered. */
   async forget(userId: string): Promise<{ erased: boolean; pending: string[] }> {
+    await this.known(userId);
     const body = await this.ok(this.host.request('POST', '/users/forget', { userId }));
     await this.host.settle();
     return body as { erased: boolean; pending: string[] };
@@ -134,8 +154,8 @@ export class World {
   /** The entry ledger: one row per entry, oldest first within a workflow. */
   entries(): Promise<EntryRow[]> {
     return this.database.client.query<EntryRow>(
-      `SELECT workflow, user_id AS "user", status FROM workflow.entry
-        ORDER BY workflow, user_id, ts, instance_id`
+      `SELECT workflow, ${NAME('entry')} AS "user", status FROM workflow.entry
+        ORDER BY workflow, "user", ts, instance_id`
     );
   }
 
@@ -147,16 +167,16 @@ export class World {
   /** The reporting rows: where each instance stands and how it ended. */
   instances(): Promise<InstanceRow[]> {
     return this.database.client.query<InstanceRow>(
-      `SELECT workflow, user_id AS "user", status, node_id AS node,
+      `SELECT workflow, ${NAME('instance')} AS "user", status, node_id AS node,
               converted_at IS NOT NULL AS converted
-         FROM workflow.instance ORDER BY workflow, user_id, entered_at, instance_id`
+         FROM workflow.instance ORDER BY workflow, "user", entered_at, instance_id`
     );
   }
 
   /** The reporting rows of every copy: whether the transport took it, or why not. */
   copies(): Promise<CopyRow[]> {
     return this.database.client.query<CopyRow>(
-      `SELECT template, channel, user_id AS "user", delivered_at IS NOT NULL AS delivered,
+      `SELECT template, channel, ${NAME('message')} AS "user", delivered_at IS NOT NULL AS delivered,
               undelivered_reason AS undelivered
          FROM workflow.message ORDER BY workflow, node_id, channel, idempotency_key`
     );
@@ -165,7 +185,7 @@ export class World {
   /** The names of the events stored for a user, sorted. */
   async events(userId: string): Promise<string[]> {
     const rows = await this.database.client.query<{ name: string }>(
-      `SELECT name FROM workflow.event WHERE user_id = $1 ORDER BY name`,
+      `SELECT name FROM workflow.event WHERE ${NAMED} ORDER BY name`,
       [userId]
     );
     return rows.map((row) => row.name);
@@ -174,7 +194,7 @@ export class World {
   /** How many rows a table holds about a user. */
   async rows(table: string, userId: string): Promise<number> {
     const rows = await this.database.client.query<{ c: number }>(
-      `SELECT COUNT(*)::int AS c FROM workflow.${table} WHERE user_id = $1`,
+      `SELECT COUNT(*)::int AS c FROM workflow.${table} WHERE ${NAMED}`,
       [userId]
     );
     return rows.reduce((sum, row) => sum + row.c, 0);

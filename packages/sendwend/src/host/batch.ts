@@ -1,18 +1,13 @@
 import { checkEvent } from '../contract';
-import {
-  type JourneyStore,
-  type ProfileProps,
-  UserErasedError,
-  isVisitorSubject,
-} from '../store/index';
+import { type JourneyStore, type ProfileProps, UserErasedError } from '../store/index';
 import type { IngestValidation } from './http';
 import {
   type IdentifyResult,
   type IngestResult,
   identifyUser,
   ingestEvent,
-  linkVisitor,
   payloadSizeError,
+  resolveSubject,
 } from './ingest';
 import type { JourneyEnv } from './platform';
 
@@ -85,14 +80,11 @@ export function isValidTs(ts: unknown): ts is number {
   );
 }
 
-/** What is wrong with an untrusted identity: at least one id, and a user id outside the visitors' prefix. */
+/** What is wrong with an untrusted identity: at least one id, each a non-empty string. */
 export function identityError(userId: unknown, visitorId: unknown): string | undefined {
   if (userId === undefined && visitorId === undefined) return 'userId or visitorId required';
   if (userId !== undefined && !isNonEmptyString(userId)) {
     return 'userId must be a non-empty string';
-  }
-  if (typeof userId === 'string' && isVisitorSubject(userId)) {
-    return "userId must not start with 'visitor:'";
   }
   if (visitorId !== undefined && !isNonEmptyString(visitorId)) {
     return 'visitorId must be a non-empty string';
@@ -187,15 +179,14 @@ export async function ingestBatch(
   store: JourneyStore
 ): Promise<BatchResult> {
   const { userId, visitorId, profile, at, events = [] } = batch;
-  if (userId !== undefined && visitorId !== undefined) {
-    await linkVisitor(env, visitorId, userId, store, at);
-  }
   // A late report of a visitor who has signed in since reaches the user
-  const subject = userId ?? (await store.touchVisitor(visitorId ?? '', at ?? Date.now()));
+  const { subject, anonymous } = await resolveSubject(env, store, { userId, visitorId }, at);
   const result: BatchResult = { events: [] };
   if (profile !== undefined) result.profile = await identifyUser(env, subject, profile, store, at);
   for (const { event, payload, id, ts } of events) {
-    result.events.push(await ingestEvent(env, { userId: subject, event, payload, id, ts }, store));
+    result.events.push(
+      await ingestEvent(env, { subject, anonymous, event, payload, id, ts }, store)
+    );
   }
   return result;
 }

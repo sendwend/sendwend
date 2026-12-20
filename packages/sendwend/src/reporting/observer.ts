@@ -39,7 +39,7 @@ export function reportingObserver(
         nodeId: message.nodeId,
         template: message.template,
         channel: channelOf(message),
-        userId: message.userId,
+        subject: message.subject,
         topic:
           message.channel === 'email' || message.channel === 'push'
             ? (message.topic ?? null)

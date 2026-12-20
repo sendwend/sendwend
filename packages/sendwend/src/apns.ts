@@ -157,7 +157,7 @@ export class ApnsPushSender implements MessageSender {
       throw new Error(`ApnsPushSender: unsupported channel '${message.channel}'`);
     }
     if (message.recipient === undefined) {
-      throw new Error(`ApnsPushSender: no push token for user '${message.userId}'`);
+      throw new Error(`ApnsPushSender: no push token for '${message.subject}'`);
     }
     const { title, body, image, url } = await this.options.render(message.template, message.props);
     // A notification service extension runs only for a mutable push: it attaches the image and
@@ -209,13 +209,13 @@ export class ApnsPushSender implements MessageSender {
     if (status === 410 || DEAD_TOKEN_REASONS.has(reason)) {
       // A dead token is a fact about the recipient, not a transient failure:
       // report it and move on, so the step does not retry into the same wall.
-      console.warn(`[apns] token gone for user ${message.userId}: ${reason}`);
+      console.warn(`[apns] token gone for ${message.subject}: ${reason}`);
       return { delivered: false, reason };
     }
     if (DEVICE_REASONS.has(reason)) {
       // The token, its environment or its app: settled so the report says which device, nothing
       // deleted, and one device's refusal does not end the journey for the others
-      console.warn(`[apns] refused for user ${message.userId}: ${status} ${reason}`);
+      console.warn(`[apns] refused for ${message.subject}: ${status} ${reason}`);
       return { delivered: false, reason };
     }
     if (reason === 'ExpiredProviderToken') {

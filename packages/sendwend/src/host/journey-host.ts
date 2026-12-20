@@ -291,22 +291,22 @@ export function createJourneyHost<Env extends JourneyEnv>(
       pushOpened:
         opened === undefined
           ? undefined
-          : async ({ messageId, userId, at }) => {
+          : async ({ messageId, subject, at }) => {
               const payload = checkedPayload(config.contract, opened, { message_id: messageId });
               const input = {
                 id: `${opened}:${messageId}`,
-                userId,
+                subject,
                 event: opened,
                 payload,
                 ts: at,
               };
               await ingestEvent(env, input, store);
             },
-      onUnsubscribed: async ({ userId, all }) => {
+      onUnsubscribed: async ({ subject, all }) => {
         // A topic opt-out leaves the user reachable by email: only the channel-wide one wakes
         if (!all) return;
         const email = profileUpdatedEvent(RECIPIENT_PROPERTY.email ?? 'email');
-        await wakeSubscribers(env, store, userId, [email]);
+        await wakeSubscribers(env, store, subject, [email]);
       },
     };
   };

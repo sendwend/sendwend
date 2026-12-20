@@ -55,18 +55,18 @@ async function rows<T>(sql: string, params: unknown[] = []): Promise<T[]> {
 
 const members = async () =>
   (
-    await rows<{ user_id: string }>(
-      `SELECT user_id FROM workflow.segment_member WHERE segment = 'target' ORDER BY user_id`
+    await rows<{ subject_id: string }>(
+      `SELECT subject_id FROM workflow.segment_member WHERE segment = 'target' ORDER BY subject_id`
     )
-  ).map((row) => row.user_id);
+  ).map((row) => row.subject_id);
 
 const owed = () =>
-  rows<{ user_id: string; occurrence: string }>(
-    `SELECT user_id, occurrence FROM workflow.segment_start ORDER BY user_id`
+  rows<{ subject_id: string; occurrence: string }>(
+    `SELECT subject_id, occurrence FROM workflow.segment_start ORDER BY subject_id`
   );
 
 const purchase = (userId: string, ts?: number) => ({
-  userId,
+  subject: userId,
   event: 'purchase',
   ...(ts === undefined ? {} : { ts }),
   payload: { value: 1, currency: 'USD' },
@@ -90,7 +90,7 @@ describe('on a write', () => {
     await ingestEvent(env, purchase('u1'), store());
     await database.pg.query(`DELETE FROM workflow.segment_member`);
     // login is not read by the segment: the membership is not looked at again
-    await ingestEvent(env, { userId: 'u1', event: 'login' }, store());
+    await ingestEvent(env, { subject: 'u1', event: 'login' }, store());
     expect(await members()).toEqual([]);
   });
 
@@ -107,7 +107,7 @@ describe('on a write', () => {
 
   test('the first write about a user evaluates every segment, so "never did" holds', async () => {
     const { env, journey } = await deploy(not(performed(e.purchase)));
-    await ingestEvent(env, { userId: 'u1', event: 'login' }, store());
+    await ingestEvent(env, { subject: 'u1', event: 'login' }, store());
     expect(await members()).toEqual(['u1']);
     expect(journey.created).toHaveLength(1);
     await ingestEvent(env, purchase('u1'), store());
@@ -116,7 +116,8 @@ describe('on a write', () => {
 
   test('a visitor is in no segment', async () => {
     const { env } = await deploy(not(performed(e.purchase)));
-    await ingestEvent(env, { userId: 'visitor:v1', event: 'login' }, store());
+    const { subject } = await store().resolveSubject({ visitorId: 'v1' }, 0);
+    await ingestEvent(env, { subject, anonymous: true, event: 'login' }, store());
     expect(await members()).toEqual([]);
   });
 
@@ -183,13 +184,13 @@ describe('by the clock', () => {
   test('a rolling window holds through its last millisecond, and not after', async () => {
     const { env, journey } = await deploy(performed(e.login, { within: '7 days' }));
     const t0 = Date.now() - 30 * DAY;
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: t0 }, store());
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: t0 }, store());
     // Evaluated now, the login a month ago is out of the window
     expect(await members()).toEqual([]);
-    await ingestEvent(env, { userId: 'u2', event: 'login' }, store());
+    await ingestEvent(env, { subject: 'u2', event: 'login' }, store());
     expect(await members()).toEqual(['u2']);
     const [state] = await rows<{ recheck_at: Date }>(
-      `SELECT recheck_at FROM workflow.segment_state WHERE user_id = 'u2'`
+      `SELECT recheck_at FROM workflow.segment_state WHERE subject_id = 'u2'`
     );
     const deadline = state?.recheck_at.getTime() ?? 0;
     await sweepSegments(env, store(), deadline - 1);
@@ -202,7 +203,7 @@ describe('by the clock', () => {
 
   test('inactivity turns true by the clock alone and starts the journey then', async () => {
     const { env, journey } = await deploy(not(performed(e.login, { within: '7 days' })));
-    await ingestEvent(env, { userId: 'u1', event: 'login' }, store());
+    await ingestEvent(env, { subject: 'u1', event: 'login' }, store());
     expect(await members()).toEqual([]);
     const result = await sweepSegments(env, store(), Date.now() + 7 * DAY + 60_000);
     expect(await members()).toEqual(['u1']);
@@ -214,8 +215,8 @@ describe('by the clock', () => {
     const { env, journey } = await deploy(not(performed(e.login, { within: '7 days' })));
     const now = Date.now();
     // Dormant by the clock since a minute ago, active again before any sweep noticed
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: now - 7 * DAY + 60_000 }, store());
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: now - 1000 }, store());
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: now - 7 * DAY + 60_000 }, store());
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: now - 1000 }, store());
     await sweepSegments(env, store(), now + 2 * 60_000);
     expect(await members()).toEqual([]);
     expect(journey.created).toEqual([]);
@@ -223,7 +224,7 @@ describe('by the clock', () => {
 
   test('a long-gone deadline is not replayed: the sweep sees the state now', async () => {
     const { env, journey } = await deploy(performed(e.login, { within: '1 day' }));
-    await ingestEvent(env, { userId: 'u1', event: 'login' }, store());
+    await ingestEvent(env, { subject: 'u1', event: 'login' }, store());
     expect(journey.created).toHaveLength(1);
     await sweepSegments(env, store(), Date.now() + 30 * DAY);
     expect(await members()).toEqual([]);

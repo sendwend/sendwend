@@ -74,7 +74,7 @@ export function routeByPlatform(senders: Record<string, MessageSender>): Message
     async send(message) {
       const platform = message.device?.platform;
       if (platform === undefined) {
-        throw new PermanentError(`push for user '${message.userId}' carries no device`, {
+        throw new PermanentError(`push for '${message.subject}' carries no device`, {
           reason: 'no_device',
         });
       }

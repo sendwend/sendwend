@@ -35,7 +35,8 @@ import {
 export interface ActionCall {
   action: string;
   args: Record<string, unknown>;
-  userId: string;
+  /** The app's user id the action was handed; undefined for a visitor. */
+  userId: string | undefined;
   /** The idempotency key, with the instance id replaced by what it stands for (see `stableKey`). */
   key: string;
 }
@@ -44,6 +45,7 @@ export interface SentCopy {
   channel: string;
   template: string;
   props: Record<string, unknown>;
+  /** The copy's subject: the scenario's user id (see `World.known`). */
   userId: string;
   recipient: string | undefined;
   /** A push: the platform of the device this copy went to. */
@@ -98,7 +100,7 @@ export const sender: MessageSender = {
       channel: message.channel,
       template: message.template,
       props: message.props,
-      userId: message.userId,
+      userId: message.subject,
       recipient: message.recipient,
       platform: message.device?.platform,
       topic: message.topic,

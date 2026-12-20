@@ -58,11 +58,16 @@ describe.skipIf(url === undefined || url === '')('postgres.js array parameters',
     expect(hits[0]?.n).toBe(2);
   });
 
-  test('links a visitor to a user: the profile merge reads both subjects at once', async () => {
-    await store.mergeProfile('visitor:visitor-1', { plan: 'free', source: 'ad' }, 500);
-    await store.mergeProfile('user-1', { plan: 'pro' }, 900);
-    const merge = await store.linkVisitor('visitor-1', 'user-1', 1_000);
-    expect(merge).toEqual({ dropped: [], events: [], props: ['source'] });
-    expect(await store.getProfile('user-1')).toMatchObject({ plan: 'pro', source: 'ad' });
+  test('a visitor signing in as a known user: the profile merge reads both subjects at once', async () => {
+    const { subject: visitor } = await store.resolveSubject({ visitorId: 'visitor-1' }, 400);
+    const { subject: user } = await store.resolveSubject({ userId: 'user-1' }, 400);
+    await store.mergeProfile(visitor, { plan: 'free', source: 'ad' }, 500);
+    await store.mergeProfile(user, { plan: 'pro' }, 900);
+    const { merge } = await store.resolveSubject(
+      { userId: 'user-1', visitorId: 'visitor-1' },
+      1_000
+    );
+    expect(merge).toEqual({ from: visitor, dropped: [], events: [], props: ['source'] });
+    expect(await store.getProfile(user)).toMatchObject({ plan: 'pro', source: 'ad' });
   });
 });

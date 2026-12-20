@@ -147,7 +147,7 @@ export class AwsInstances implements WorkflowBindingLike {
     return this.instance(id);
   }
 
-  async resume(entry: { workflow: string; userId: string }): Promise<void> {
+  async resume(entry: { workflow: string; subject: string }): Promise<void> {
     for (const record of await this.options.executions.pendingStarts({ ...entry, limit: 1 })) {
       if (!(await this.giveUpIfStale(record))) await this.submit(record);
     }
@@ -268,7 +268,7 @@ export class AwsInstances implements WorkflowBindingLike {
       await store.reporting.instanceFinished({
         workflow: record.workflow,
         instanceId: record.instanceId,
-        userId: record.userId,
+        subject: record.subject,
         status: 'failed',
         at: now,
       });
