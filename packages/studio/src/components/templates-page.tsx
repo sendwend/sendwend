@@ -81,6 +81,11 @@ export interface TemplatesPageProps {
    */
   onPreviewPropsChange?: (props: Props | undefined) => void;
   /**
+   * Called when the editor's text stops or starts reading as a JSON object (a message, or
+   * undefined once it does again): `previewProps` then still holds the last props that did.
+   */
+  onPreviewPropsInvalid?: (message: string | undefined) => void;
+  /**
    * The preview stage's starting light/dark, normally the studio's own theme.
    * The toolbar toggle overrides it for this visit only — leaving the page
    * drops the override, so the stage always reopens matching the studio.
@@ -300,6 +305,7 @@ export function TemplatesPage({
   emailConfig,
   previewProps,
   onPreviewPropsChange,
+  onPreviewPropsInvalid,
   defaultScheme,
 }: TemplatesPageProps) {
   const { t } = useTranslation();
@@ -464,11 +470,16 @@ export function TemplatesPage({
                   locale={localePropOf(editedEntry)}
                   onChange={(next) => {
                     setJsonError(undefined);
+                    onPreviewPropsInvalid?.(undefined);
                     onPreviewPropsChange(next);
                   }}
-                  onInvalid={(message) => setJsonError({ for: activeId, message })}
+                  onInvalid={(message) => {
+                    setJsonError({ for: activeId, message });
+                    onPreviewPropsInvalid?.(message);
+                  }}
                   onReset={() => {
                     setJsonError(undefined);
+                    onPreviewPropsInvalid?.(undefined);
                     onPreviewPropsChange(undefined);
                   }}
                 />

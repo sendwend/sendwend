@@ -369,6 +369,21 @@ export default {
       'In memory only, never saved. Checked against the template’s props schema on every change.',
     previewLocale: 'Language',
     previewLocaleUnset: 'Not set',
+    testSend: {
+      button: 'Send test',
+      title: 'Send a test email',
+      recipient: 'Recipient',
+      subject: 'Subject',
+      send: 'Send',
+      sending: 'Sending…',
+      checking: 'Checking the email provider…',
+      via: 'Rendered on the dev server and sent through {{provider}}, with the props on this page.',
+      noProvider: 'No email provider configured',
+      noProviderHint:
+        'Add one to .env or .dev.vars beside workflow.config.ts; it is read on every send, no restart needed.',
+      blocked: 'Fix the preview props first: a test send uses them as the preview does.',
+      sent: 'Test email sent to {{to}} via {{provider}}',
+    },
     previewPropsReset: 'Reset',
     previewPropsNotObject: 'Expected a JSON object',
     failure: {

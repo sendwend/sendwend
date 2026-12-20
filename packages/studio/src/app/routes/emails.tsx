@@ -11,6 +11,7 @@ import { SearchInput } from '../../components/input/search-input';
 import { Select } from '../../components/select';
 import { collectTemplates } from '../../components/template-refs';
 import { TemplatesPage } from '../../components/templates-page';
+import { TestSendButton } from '../../components/test-send';
 import { displayName } from '../../utils/label';
 import { type Props, lookupTemplate } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
@@ -187,6 +188,8 @@ function EmailView() {
   const [override, setOverride] = useState<{ id: string; props: Props } | undefined>();
   const id = `${activeChannel}:${key}`;
   const previewProps = override?.id === id ? override.props : undefined;
+  /* The editor's text that is not JSON, for this template: a test send waits for valid props. */
+  const [invalidFor, setInvalidFor] = useState<string | undefined>();
 
   /* Only email renders a document; every other channel's content is data. */
   const found = lookupTemplate(config, activeChannel, key);
@@ -211,7 +214,18 @@ function EmailView() {
         parent={{ label: t('nav.templates'), to: '/templates' }}
         /* The display name of exactly this template: its channel's registry, not the first key match. */
         title={displayName(found?.entry.title, key)}
-      />
+      >
+        {selected !== undefined && (
+          <TestSendButton
+            /* Its subject field is this template's, not the last one's. */
+            key={id}
+            templateKey={key}
+            props={previewProps}
+            subject={data?.subject}
+            blocked={invalidFor === id || data?.status === 'invalid'}
+          />
+        )}
+      </PageHeader>
       <div className="flex flex-1 flex-col">
         <TemplatesPage
           refs={refs}
@@ -228,6 +242,7 @@ function EmailView() {
           onPreviewPropsChange={(props) =>
             setOverride(props === undefined ? undefined : { id, props })
           }
+          onPreviewPropsInvalid={(message) => setInvalidFor(message === undefined ? undefined : id)}
           preview={{
             ...(data?.status === 'ok' ? { html: data.html } : {}),
             ...(data?.subject !== undefined ? { subject: data.subject } : {}),

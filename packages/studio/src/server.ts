@@ -21,6 +21,7 @@ import {
   ssrModulesOf,
   virtualModule,
 } from './server/project';
+import { testSendPlugin } from './server/test-send';
 
 /**
  * The studio dev server.
@@ -406,7 +407,8 @@ export function studioRequestRejection(req: Pick<IncomingMessage, 'headers'>): s
 /**
  * The studio's dev-server API — read-only. The studio views source and never
  * writes it: edits happen in the editor, and Vite's watcher and HMR bring them
- * to the page. The one endpoint resolves a node's captured position to a line
+ * to the page. (The test send, `/__studio/test-send`, is its own plugin: it
+ * sends a copy to an inbox and writes nothing either.) The one endpoint resolves a node's captured position to a line
  * on disk for display; everything else under `/__studio` answers 404, so the
  * write routes earlier versions served (`/__studio/envelope`,
  * `/__studio/addresses`, POST `/__studio/node`) are gone rather than hidden.
@@ -704,6 +706,8 @@ export async function startStudio(options: StartOptions = {}): Promise<ViteDevSe
       svgr(),
       tailwindcss(),
       projectPlugin(configPath, statsPath, builtinStats),
+      /* Before the studio API: its catch-all answers 404 for every other /__studio path. */
+      testSendPlugin({ cwd, configPath, rejection: studioRequestRejection }),
       studioApiPlugin(cwd),
     ],
     server: {

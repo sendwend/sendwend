@@ -358,6 +358,21 @@ export default {
     previewPropsHint: '只在内存中生效，不会保存。每次修改都会按模板的 props schema 校验。',
     previewLocale: '语言',
     previewLocaleUnset: '未设置',
+    testSend: {
+      button: '发送测试',
+      title: '发送测试邮件',
+      recipient: '收件人',
+      subject: '主题',
+      send: '发送',
+      sending: '发送中…',
+      checking: '正在检查邮件服务…',
+      via: '在开发服务器上渲染，用本页的 props 通过 {{provider}} 发送。',
+      noProvider: '尚未配置邮件服务',
+      noProviderHint:
+        '在 workflow.config.ts 旁的 .env 或 .dev.vars 中添加一个；每次发送都会重新读取，无需重启。',
+      blocked: '请先修正预览 props：测试发送和预览使用同一份 props。',
+      sent: '测试邮件已通过 {{provider}} 发送到 {{to}}',
+    },
     previewPropsReset: '重置',
     previewPropsNotObject: '需要一个 JSON 对象',
     failure: {
