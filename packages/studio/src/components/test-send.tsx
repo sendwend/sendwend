@@ -12,9 +12,9 @@ import {
   useInteractions,
   useRole,
 } from '@floating-ui/react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LoaderCircle, Send } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { StudioRequestError, studioGet, studioPost } from '../app/studio';
@@ -83,6 +83,15 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState(() => localStorage.getItem(RECIPIENT_KEY) ?? '');
   const toId = useId();
+  const queryClient = useQueryClient();
+  /* Whether the popover is there to show a failure; false once this template's page is left. */
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = open;
+    return () => {
+      shown.current = false;
+    };
+  }, [open]);
 
   const status = useQuery({
     queryKey: ['test-send-status'],
@@ -96,12 +105,13 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
   const provider = status.data?.provider ?? null;
 
   const send = useMutation({
-    /* The popover shows the reason beside the button; no toast on top of it. */
+    /* The popover shows the reason beside the button; a toast only when it is closed. */
     meta: { inlineError: true },
     mutationFn: () =>
       studioPost<SendResult>('/__studio/test-send/email', {
         key: templateKey,
         to: to.trim(),
+        provider,
         ...(props === undefined ? {} : { props }),
       }),
     onSuccess: (result) => {
@@ -111,13 +121,21 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
         t('emails.testSend.sent', { to: result.to, provider: PROVIDER_NAME[result.provider] })
       );
     },
+    onError: (failure) => {
+      if (!shown.current) toast.error(failure.message);
+      /* The provider changed under the popover: show the one a send would use now. */
+      if (failure instanceof StudioRequestError && failure.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: ['test-send-status'] });
+      }
+    },
   });
 
   const { refs, floatingStyles, context } = useFloating({
     open,
     onOpenChange: (next) => {
       setOpen(next);
-      if (next) send.reset();
+      /* A send still on its way stays one: reset, the button would send a second copy. */
+      if (next && !send.isPending) send.reset();
     },
     placement: 'bottom-end',
     whileElementsMounted: autoUpdate,

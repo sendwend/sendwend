@@ -217,7 +217,8 @@ function EmailView() {
         /* The display name of exactly this template: its channel's registry, not the first key match. */
         title={displayName(found?.entry.title, key)}
       >
-        {selected !== undefined && (
+        {/* Undefined, not false: the header hides its row on a phone only without children. */}
+        {selected === undefined ? undefined : (
           <TestSendButton
             /* Its state is this template's, not the last one's. */
             key={id}

@@ -111,12 +111,13 @@ describe('test send provider', () => {
 
 describe('sendTestEmail', () => {
   const env: Record<string, string> = { RESEND_API_KEY: 're_x' };
+  const request = { key: 'greeting', to: 'me@example.com', provider: 'resend' };
 
   test('renders the registered template with the preview props and sends it as the Worker would', async () => {
     const { sent, transport } = capture();
     const result = await sendTestEmail({
       config,
-      request: { key: 'greeting', to: 'me@example.com' },
+      request,
       env,
       transport,
     });
@@ -141,8 +142,7 @@ describe('sendTestEmail', () => {
     const result = await sendTestEmail({
       config,
       request: {
-        key: 'greeting',
-        to: 'me@example.com',
+        ...request,
         props: { name: 'Lin' },
       },
       env,
@@ -153,7 +153,7 @@ describe('sendTestEmail', () => {
     /* Two clicks are two copies, never de-duplicated by the provider. */
     await sendTestEmail({
       config,
-      request: { key: 'greeting', to: 'me@example.com' },
+      request,
       env,
       transport,
     });
@@ -162,23 +162,20 @@ describe('sendTestEmail', () => {
 
   test('refuses what it cannot send, with the reason', async () => {
     const { sent, transport } = capture();
-    const attempt = (request: Parameters<typeof sendTestEmail>[0]['request'], e = env) =>
-      sendTestEmail({ config, request, env: e, transport });
-    await expect(
-      attempt({ key: 'greeting', to: 'me@example.com' }, { SENDWEND_TEST_RELAY: 'off' })
-    ).rejects.toMatchObject({
+    const attempt = (asked: Parameters<typeof sendTestEmail>[0]['request'], e = env) =>
+      sendTestEmail({ config, request: asked, env: e, transport });
+    await expect(attempt(request, { SENDWEND_TEST_RELAY: 'off' })).rejects.toMatchObject({
       status: 412,
     });
-    await expect(attempt({ key: 'nope', to: 'me@example.com' })).rejects.toMatchObject({
+    await expect(attempt({ ...request, key: 'nope' })).rejects.toMatchObject({
       status: 404,
     });
     /* The registry's property name is not the template's name: the page sends ids. */
-    await expect(attempt({ key: 'greetingEmail', to: 'me@example.com' })).rejects.toMatchObject({
+    await expect(attempt({ ...request, key: 'greetingEmail' })).rejects.toMatchObject({
       status: 404,
     });
     const invalid = await attempt({
-      key: 'greeting',
-      to: 'me@example.com',
+      ...request,
       props: { name: 1 },
     }).catch((error: unknown) => error);
     expect(invalid).toBeInstanceOf(TestSendError);
@@ -187,11 +184,21 @@ describe('sendTestEmail', () => {
     expect(sent).toEqual([]);
   });
 
+  test('refuses to send through another provider than the page showed', async () => {
+    const { sent, transport } = capture();
+    /* The key left `.env` while the popover said Resend: the relay must not get the email. */
+    await expect(sendTestEmail({ config, request, env: {}, transport })).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('now react-email, not resend') as string,
+    });
+    expect(sent).toEqual([]);
+  });
+
   test("a provider's refusal comes back as a 502 with its message", async () => {
     await expect(
       sendTestEmail({
         config,
-        request: { key: 'greeting', to: 'me@example.com' },
+        request,
         env,
         transport: () => ({
           send: () => Promise.reject(new Error('Resend send failed (403 validation_error)')),
