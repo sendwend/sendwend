@@ -217,11 +217,10 @@ function EmailView() {
       >
         {selected !== undefined && (
           <TestSendButton
-            /* Its subject field is this template's, not the last one's. */
+            /* Its state is this template's, not the last one's. */
             key={id}
             templateKey={key}
             props={previewProps}
-            subject={data?.subject}
             blocked={invalidFor === id || data?.status === 'invalid'}
           />
         )}

@@ -24,12 +24,13 @@ import { superellipse } from './corner-shape';
 import { Input } from './input';
 
 /** The provider names as the dev server reports them (see server/test-send.ts). */
-type Provider = 'resend' | 'cloudflare' | 'ses';
+type Provider = 'resend' | 'cloudflare' | 'ses' | 'react-email';
 
 const PROVIDER_NAME: Record<Provider, string> = {
   resend: 'Resend',
   cloudflare: 'Cloudflare Email',
   ses: 'Amazon SES',
+  'react-email': 'react.email',
 };
 
 const RECIPIENT_KEY = 'sendwend-studio-test-recipient';
@@ -42,36 +43,46 @@ interface SendResult {
   providerMessageId?: string;
 }
 
+/** The variables each provider of the project's own reads, as `.env` names them. */
+function ProviderVariables() {
+  return (
+    <ul className="mt-1.5 flex flex-col gap-1 text-muted">
+      <li>
+        Resend: <code className="font-mono text-[11px]">RESEND_API_KEY</code>
+      </li>
+      <li>
+        Cloudflare Email: <code className="font-mono text-[11px]">CLOUDFLARE_ACCOUNT_ID</code>,{' '}
+        <code className="font-mono text-[11px]">CLOUDFLARE_API_TOKEN</code>
+      </li>
+      <li>
+        Amazon SES: <code className="font-mono text-[11px]">AWS_REGION</code>,{' '}
+        <code className="font-mono text-[11px]">AWS_ACCESS_KEY_ID</code>,{' '}
+        <code className="font-mono text-[11px]">AWS_SECRET_ACCESS_KEY</code>
+      </li>
+    </ul>
+  );
+}
+
 export interface TestSendButtonProps {
   /** The email template's key, as the templates page has it. */
   templateKey: string;
   /** The props the preview shows: the editor's, or absent for the template's own `preview`. */
   props: Props | undefined;
-  /** The subject the preview renders, the field's placeholder. */
-  subject: string | undefined;
   /** The preview shows no render of these props (invalid JSON, a refused prop): nothing to send. */
   blocked?: boolean;
 }
 
 /**
  * "Send test" at the top right of an email template, the way react-email's preview has it: a
- * popover with the recipient and the subject, sending the preview's current props. The dev server
+ * popover with the recipient, sending the preview's current props with the template's own subject. The dev server
  * renders the template itself and sends it through the provider the project's environment
  * configures; the page only learns which one.
  */
-export function TestSendButton({
-  templateKey,
-  props,
-  subject,
-  blocked = false,
-}: TestSendButtonProps) {
+export function TestSendButton({ templateKey, props, blocked = false }: TestSendButtonProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState(() => localStorage.getItem(RECIPIENT_KEY) ?? '');
-  /* Empty sends the template's own subject; the field is for a one-off tag like "[v2]". */
-  const [subjectOverride, setSubjectOverride] = useState('');
   const toId = useId();
-  const subjectId = useId();
 
   const status = useQuery({
     queryKey: ['test-send-status'],
@@ -91,7 +102,6 @@ export function TestSendButton({
         key: templateKey,
         to: to.trim(),
         ...(props === undefined ? {} : { props }),
-        ...(subjectOverride.trim() === '' ? {} : { subject: subjectOverride.trim() }),
       }),
     onSuccess: (result) => {
       localStorage.setItem(RECIPIENT_KEY, result.to);
@@ -148,7 +158,7 @@ export function TestSendButton({
             <form
               ref={setFloating}
               style={{ ...floatingStyles, ...superellipse }}
-              className="z-50 flex w-80 flex-col gap-3 rounded-2xl border border-transparent bg-card p-4 shadow-lg ring-1 ring-edge outline-hidden"
+              className="z-50 flex w-96 max-w-[calc(100vw-16px)] flex-col gap-3 rounded-2xl border border-transparent bg-card p-4 shadow-lg ring-1 ring-edge outline-hidden"
               aria-label={t('emails.testSend.title')}
               {...getFloatingProps()}
               onSubmit={(event) => {
@@ -172,18 +182,6 @@ export function TestSendButton({
                   onChange={(event) => setTo(event.target.value)}
                 />
               </div>
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor={subjectId} className="text-xs font-medium text-secondary">
-                  {t('emails.testSend.subject')}
-                </label>
-                <Input
-                  id={subjectId}
-                  size="sm"
-                  placeholder={subject ?? ''}
-                  value={subjectOverride}
-                  onChange={(event) => setSubjectOverride(event.target.value)}
-                />
-              </div>
 
               {status.isPending ? (
                 <p className="text-xs text-muted">{t('emails.testSend.checking')}</p>
@@ -198,21 +196,25 @@ export function TestSendButton({
                 >
                   <p className="font-medium text-primary">{t('emails.testSend.noProvider')}</p>
                   <p className="mt-1">{t('emails.testSend.noProviderHint')}</p>
-                  <ul className="mt-1.5 flex flex-col gap-1 text-muted">
-                    <li>
-                      Resend: <code className="font-mono text-[11px]">RESEND_API_KEY</code>
-                    </li>
-                    <li>
-                      Cloudflare Email:{' '}
-                      <code className="font-mono text-[11px]">CLOUDFLARE_ACCOUNT_ID</code>,{' '}
-                      <code className="font-mono text-[11px]">CLOUDFLARE_API_TOKEN</code>
-                    </li>
-                    <li>
-                      Amazon SES: <code className="font-mono text-[11px]">AWS_REGION</code>,{' '}
-                      <code className="font-mono text-[11px]">AWS_ACCESS_KEY_ID</code>,{' '}
-                      <code className="font-mono text-[11px]">AWS_SECRET_ACCESS_KEY</code>
-                    </li>
+                  <ProviderVariables />
+                </div>
+              ) : provider === 'react-email' ? (
+                <div
+                  className="rounded-lg bg-hover p-2.5 text-xs text-secondary"
+                  style={superellipse}
+                >
+                  <p className="font-medium text-primary">{t('emails.testSend.relay')}</p>
+                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                    <li>{t('emails.testSend.relaySender')}</li>
+                    <li>{t('emails.testSend.relayStored')}</li>
+                    <li>{t('emails.testSend.relayAccepted')}</li>
                   </ul>
+                  <p className="mt-1.5">{t('emails.testSend.relayOwn')}</p>
+                  <ProviderVariables />
+                  <p className="mt-1.5 text-muted">
+                    <code className="font-mono text-[11px]">SENDWEND_TEST_RELAY=off</code>{' '}
+                    {t('emails.testSend.relayOff')}
+                  </p>
                 </div>
               ) : (
                 <p className="text-xs text-muted">

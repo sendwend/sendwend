@@ -24,10 +24,17 @@ import { parseDevVars } from '../cloudflare-config';
  * The provider comes from the environment the project already keeps beside its code — the
  * process, `.env` / `.env.local` and the Worker's `.dev.vars`, read on every request so an edit
  * applies without a restart. The credentials never reach the page; it only learns which provider
- * a send would use.
+ * a send would use. With none configured, react.email's free relay sends it (see
+ * `TestSendProvider`).
  */
 
-export type TestSendProvider = 'resend' | 'cloudflare' | 'ses';
+/**
+ * `react-email` is react.email's own relay (`https://react.email/api/send/test`, what react-email's
+ * preview uses): no key, but its sender, rate limits, and the copy stored on its servers. It is
+ * the fallback when no provider of the project's own is configured, and
+ * `SENDWEND_TEST_RELAY=off` turns it off.
+ */
+export type TestSendProvider = 'resend' | 'cloudflare' | 'ses' | 'react-email';
 
 /** What the page may know before a send: which provider, never its credentials. */
 export interface TestSendStatus {
@@ -42,13 +49,19 @@ export interface TestSendResult {
 }
 
 /** `SENDWEND_TEST_TRANSPORT` picks one when several are configured; otherwise the first here. */
-const PROVIDERS: readonly TestSendProvider[] = ['resend', 'cloudflare', 'ses'];
+const PROVIDERS = ['resend', 'cloudflare', 'ses'] as const;
+type OwnProvider = (typeof PROVIDERS)[number];
+
+/** react.email's relay, the endpoint react-email's preview posts `{ to, subject, html }` to. */
+export const REACT_EMAIL_RELAY = 'https://react.email/api/send/test';
+
+const OFF = new Set(['0', 'off', 'false', 'no']);
 
 type Env = Record<string, string | undefined>;
 
 const has = (env: Env, name: string): boolean => (env[name] ?? '').trim() !== '';
 
-function configured(provider: TestSendProvider, env: Env): boolean {
+function configured(provider: OwnProvider, env: Env): boolean {
   switch (provider) {
     case 'resend':
       return has(env, 'RESEND_API_KEY');
@@ -70,12 +83,48 @@ export function testSendProvider(env: Env): TestSendProvider | null {
     const named = PROVIDERS.find((provider) => provider === wanted);
     return named !== undefined && configured(named, env) ? named : null;
   }
-  return PROVIDERS.find((provider) => configured(provider, env)) ?? null;
+  const own = PROVIDERS.find((provider) => configured(provider, env));
+  if (own !== undefined) return own;
+  return OFF.has((env.SENDWEND_TEST_RELAY ?? '').trim().toLowerCase()) ? null : 'react-email';
+}
+
+/**
+ * react.email's relay as a transport. It sends from its own address, so the template's from,
+ * reply-to and headers are dropped. Its answer says only whether it took the request (it does
+ * not pass on Resend's), and a 429 is its rate limit.
+ */
+export function reactEmailRelayTransport(fetchImpl: typeof fetch = fetch): EmailTransport {
+  return {
+    async send(message) {
+      let response: Response;
+      try {
+        response = await fetchImpl(REACT_EMAIL_RELAY, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ to: message.to, subject: message.subject, html: message.html }),
+        });
+      } catch (error) {
+        throw new Error(
+          `react.email relay: no answer (${error instanceof Error ? error.message : String(error)})`,
+          { cause: error }
+        );
+      }
+      if (response.status === 429) {
+        throw new Error('react.email relay: too many test sends, try again in about a minute');
+      }
+      if (!response.ok) {
+        throw new Error(`react.email relay refused the email (${response.status})`);
+      }
+      return {};
+    },
+  };
 }
 
 export function testSendTransport(provider: TestSendProvider, env: Env): EmailTransport {
   const value = (name: string): string => (env[name] ?? '').trim();
   switch (provider) {
+    case 'react-email':
+      return reactEmailRelayTransport();
     case 'resend':
       return resendEmailTransport({ apiKey: value('RESEND_API_KEY') });
     case 'cloudflare':
@@ -132,7 +181,6 @@ interface SendRequest {
   key: string;
   to: string;
   props?: Record<string, unknown>;
-  subject?: string;
 }
 
 function parseRequest(body: string): SendRequest {
@@ -145,7 +193,7 @@ function parseRequest(body: string): SendRequest {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TestSendError(400, 'the body must be a JSON object');
   }
-  const { key, to, props, subject } = value as Record<string, unknown>;
+  const { key, to, props } = value as Record<string, unknown>;
   if (typeof key !== 'string' || key === '')
     throw new TestSendError(400, 'expected a template key');
   if (!isRecipient(to)) throw new TestSendError(400, 'expected one email address to send to');
@@ -155,14 +203,10 @@ function parseRequest(body: string): SendRequest {
   ) {
     throw new TestSendError(400, 'props must be a JSON object');
   }
-  if (subject !== undefined && typeof subject !== 'string') {
-    throw new TestSendError(400, 'subject must be a string');
-  }
   return {
     key,
     to,
     ...(props === undefined ? {} : { props: props as Record<string, unknown> }),
-    ...(subject === undefined || subject.trim() === '' ? {} : { subject: subject.trim() }),
   };
 }
 
@@ -180,8 +224,9 @@ export async function sendTestEmail(options: {
   if (provider === null) {
     throw new TestSendError(
       412,
-      'no email provider is configured for test sends: set RESEND_API_KEY, CLOUDFLARE_ACCOUNT_ID ' +
-        'and CLOUDFLARE_API_TOKEN, or the AWS SES variables in .env or .dev.vars'
+      'no email provider is configured for test sends and the react.email relay is off ' +
+        '(SENDWEND_TEST_RELAY): set RESEND_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, ' +
+        'or the AWS SES variables in .env or .dev.vars'
     );
   }
   /* By id, as the page keys its registries (`byId` in server/project.ts) and the Worker renders. */
@@ -205,7 +250,7 @@ export async function sendTestEmail(options: {
       `the template failed to render: ${error instanceof Error ? error.message : String(error)}`
     );
   }
-  const subject = request.subject ?? rendered.subject;
+  const { subject } = rendered;
   const headers = unsubscribeHeaders(rendered.unsubscribeUrl, undefined);
   const transport = (options.transport ?? testSendTransport)(provider, env);
   let sent: { providerMessageId?: string };

@@ -7,8 +7,10 @@ import type { EmailMessage } from 'sendwend/transports';
 import { describe, expect, test } from 'vitest';
 import * as z from 'zod/mini';
 import {
+  REACT_EMAIL_RELAY,
   TestSendError,
   isRecipient,
+  reactEmailRelayTransport,
   readProjectEnv,
   sendTestEmail,
   testSendProvider,
@@ -46,11 +48,13 @@ function capture() {
 }
 
 describe('test send provider', () => {
-  test('none without credentials; the first configured one otherwise', () => {
-    expect(testSendProvider({})).toBeNull();
-    expect(testSendProvider({ RESEND_API_KEY: '  ' })).toBeNull();
+  test('the react.email relay without credentials, unless turned off; the first configured one otherwise', () => {
+    expect(testSendProvider({})).toBe('react-email');
+    expect(testSendProvider({ RESEND_API_KEY: '  ' })).toBe('react-email');
+    expect(testSendProvider({ SENDWEND_TEST_RELAY: 'off' })).toBeNull();
+    expect(testSendProvider({ SENDWEND_TEST_RELAY: '0' })).toBeNull();
     expect(testSendProvider({ RESEND_API_KEY: 're_x' })).toBe('resend');
-    expect(testSendProvider({ CLOUDFLARE_ACCOUNT_ID: 'a' })).toBeNull();
+    expect(testSendProvider({ CLOUDFLARE_ACCOUNT_ID: 'a' })).toBe('react-email');
     expect(testSendProvider({ CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 't' })).toBe(
       'cloudflare'
     );
@@ -114,7 +118,7 @@ describe('sendTestEmail', () => {
     expect(message.idempotencyKey).toMatch(/^studio-test:/);
   });
 
-  test('sends the page props and a subject of its own', async () => {
+  test('sends the page props, with the subject they render', async () => {
     const { sent, transport } = capture();
     const result = await sendTestEmail({
       config,
@@ -122,12 +126,11 @@ describe('sendTestEmail', () => {
         key: 'greeting',
         to: 'me@example.com',
         props: { name: 'Lin' },
-        subject: '[v2] hi',
       },
       env,
       transport,
     });
-    expect(result.subject).toBe('[v2] hi');
+    expect(result.subject).toBe('Hello Lin');
     expect(sent[0]?.html).toContain('Hi Lin');
     /* Two clicks are two copies, never de-duplicated by the provider. */
     await sendTestEmail({
@@ -143,7 +146,9 @@ describe('sendTestEmail', () => {
     const { sent, transport } = capture();
     const attempt = (request: Parameters<typeof sendTestEmail>[0]['request'], e = env) =>
       sendTestEmail({ config, request, env: e, transport });
-    await expect(attempt({ key: 'greeting', to: 'me@example.com' }, {})).rejects.toMatchObject({
+    await expect(
+      attempt({ key: 'greeting', to: 'me@example.com' }, { SENDWEND_TEST_RELAY: 'off' })
+    ).rejects.toMatchObject({
       status: 412,
     });
     await expect(attempt({ key: 'nope', to: 'me@example.com' })).rejects.toMatchObject({
@@ -175,5 +180,37 @@ describe('sendTestEmail', () => {
         }),
       })
     ).rejects.toMatchObject({ status: 502, message: 'Resend send failed (403 validation_error)' });
+  });
+});
+
+describe('react.email relay', () => {
+  const message: EmailMessage = {
+    from: { email: 'hello@acme.test', name: 'Acme' },
+    to: 'me@example.com',
+    subject: 'Hello',
+    html: '<p>Hi</p>',
+    idempotencyKey: 'k',
+  };
+
+  test("posts what react-email's preview posts: to, subject and html, nothing else", async () => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const transport = reactEmailRelayTransport((async (url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch);
+    await transport.send(message);
+    expect(calls[0]?.url).toBe(REACT_EMAIL_RELAY);
+    expect(JSON.parse(calls[0]?.init?.body as string)).toEqual({
+      to: 'me@example.com',
+      subject: 'Hello',
+      html: '<p>Hi</p>',
+    });
+  });
+
+  test('says when it is rate limited or refuses', async () => {
+    const answer = (status: number) =>
+      reactEmailRelayTransport(async () => new Response('', { status }));
+    await expect(answer(429).send(message)).rejects.toThrow(/too many test sends/);
+    await expect(answer(500).send(message)).rejects.toThrow(/refused the email \(500\)/);
   });
 });
