@@ -285,6 +285,7 @@ export default {
     size: 'Members',
     overTime: 'Over time',
     members: 'Members',
+    membersFailed: 'Could not load more members.',
     noProfiles: 'No profiles returned for this segment.',
     notDefined: 'Referenced but not exported from the workflows directory',
     definition: 'Definition',
