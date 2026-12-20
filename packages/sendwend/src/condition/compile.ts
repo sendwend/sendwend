@@ -245,6 +245,8 @@ function compile(
     }
     case 'property':
       if (condition.path === USER_ID_PROPERTY) {
+        // It changes once, at sign-in: the host announces it as this property's update
+        dependencies.properties.add(USER_ID_PROPERTY);
         return {
           predicate: compare(condition, () => `to_jsonb(${context.userId})`, context.bind),
           deadline: NONE,

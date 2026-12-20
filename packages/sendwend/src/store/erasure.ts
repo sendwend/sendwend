@@ -15,3 +15,16 @@ export class UserErasedError extends Error {
     super(`user ${subject} is erased`);
   }
 }
+
+/**
+ * The subject was merged into a user's while this write was on its way (a visitor signed in as
+ * someone already known): what is written about it now would belong to nobody. Nothing was
+ * written; resolving the ids again finds the user, so a retry of the whole call succeeds.
+ */
+export class SubjectMergedError extends Error {
+  override readonly name = 'SubjectMergedError';
+  readonly retryable = true;
+  constructor(readonly subject: string) {
+    super(`subject ${subject} was merged into another; resolve the ids again`);
+  }
+}

@@ -1,3 +1,4 @@
+import { USER_ID_PROPERTY } from '../condition/compile';
 import type { JourneyConfig } from '../config';
 import { murmur3 } from '../engine/bucket';
 import { DEVICES_UPDATED_EVENT, profileUpdatedEvent } from '../engine/condition';
@@ -20,6 +21,7 @@ import {
   SchemaMismatchError,
   type SegmentChanges,
   type SubjectIds,
+  SubjectMergedError,
   type SuppressionChange,
   UserErasedError,
 } from '../store/index';
@@ -1062,15 +1064,19 @@ export async function resolveSubject(
   ids: SubjectIds,
   at = Date.now()
 ): Promise<{ subject: string; anonymous: boolean }> {
-  const { subject, anonymous, merge } = await store.resolveSubject(ids, at);
+  const { subject, anonymous, merge, promoted } = await store.resolveSubject(ids, at);
   await refuseIfErased(store, subject);
   if (merge !== undefined) {
     for (const instanceId of merge.dropped) await stopInstance(env, instanceId);
-    // What moved can settle what the user's journeys wait on, or put them in a segment
+  }
+  if (merge !== undefined || promoted === true) {
+    // A user id they did not have, and what moved, can settle what their journeys wait on; and
+    // segments are about users, which an anonymous subject was not
     await wakeSubscribers(env, store, subject, [
-      DEVICES_UPDATED_EVENT,
-      ...merge.events,
-      ...merge.props.map(profileUpdatedEvent),
+      profileUpdatedEvent(USER_ID_PROPERTY),
+      ...(merge === undefined
+        ? []
+        : [DEVICES_UPDATED_EVENT, ...merge.events, ...merge.props.map(profileUpdatedEvent)]),
     ]);
     await refreshSegments(env, store, subject, { all: true });
   }
@@ -1088,8 +1094,18 @@ export async function registerDevice(
   store: JourneyStore
 ): Promise<{ ok: true; woke: number }> {
   const { deviceId, userId, visitorId, token, platform } = device;
-  const { subject } = await resolveSubject(env, store, { userId, visitorId });
-  const previous = await store.upsertDevice({ deviceId, subject, token, platform, at: Date.now() });
+  let subject: string;
+  let previous: string[];
+  for (let attempt = 1; ; attempt++) {
+    ({ subject } = await resolveSubject(env, store, { userId, visitorId }));
+    try {
+      previous = await store.upsertDevice({ deviceId, subject, token, platform, at: Date.now() });
+      break;
+    } catch (error) {
+      // Merged into a user meanwhile: the ids name the user now
+      if (!(error instanceof SubjectMergedError) || attempt >= 3) throw error;
+    }
+  }
   let woke = await wakeSubscribers(env, store, subject, [DEVICES_UPDATED_EVENT]);
   await refreshSegments(env, store, subject, { devices: true });
   for (const owner of previous) {
@@ -1490,12 +1506,19 @@ async function readSubscriptions(
   return { email: await read('email'), push: await read('push') };
 }
 
-/** The user's subscriptions over the declared `topics`; a user with an erasure tombstone is refused. */
+/**
+ * The user's subscriptions over the declared `topics`; a user with an erasure tombstone is
+ * refused. No subject (nobody by that id yet): subscribed to everything, and nobody is made.
+ */
 export async function getSubscriptions(
   store: JourneyStore,
-  subject: string,
+  subject: string | undefined,
   topics: readonly string[]
 ): Promise<Subscriptions> {
+  if (subject === undefined) {
+    const all = { all: true, topics: Object.fromEntries(topics.map((topic) => [topic, true])) };
+    return { email: all, push: structuredClone(all) };
+  }
   await refuseIfErased(store, subject);
   return readSubscriptions(store, subject, topics);
 }

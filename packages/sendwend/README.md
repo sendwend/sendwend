@@ -1296,7 +1296,12 @@ becomes that user in place: nothing moves. Signing in as a user the engine alrea
 knows moves the visitor's events, profile, devices and opt-outs to the user, once, and
 from then on the visitor id names the user, so a late report of that visitor reaches
 them. A visitor already linked stays with its first user. Their running journeys carry
-on as the user's, except one the user is already in, which stops.
+on as the user's, except one the user is already in, which stops. Either way the
+sign-in wakes the waits on `userId` and re-evaluates the user's segments at once. A
+batch about the visitor that was already on its way when they merged is refused by
+the store (`SubjectMergedError`, nothing written) and applied again to the user; the
+merged subject is kept, marked `merged`, only to refuse such writes, and goes with the
+idle visitors.
 
 A visitor enters a workflow only if its trigger asks for them. They have no address,
 so such a journey reaches them by push, and an entry made as a visitor counts as the
@@ -1313,10 +1318,14 @@ workflow({
 Segments and date triggers are about users: visitors are not swept and do not enter
 segment triggers.
 
+A read makes nobody: `GET /subscriptions/:userId` for an id never seen answers
+subscribed to everything without creating them.
+
 A visitor who never signs in is deleted 90 days after they were last heard from, unless
 a device or a running journey is still theirs. Once a visitor has signed in their id
 names the user, so after the user is erased a late report of it is refused, and
-forgetting that visitor id is refused too (409): forget the user by `userId`.
+forgetting that visitor id is refused too (409), also when the sign-in lands while the
+forget is under way: forget the user by `userId`.
 
 A device is always held by someone. `devices.unbind` at sign-out hands it to a new
 anonymous subject, so the previous user can no longer be reached there; the client then

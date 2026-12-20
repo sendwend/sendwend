@@ -94,6 +94,7 @@ export {
   PostgresJourneyStore,
   PostgresReporting,
   SchemaMismatchError,
+  SubjectMergedError,
   UserErasedError,
 } from '../store/index';
 export type {

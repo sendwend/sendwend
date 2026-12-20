@@ -8,7 +8,7 @@ import {
 import { dateTimeMs } from '../date-time';
 import type { PushDevice } from '../engine/ports';
 import { type BundleIR, ConditionIR, ReentryIR, WorkflowIR } from '../ir';
-import { type ErasureState, UserErasedError } from './erasure';
+import { type ErasureState, SubjectMergedError, UserErasedError } from './erasure';
 import type {
   AdmittedEntry,
   BundleVersion,
@@ -248,9 +248,13 @@ export class PostgresJourneyStore implements JourneyStore {
     };
   }
 
-  /** The condition every write about a user carries: no erasure tombstone for `$user`. */
+  /**
+   * The condition every write about a subject carries: no erasure tombstone for `$user`, and not
+   * merged into a user since the caller resolved it (the write would belong to nobody).
+   */
   private notErased(user: string): string {
-    return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = ${user})`;
+    return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = ${user})
+      AND NOT EXISTS (SELECT 1 FROM ${this.t.subject} WHERE id = ${user} AND kind = 'merged')`;
   }
 
   /**
@@ -258,10 +262,13 @@ export class PostgresJourneyStore implements JourneyStore {
    * refused it; returns when the statement had another reason (a duplicate, an entry taken).
    */
   private async refuseIfErased(sql: SqlClientLike, subject: string): Promise<void> {
-    const rows = await sql.query(`SELECT 1 AS x FROM ${this.t.erasure} WHERE subject_id = $1`, [
-      subject,
-    ]);
-    if (rows.length > 0) throw new UserErasedError(subject);
+    const rows = await sql.query<{ erased: boolean; merged: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = $1) AS erased,
+         EXISTS (SELECT 1 FROM ${this.t.subject} WHERE id = $1 AND kind = 'merged') AS merged`,
+      [subject]
+    );
+    if (rows[0]?.erased === true) throw new UserErasedError(subject);
+    if (rows[0]?.merged === true) throw new SubjectMergedError(subject);
   }
 
   /**
@@ -346,8 +353,11 @@ export class PostgresJourneyStore implements JourneyStore {
         // EXCLUDED.props would be the stripped insert value, so the update merges the raw patch again
         [subject, JSON.stringify(patch), JSON.stringify(patch), JSON.stringify(stamped)]
       );
-      // The upsert always yields its row — unless the tombstone refused it
-      if (rows.length === 0) throw new UserErasedError(subject);
+      // The upsert always yields its row — unless the tombstone or a merge refused it
+      if (rows.length === 0) {
+        await this.refuseIfErased(tx, subject);
+        throw new UserErasedError(subject);
+      }
       return asJson<ProfileProps>(rows[0].props);
     });
   }
@@ -478,7 +488,10 @@ export class PostgresJourneyStore implements JourneyStore {
          RETURNING token`,
         [deviceId, subject, token, platform, at]
       );
-      if (rows.length === 0) throw new UserErasedError(subject);
+      if (rows.length === 0) {
+        await this.refuseIfErased(tx, subject);
+        throw new UserErasedError(subject);
+      }
       const owners = previous.flatMap((row) =>
         row.subject_id === subject ? [] : [row.subject_id]
       );
@@ -510,7 +523,7 @@ export class PostgresJourneyStore implements JourneyStore {
          RETURNING id, kind
        ),
        touched AS (
-         UPDATE ${this.t.subject} s SET seen_at = ${TS('$4')}
+         UPDATE ${this.t.subject} s SET seen_at = GREATEST(s.seen_at, ${TS('$4')})
          FROM ${this.t.identity} i
          WHERE i.kind = $1 AND i.value = $2 AND s.id = i.subject_id AND s.kind = 'anonymous'
            AND NOT EXISTS (SELECT 1 FROM mapped)
@@ -600,10 +613,11 @@ export class PostgresJourneyStore implements JourneyStore {
         );
         if (claimed.length === 0) throw new Error(`user ${userId} signed in concurrently; retry`);
         await tx.query(
-          `UPDATE ${this.t.subject} SET kind = 'user', seen_at = ${TS('$2')} WHERE id = $1`,
+          `UPDATE ${this.t.subject} SET kind = 'user', seen_at = GREATEST(seen_at, ${TS('$2')})
+           WHERE id = $1`,
           [install, at]
         );
-        return { subject: install, anonymous: false };
+        return { subject: install, anonymous: false, promoted: true };
       }
       const merge = await this.mergeSubject(tx, install, target, at);
       return { subject: target, anonymous: false, merge };
@@ -651,6 +665,12 @@ export class PostgresJourneyStore implements JourneyStore {
         pruned += 1;
       });
     }
+    // Merged subjects only stay to refuse writes that were on their way: long gone by now
+    await this.sql.query(
+      `DELETE FROM ${this.t.subject} WHERE id IN (
+         SELECT id FROM ${this.t.subject} WHERE kind = 'merged' AND seen_at < ${TS('$1')} LIMIT $2)`,
+      [before, limit]
+    );
     return pruned;
   }
 
@@ -740,7 +760,12 @@ export class PostgresJourneyStore implements JourneyStore {
     ]) {
       await tx.query(`DELETE FROM ${table} WHERE subject_id = $1`, [from]);
     }
-    await tx.query(`DELETE FROM ${this.t.subject} WHERE id = $1`, [from]);
+    // Kept, marked, so a write about it still on its way is refused rather than orphaned
+    // (`SubjectMergedError`); `pruneAnonymous` drops it later
+    await tx.query(
+      `UPDATE ${this.t.subject} SET kind = 'merged', seen_at = ${TS('$2')} WHERE id = $1`,
+      [from, at]
+    );
     return { from, dropped: droppedIds, events: events.map((row) => row.name), props };
   }
 
@@ -778,16 +803,29 @@ export class PostgresJourneyStore implements JourneyStore {
     return moved.map(([key]) => key);
   }
 
-  async requestErasure(subject: string, at: number): Promise<void> {
+  async requestErasure(
+    subject: string,
+    at: number,
+    options: { anonymous?: boolean } = {}
+  ): Promise<boolean> {
     // Under the user's lock: a write in flight commits before the tombstone (and is found by
     // the erase) or reads it after (and is refused)
-    await this.sql.transaction(async (tx) => {
+    return this.sql.transaction(async (tx) => {
       await this.lockUser(tx, subject);
+      if (options.anonymous === true) {
+        // Asked under the lock a sign-in takes too: a visitor who signed in meanwhile is a user
+        const rows = await tx.query<{ kind: string }>(
+          `SELECT kind FROM ${this.t.subject} WHERE id = $1`,
+          [subject]
+        );
+        if (rows.at(0)?.kind !== 'anonymous') return false;
+      }
       await tx.query(
         `INSERT INTO ${this.t.erasure} (subject_id, requested_at) VALUES ($1, ${TS('$2')})
          ON CONFLICT DO NOTHING`,
         [subject, at]
       );
+      return true;
     });
   }
 

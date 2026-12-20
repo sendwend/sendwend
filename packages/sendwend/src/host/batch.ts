@@ -1,5 +1,10 @@
 import { checkEvent } from '../contract';
-import { type JourneyStore, type ProfileProps, UserErasedError } from '../store/index';
+import {
+  type JourneyStore,
+  type ProfileProps,
+  SubjectMergedError,
+  UserErasedError,
+} from '../store/index';
 import type { IngestValidation } from './http';
 import {
   type IdentifyResult,
@@ -174,6 +179,22 @@ export function parseBatch(raw: unknown, validation: IngestValidation): ParsedBa
  * a failed batch whole.
  */
 export async function ingestBatch(
+  env: JourneyEnv,
+  batch: JourneyBatch,
+  store: JourneyStore
+): Promise<BatchResult> {
+  // A sign-in can merge the visitor into a known user between resolving and writing: the write
+  // is refused, and the ids now resolve to the user. Every part is idempotent, so again, whole.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await applyBatch(env, batch, store);
+    } catch (error) {
+      if (!(error instanceof SubjectMergedError) || attempt >= 3) throw error;
+    }
+  }
+}
+
+async function applyBatch(
   env: JourneyEnv,
   batch: JourneyBatch,
   store: JourneyStore

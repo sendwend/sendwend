@@ -807,7 +807,7 @@ describe('dependencies', () => {
       SEGMENTS
     );
     expect(deps).toEqual({
-      properties: new Set(['plan', 'email']),
+      properties: new Set(['plan', 'email', 'userId']),
       events: new Set(['login', 'buy']),
       channels: new Set(['email', 'push']),
       devices: true,
