@@ -193,17 +193,17 @@ export interface MessageTracking {
 }
 
 /**
- * How a copy ended at the transport. A sender returns nothing (or `{ delivered: true, providerMessageId }`)
- * when the transport accepted it; `{ delivered: false, reason }` when it settled the copy without
- * delivering — a dead push token, which is not retried. A transient failure throws instead, and
- * the step retries.
- */
-/**
  * Why a message step sent nothing to a user it reached: they have no device for a push
  * (`no_device`), or opted out of its topic or channel (`opted_out`).
  */
 export type SkipReason = 'no_device' | 'opted_out';
 
+/**
+ * How a copy ended at the transport. A sender returns nothing (or `{ delivered: true, providerMessageId }`)
+ * when the transport accepted it; `{ delivered: false, reason }` when it settled the copy without
+ * delivering — a dead push token, which is not retried. A transient failure throws instead, and
+ * the step retries.
+ */
 export type SendResult =
   | { delivered: true; providerMessageId?: string | undefined }
   | { delivered: false; reason: string };
