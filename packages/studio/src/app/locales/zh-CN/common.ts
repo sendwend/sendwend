@@ -375,6 +375,9 @@ export default {
       noProvider: '没有配置邮件服务，react.email 中转也已关闭',
       noProviderHint:
         '在 workflow.config.ts 旁的 .env 或 .dev.vars 中添加一个；每次发送都会重新读取，无需重启。',
+      wrongProvider: 'SENDWEND_TEST_TRANSPORT 的值是“{{wanted}}”，但它没有配置好',
+      wrongProviderHint:
+        '在 .env 或 .dev.vars 中添加它的变量，换成另一个（resend、cloudflare 或 ses），或者删除它。',
       blocked: '请先修正预览 props：测试发送和预览使用同一份 props。',
       sent: '测试邮件已通过 {{provider}} 发送到 {{to}}',
     },

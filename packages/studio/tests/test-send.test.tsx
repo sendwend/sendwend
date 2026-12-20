@@ -13,8 +13,10 @@ import {
   reactEmailRelayTransport,
   readProjectEnv,
   sendTestEmail,
-  testSendProvider,
+  testSendStatus,
 } from '../src/server/test-send';
+
+const providerOf = (env: Record<string, string | undefined>) => testSendStatus(env).provider;
 
 const greeting = emailTemplate({
   id: 'greeting',
@@ -49,17 +51,17 @@ function capture() {
 
 describe('test send provider', () => {
   test('the react.email relay without credentials, unless turned off; the first configured one otherwise', () => {
-    expect(testSendProvider({})).toBe('react-email');
-    expect(testSendProvider({ RESEND_API_KEY: '  ' })).toBe('react-email');
-    expect(testSendProvider({ SENDWEND_TEST_RELAY: 'off' })).toBeNull();
-    expect(testSendProvider({ SENDWEND_TEST_RELAY: '0' })).toBeNull();
-    expect(testSendProvider({ RESEND_API_KEY: 're_x' })).toBe('resend');
-    expect(testSendProvider({ CLOUDFLARE_ACCOUNT_ID: 'a' })).toBe('react-email');
-    expect(testSendProvider({ CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 't' })).toBe(
+    expect(providerOf({})).toBe('react-email');
+    expect(providerOf({ RESEND_API_KEY: '  ' })).toBe('react-email');
+    expect(providerOf({ SENDWEND_TEST_RELAY: 'off' })).toBeNull();
+    expect(providerOf({ SENDWEND_TEST_RELAY: '0' })).toBeNull();
+    expect(providerOf({ RESEND_API_KEY: 're_x' })).toBe('resend');
+    expect(providerOf({ CLOUDFLARE_ACCOUNT_ID: 'a' })).toBe('react-email');
+    expect(providerOf({ CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 't' })).toBe(
       'cloudflare'
     );
     expect(
-      testSendProvider({
+      providerOf({
         AWS_REGION: 'us-east-1',
         AWS_ACCESS_KEY_ID: 'k',
         AWS_SECRET_ACCESS_KEY: 's',
@@ -69,9 +71,21 @@ describe('test send provider', () => {
 
   test('SENDWEND_TEST_TRANSPORT picks one of several, and only a configured one', () => {
     const both = { RESEND_API_KEY: 're_x', CLOUDFLARE_ACCOUNT_ID: 'a', CLOUDFLARE_API_TOKEN: 't' };
-    expect(testSendProvider(both)).toBe('resend');
-    expect(testSendProvider({ ...both, SENDWEND_TEST_TRANSPORT: 'cloudflare' })).toBe('cloudflare');
-    expect(testSendProvider({ ...both, SENDWEND_TEST_TRANSPORT: 'ses' })).toBeNull();
+    expect(providerOf(both)).toBe('resend');
+    expect(providerOf({ ...both, SENDWEND_TEST_TRANSPORT: 'cloudflare' })).toBe('cloudflare');
+    expect(providerOf({ ...both, SENDWEND_TEST_TRANSPORT: 'ses' })).toBeNull();
+  });
+
+  test('with no provider, says whether the transport asked for or the relay is why', () => {
+    const resend = { RESEND_API_KEY: 're_x' };
+    expect(testSendStatus({ ...resend, SENDWEND_TEST_TRANSPORT: 'SES ' })).toEqual({
+      provider: null,
+      wanted: 'ses',
+    });
+    expect(testSendStatus({ SENDWEND_TEST_RELAY: 'off' })).toEqual({ provider: null });
+    expect(testSendStatus({ ...resend, SENDWEND_TEST_RELAY: 'off' })).toEqual({
+      provider: 'resend',
+    });
   });
 
   test('reads .dev.vars and .env files, the process winning', () => {
@@ -93,12 +107,13 @@ describe('test send provider', () => {
 
 describe('sendTestEmail', () => {
   const env: Record<string, string> = { RESEND_API_KEY: 're_x' };
+  const request = { key: 'greeting', to: 'me@example.com', provider: 'resend' };
 
   test('renders the registered template with the preview props and sends it as the Worker would', async () => {
     const { sent, transport } = capture();
     const result = await sendTestEmail({
       config,
-      request: { key: 'greeting', to: 'me@example.com' },
+      request,
       env,
       transport,
     });
@@ -123,8 +138,7 @@ describe('sendTestEmail', () => {
     const result = await sendTestEmail({
       config,
       request: {
-        key: 'greeting',
-        to: 'me@example.com',
+        ...request,
         props: { name: 'Lin' },
       },
       env,
@@ -135,7 +149,7 @@ describe('sendTestEmail', () => {
     /* Two clicks are two copies, never de-duplicated by the provider. */
     await sendTestEmail({
       config,
-      request: { key: 'greeting', to: 'me@example.com' },
+      request,
       env,
       transport,
     });
@@ -144,23 +158,20 @@ describe('sendTestEmail', () => {
 
   test('refuses what it cannot send, with the reason', async () => {
     const { sent, transport } = capture();
-    const attempt = (request: Parameters<typeof sendTestEmail>[0]['request'], e = env) =>
-      sendTestEmail({ config, request, env: e, transport });
-    await expect(
-      attempt({ key: 'greeting', to: 'me@example.com' }, { SENDWEND_TEST_RELAY: 'off' })
-    ).rejects.toMatchObject({
+    const attempt = (asked: Parameters<typeof sendTestEmail>[0]['request'], e = env) =>
+      sendTestEmail({ config, request: asked, env: e, transport });
+    await expect(attempt(request, { SENDWEND_TEST_RELAY: 'off' })).rejects.toMatchObject({
       status: 412,
     });
-    await expect(attempt({ key: 'nope', to: 'me@example.com' })).rejects.toMatchObject({
+    await expect(attempt({ ...request, key: 'nope' })).rejects.toMatchObject({
       status: 404,
     });
     /* The registry's property name is not the template's name: the page sends ids. */
-    await expect(attempt({ key: 'greetingEmail', to: 'me@example.com' })).rejects.toMatchObject({
+    await expect(attempt({ ...request, key: 'greetingEmail' })).rejects.toMatchObject({
       status: 404,
     });
     const invalid = await attempt({
-      key: 'greeting',
-      to: 'me@example.com',
+      ...request,
       props: { name: 1 },
     }).catch((error: unknown) => error);
     expect(invalid).toBeInstanceOf(TestSendError);
@@ -169,11 +180,27 @@ describe('sendTestEmail', () => {
     expect(sent).toEqual([]);
   });
 
+  test('refuses to send through another provider than the page showed', async () => {
+    const { sent, transport } = capture();
+    /* The key left `.env` while the popover said Resend: the relay must not get the email. */
+    await expect(sendTestEmail({ config, request, env: {}, transport })).rejects.toMatchObject({
+      status: 409,
+      message: expect.stringContaining('now react-email, not resend') as string,
+    });
+    await expect(
+      sendTestEmail({ config, request, env: { SENDWEND_TEST_TRANSPORT: 'resnd' }, transport })
+    ).rejects.toMatchObject({
+      status: 412,
+      message: expect.stringContaining("SENDWEND_TEST_TRANSPORT is 'resnd'") as string,
+    });
+    expect(sent).toEqual([]);
+  });
+
   test("a provider's refusal comes back as a 502 with its message", async () => {
     await expect(
       sendTestEmail({
         config,
-        request: { key: 'greeting', to: 'me@example.com' },
+        request,
         env,
         transport: () => ({
           send: () => Promise.reject(new Error('Resend send failed (403 validation_error)')),

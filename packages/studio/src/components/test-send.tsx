@@ -12,9 +12,9 @@ import {
   useInteractions,
   useRole,
 } from '@floating-ui/react';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LoaderCircle, Send } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { StudioRequestError, studioGet, studioPost } from '../app/studio';
@@ -74,19 +74,29 @@ export interface TestSendButtonProps {
 
 /**
  * "Send test" at the top right of an email template, the way react-email's preview has it: a
- * popover with the recipient, sending the preview's current props with the template's own subject. The dev server
- * renders the template itself and sends it through the provider the project's environment
- * configures; the page only learns which one.
+ * popover with the recipient, sending the preview's current props with the template's own subject.
+ * The dev server renders the template itself and sends it through the provider the project's
+ * environment configures; the page only learns which one.
  */
 export function TestSendButton({ templateKey, props, blocked = false }: TestSendButtonProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState(() => localStorage.getItem(RECIPIENT_KEY) ?? '');
   const toId = useId();
+  const queryClient = useQueryClient();
+  /* Whether the popover is there to show a failure; false once this template's page is left. */
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = open;
+    return () => {
+      shown.current = false;
+    };
+  }, [open]);
 
   const status = useQuery({
     queryKey: ['test-send-status'],
-    queryFn: () => studioGet<{ provider: Provider | null }>('/__studio/test-send', {}),
+    queryFn: () =>
+      studioGet<{ provider: Provider | null; wanted?: string }>('/__studio/test-send', {}),
     /* Read again on every open: an edit to .env applies without a restart. */
     enabled: open,
     staleTime: 0,
@@ -95,12 +105,13 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
   const provider = status.data?.provider ?? null;
 
   const send = useMutation({
-    /* The popover shows the reason beside the button; no toast on top of it. */
+    /* The popover shows the reason beside the button; a toast only when it is closed. */
     meta: { inlineError: true },
     mutationFn: () =>
       studioPost<SendResult>('/__studio/test-send/email', {
         key: templateKey,
         to: to.trim(),
+        provider,
         ...(props === undefined ? {} : { props }),
       }),
     onSuccess: (result) => {
@@ -110,13 +121,21 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
         t('emails.testSend.sent', { to: result.to, provider: PROVIDER_NAME[result.provider] })
       );
     },
+    onError: (failure) => {
+      if (!shown.current) toast.error(failure.message);
+      /* The provider changed under the popover: show the one a send would use now. */
+      if (failure instanceof StudioRequestError && failure.status === 409) {
+        void queryClient.invalidateQueries({ queryKey: ['test-send-status'] });
+      }
+    },
   });
 
   const { refs, floatingStyles, context } = useFloating({
     open,
     onOpenChange: (next) => {
       setOpen(next);
-      if (next) send.reset();
+      /* A send still on its way stays one: reset, the button would send a second copy. */
+      if (next && !send.isPending) send.reset();
     },
     placement: 'bottom-end',
     whileElementsMounted: autoUpdate,
@@ -194,8 +213,16 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
                   className="rounded-lg bg-hover p-2.5 text-xs text-secondary"
                   style={superellipse}
                 >
-                  <p className="font-medium text-primary">{t('emails.testSend.noProvider')}</p>
-                  <p className="mt-1">{t('emails.testSend.noProviderHint')}</p>
+                  <p className="font-medium text-primary">
+                    {status.data.wanted === undefined
+                      ? t('emails.testSend.noProvider')
+                      : t('emails.testSend.wrongProvider', { wanted: status.data.wanted })}
+                  </p>
+                  <p className="mt-1">
+                    {status.data.wanted === undefined
+                      ? t('emails.testSend.noProviderHint')
+                      : t('emails.testSend.wrongProviderHint')}
+                  </p>
                   <ProviderVariables />
                 </div>
               ) : provider === 'react-email' ? (

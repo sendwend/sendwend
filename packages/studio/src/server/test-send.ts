@@ -2,7 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, resolve } from 'node:path';
-import { type EmailTemplate, TemplateValidationError, isConfig, isEmailTemplate } from 'sendwend';
+import {
+  type EmailTemplate,
+  PREVIEW_MESSAGE_ID,
+  type TemplateValidationError,
+  isConfig,
+  isEmailTemplate,
+} from 'sendwend';
 import { registryRenderer } from 'sendwend/react-email';
 import {
   type EmailTransport,
@@ -39,6 +45,11 @@ export type TestSendProvider = 'resend' | 'cloudflare' | 'ses' | 'react-email';
 /** What the page may know before a send: which provider, never its credentials. */
 export interface TestSendStatus {
   provider: TestSendProvider | null;
+  /**
+   * With a null provider: the `SENDWEND_TEST_TRANSPORT` that names no configured one. Absent, there
+   * is none to use and the relay is off.
+   */
+  wanted?: string;
 }
 
 export interface TestSendResult {
@@ -76,16 +87,19 @@ function configured(provider: OwnProvider, env: Env): boolean {
   }
 }
 
-/** The provider a send would use, or null when none is configured. */
-export function testSendProvider(env: Env): TestSendProvider | null {
-  const wanted = env.SENDWEND_TEST_TRANSPORT?.trim().toLowerCase();
-  if (wanted !== undefined && wanted !== '') {
+/** The provider a send would use, or null and why there is none. */
+export function testSendStatus(env: Env): TestSendStatus {
+  const wanted = (env.SENDWEND_TEST_TRANSPORT ?? '').trim().toLowerCase();
+  if (wanted !== '') {
     const named = PROVIDERS.find((provider) => provider === wanted);
-    return named !== undefined && configured(named, env) ? named : null;
+    return named !== undefined && configured(named, env)
+      ? { provider: named }
+      : { provider: null, wanted };
   }
   const own = PROVIDERS.find((provider) => configured(provider, env));
-  if (own !== undefined) return own;
-  return OFF.has((env.SENDWEND_TEST_RELAY ?? '').trim().toLowerCase()) ? null : 'react-email';
+  if (own !== undefined) return { provider: own };
+  const relayOff = OFF.has((env.SENDWEND_TEST_RELAY ?? '').trim().toLowerCase());
+  return { provider: relayOff ? null : 'react-email' };
 }
 
 /**
@@ -180,6 +194,8 @@ export class TestSendError extends Error {
 interface SendRequest {
   key: string;
   to: string;
+  /** The provider the page said it would use: another one now is refused, not used. */
+  provider: string;
   props?: Record<string, unknown>;
 }
 
@@ -193,10 +209,12 @@ function parseRequest(body: string): SendRequest {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TestSendError(400, 'the body must be a JSON object');
   }
-  const { key, to, props } = value as Record<string, unknown>;
+  const { key, to, provider, props } = value as Record<string, unknown>;
   if (typeof key !== 'string' || key === '')
     throw new TestSendError(400, 'expected a template key');
   if (!isRecipient(to)) throw new TestSendError(400, 'expected one email address to send to');
+  if (typeof provider !== 'string' || provider === '')
+    throw new TestSendError(400, 'expected the provider the page shows');
   if (
     props !== undefined &&
     (typeof props !== 'object' || props === null || Array.isArray(props))
@@ -206,27 +224,63 @@ function parseRequest(body: string): SendRequest {
   return {
     key,
     to,
+    provider,
     ...(props === undefined ? {} : { props: props as Record<string, unknown> }),
   };
 }
+
+type RendererFactory = typeof registryRenderer;
+
+/**
+ * The project's own `registryRenderer`. The studio's cannot render the project's templates: the
+ * dev server evaluates the project apart from the studio's imports, so a linked `sendwend` is two
+ * module instances, and a layout's `useEmailContext()` reads another React context than the one the
+ * studio's renderer provides. This module sits (in name only) beside the config, so its import
+ * resolves, and is inlined or left to Node, exactly as one in the project does.
+ */
+const rendererModule = (configPath: string): string =>
+  resolve(dirname(configPath), '__sendwend-test-send.mjs');
+
+export async function projectRenderer(
+  dev: ViteDevServer,
+  configPath: string
+): Promise<RendererFactory> {
+  const mod = await dev.ssrLoadModule(rendererModule(configPath));
+  return mod.registryRenderer as RendererFactory;
+}
+
+/** By name: the project's `sendwend` may be another instance, whose class is not this one's. */
+const isValidationError = (error: unknown): error is TemplateValidationError =>
+  error instanceof Error && error.name === 'TemplateValidationError' && 'issues' in error;
 
 /** Render and send one test copy. Throws TestSendError with what to fix. */
 export async function sendTestEmail(options: {
   config: unknown;
   request: SendRequest;
   env: Env;
+  /** The project's renderer (`projectRenderer`); the studio's own when absent, for tests. */
+  renderer?: RendererFactory;
   /** Only for tests: the transport a provider would get. */
   transport?: (provider: TestSendProvider, env: Env) => EmailTransport;
 }): Promise<TestSendResult> {
   const { config, request, env } = options;
   if (!isConfig(config)) throw new TestSendError(500, 'the project config did not load');
-  const provider = testSendProvider(env);
+  const { provider, wanted } = testSendStatus(env);
   if (provider === null) {
+    const reason =
+      wanted === undefined
+        ? 'no email provider is configured for test sends and SENDWEND_TEST_RELAY turns the react.email relay off'
+        : `SENDWEND_TEST_TRANSPORT is '${wanted}', which is not a configured provider`;
     throw new TestSendError(
       412,
-      'no email provider is configured for test sends and the react.email relay is off ' +
-        '(SENDWEND_TEST_RELAY): set RESEND_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, ' +
-        'or the AWS SES variables in .env or .dev.vars'
+      `${reason}: set RESEND_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, or the AWS SES variables in .env or .dev.vars`
+    );
+  }
+  /* `.env` changed since the page read it: above all, never hand an email to the relay unsaid. */
+  if (provider !== request.provider) {
+    throw new TestSendError(
+      409,
+      `the email provider is now ${provider}, not ${request.provider}: check it and send again`
     );
   }
   /* By id, as the page keys its registries (`byId` in server/project.ts) and the Worker renders. */
@@ -237,12 +291,15 @@ export async function sendTestEmail(options: {
   if (template === undefined) {
     throw new TestSendError(404, `no email template '${request.key}' is registered`);
   }
-  const render = registryRenderer({ [template.id]: template }, config.email);
+  const render = (options.renderer ?? registryRenderer)({ [template.id]: template }, config.email);
   let rendered: Awaited<ReturnType<typeof render>>;
   try {
-    rendered = await render(template.id, (request.props ?? { ...template.preview }) as never);
+    /* The placeholder id the preview has: a layout's preferences link renders in both. */
+    rendered = await render(template.id, (request.props ?? { ...template.preview }) as never, {
+      messageId: PREVIEW_MESSAGE_ID,
+    });
   } catch (error) {
-    if (error instanceof TemplateValidationError) {
+    if (isValidationError(error)) {
       throw new TestSendError(422, 'the props do not match the template', error.issues);
     }
     throw new TestSendError(
@@ -311,6 +368,11 @@ export function testSendPlugin(options: {
 
   return {
     name: 'sendwend-studio:test-send',
+    resolveId: (id) => (id === rendererModule(configPath) ? id : undefined),
+    load: (id) =>
+      id === rendererModule(configPath)
+        ? "export { registryRenderer } from 'sendwend/react-email';"
+        : undefined,
     configureServer(dev) {
       server = dev;
       dev.middlewares.use('/__studio/test-send', (req, res, next) => {
@@ -326,8 +388,7 @@ export function testSendPlugin(options: {
             sendJson(res, 405, { error: 'GET only' });
             return;
           }
-          const status: TestSendStatus = { provider: testSendProvider(readProjectEnv(envDirs)) };
-          sendJson(res, 200, status);
+          sendJson(res, 200, testSendStatus(readProjectEnv(envDirs)));
           return;
         }
         if (path !== '/email') {
@@ -354,6 +415,7 @@ export function testSendPlugin(options: {
               config: mod.default,
               request,
               env: readProjectEnv(envDirs),
+              renderer: await projectRenderer(dev, configPath),
             });
             dev.config.logger.info(
               `[sendwend] test email '${request.key}' sent to ${result.to} via ${result.provider}`

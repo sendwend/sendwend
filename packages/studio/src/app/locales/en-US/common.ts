@@ -388,6 +388,9 @@ export default {
       noProvider: 'No email provider, and the react.email relay is off',
       noProviderHint:
         'Add one to .env or .dev.vars beside workflow.config.ts; it is read on every send, no restart needed.',
+      wrongProvider: 'SENDWEND_TEST_TRANSPORT is “{{wanted}}”, which is not configured',
+      wrongProviderHint:
+        'Add that provider’s variables to .env or .dev.vars, name another (resend, cloudflare or ses), or remove it.',
       blocked: 'Fix the preview props first: a test send uses them as the preview does.',
       sent: 'Test email sent to {{to}} via {{provider}}',
     },

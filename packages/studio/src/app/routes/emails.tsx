@@ -190,6 +190,8 @@ function EmailView() {
   const previewProps = override?.id === id ? override.props : undefined;
   /* The editor's text that is not JSON, for this template: a test send waits for valid props. */
   const [invalidFor, setInvalidFor] = useState<string | undefined>();
+  /* As TemplatesPage drops its JSON error: coming back remounts the editor with valid text. */
+  if (invalidFor !== undefined && invalidFor !== id) setInvalidFor(undefined);
 
   /* Only email renders a document; every other channel's content is data. */
   const found = lookupTemplate(config, activeChannel, key);
@@ -215,7 +217,8 @@ function EmailView() {
         /* The display name of exactly this template: its channel's registry, not the first key match. */
         title={displayName(found?.entry.title, key)}
       >
-        {selected !== undefined && (
+        {/* Undefined, not false: the header hides its row on a phone only without children. */}
+        {selected === undefined ? undefined : (
           <TestSendButton
             /* Its state is this template's, not the last one's. */
             key={id}
