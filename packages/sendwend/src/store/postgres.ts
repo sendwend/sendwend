@@ -80,6 +80,9 @@ const UDT: Record<ColumnType, string> = {
 /** Epoch milliseconds → timestamptz, so the tables keep the database's native type. */
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 /** A timestamptz column as epoch milliseconds, the inverse of `TS`. */
+/** Users whose verdicts one `applySegmentVerdicts` transaction writes, under all their locks. */
+const VERDICT_BATCH_USERS = 250;
+
 const MS = (column: string) => `(extract(epoch FROM ${column}) * 1000)::double precision`;
 
 function asJson<T>(value: unknown): T {
@@ -426,11 +429,11 @@ export class PostgresJourneyStore implements JourneyStore {
         // NULL is distinct from both, so whatever SQL cannot decide goes to the evaluator. The
         // verdict (SQL's answer, NULL when it has none) is reported where no start is pending: the
         // sweep can then write the membership in bulk, a pending start needs the per-user path
-        return `SELECT ${segment}::text AS segment, s.matches AS verdict, s.member, s.pending
+        return `SELECT ${segment}::text AS segment, s.matches AS verdict, s.since, s.pending
           FROM (SELECT (${matches}) AS matches,
-            EXISTS (SELECT 1 FROM ${this.t.segmentMember} WHERE ${key}) AS member,
+            (SELECT ${MS('ts')} FROM ${this.t.segmentMember} WHERE ${key}) AS since,
             EXISTS (SELECT 1 FROM ${this.t.segmentStart} WHERE ${key}) AS pending) s
-          WHERE s.matches IS DISTINCT FROM s.member OR s.pending`;
+          WHERE s.matches IS DISTINCT FROM (s.since IS NOT NULL) OR s.pending`;
       });
       const boundWindow = bind(windowSize);
       const cursorFilter = cursor === undefined ? '' : ` AND user_id > ${bind(cursor)}::text`;
@@ -461,7 +464,7 @@ export class PostgresJourneyStore implements JourneyStore {
          matched AS (
            SELECT u.user_id, json_agg(c.segment) AS segments,
              coalesce(json_object_agg(c.segment, c.verdict) FILTER (WHERE NOT c.pending), '{}') AS verdicts,
-             coalesce(json_agg(c.segment) FILTER (WHERE NOT c.pending AND c.member), '[]') AS members
+             coalesce(json_object_agg(c.segment, c.since) FILTER (WHERE NOT c.pending AND c.since IS NOT NULL), '{}') AS members
            FROM u
            LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
            CROSS JOIN LATERAL (${branches.join('\n UNION ALL ')}) c
@@ -1460,15 +1463,38 @@ export class PostgresJourneyStore implements JourneyStore {
     verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },
     ts: number
   ): Promise<void> {
-    const { enter, leave } = verdicts;
-    if (enter.length === 0 && leave.length === 0) return;
-    const users = [...new Set([...enter, ...leave].map((v) => v.userId))].sort();
+    // Batches of users, each its own transaction: one page's 500 locks at once can fill the
+    // server's lock table, and hold ingest for those users for longer than a batch does
+    const users = [...new Set([...verdicts.enter, ...verdicts.leave].map((v) => v.userId))].sort();
+    for (let i = 0; i < users.length; i += VERDICT_BATCH_USERS) {
+      const batch = new Set(users.slice(i, i + VERDICT_BATCH_USERS));
+      await this.applyVerdictBatch(
+        [...batch],
+        verdicts.enter.filter((v) => batch.has(v.userId)),
+        verdicts.leave.filter((v) => batch.has(v.userId)),
+        ts
+      );
+    }
+  }
+
+  private async applyVerdictBatch(
+    users: readonly string[],
+    enter: readonly SegmentVerdict[],
+    leave: readonly SegmentVerdict[],
+    ts: number
+  ): Promise<void> {
     const rows = (list: readonly SegmentVerdict[]) =>
-      JSON.stringify(list.map(({ segment, userId }) => ({ segment, user_id: userId })));
+      JSON.stringify(
+        list.map(({ segment, userId, since }) => ({
+          segment,
+          user_id: userId,
+          since: since ?? null,
+        }))
+      );
     const set = (param: string) =>
-      `jsonb_to_recordset(${param}::text::jsonb) AS v(segment text, user_id text)`;
+      `jsonb_to_recordset(${param}::text::jsonb) AS v(segment text, user_id text, since double precision)`;
     await this.sql.transaction(async (tx) => {
-      // The per-user protocol (user-lock.ts) for every user of the page, in one statement: always
+      // The per-user protocol (user-lock.ts) for every user of the batch, in one statement: always
       // taken in the same order, so two of these cannot deadlock, and one-user writers hold only
       // their own. Locked before anything about them is read, as lockUser is.
       await beginReadCommitted(tx);
@@ -1488,14 +1514,15 @@ export class PostgresJourneyStore implements JourneyStore {
         );
       }
       if (leave.length > 0) {
-        await tx.query(
-          `DELETE FROM ${this.t.segmentStart} s USING ${set('$1')}
-           WHERE s.segment = v.segment AND s.user_id = v.user_id`,
-          [rows(leave)]
-        );
+        // Only the membership the verdict was about: one begun since (left and entered again
+        // meanwhile) is another qualification, and one that owes a start now is the per-user
+        // path's, which starts what is owed before anything is dropped
         await tx.query(
           `DELETE FROM ${this.t.segmentMember} m USING ${set('$1')}
-           WHERE m.segment = v.segment AND m.user_id = v.user_id`,
+           WHERE m.segment = v.segment AND m.user_id = v.user_id
+             AND (v.since IS NULL OR ${MS('m.ts')} = v.since)
+             AND NOT EXISTS (SELECT 1 FROM ${this.t.segmentStart} s
+               WHERE s.segment = m.segment AND s.user_id = m.user_id)`,
           [rows(leave)]
         );
       }

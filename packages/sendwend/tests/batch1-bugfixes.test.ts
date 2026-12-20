@@ -411,7 +411,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
         userId: 'device-only-user',
         segments: ['has_push'],
         verdicts: { has_push: true },
-        members: [],
+        members: {},
       },
     ]);
 

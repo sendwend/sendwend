@@ -267,8 +267,8 @@ describe('ingest', () => {
       await store.addSegmentMember('nobody', 'in', 1, []);
       expect(await list(store, { segments: [everyone, nobody] })).toEqual([
         // What SQL says, for the sweep to write without the evaluator: a leave and an entry
-        { userId: 'in', segments: ['nobody'], verdicts: { nobody: false }, members: ['nobody'] },
-        { userId: 'out', segments: ['everyone'], verdicts: { everyone: true }, members: [] },
+        { userId: 'in', segments: ['nobody'], verdicts: { nobody: false }, members: { nobody: 1 } },
+        { userId: 'out', segments: ['everyone'], verdicts: { everyone: true }, members: {} },
       ]);
     });
 
@@ -278,7 +278,7 @@ describe('ingest', () => {
       await store.addSegmentMember('everyone', 'u1', 1, ['welcome']);
       // No verdict where a start is pending: that entry goes through the per-user path
       expect(await list(store, {})).toEqual([
-        { userId: 'u1', segments: ['everyone'], verdicts: {}, members: [] },
+        { userId: 'u1', segments: ['everyone'], verdicts: {}, members: {} },
       ]);
       await store.completeSegmentStart('everyone', 'u1', 'welcome');
       expect(await list(store, {})).toEqual([]);
@@ -288,7 +288,12 @@ describe('ingest', () => {
       const { store } = setup();
       await store.addSegmentMember('nobody', 'gone', 1, []);
       expect(await list(store, { segments: [nobody] })).toEqual([
-        { userId: 'gone', segments: ['nobody'], verdicts: { nobody: false }, members: ['nobody'] },
+        {
+          userId: 'gone',
+          segments: ['nobody'],
+          verdicts: { nobody: false },
+          members: { nobody: 1 },
+        },
       ]);
     });
 

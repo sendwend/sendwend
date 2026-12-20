@@ -494,14 +494,19 @@ export interface SegmentCandidate {
    * compile conditions to SQL.
    */
   verdicts?: Record<string, boolean | null> | undefined;
-  /** Of the segments in `verdicts`, those the user is a member of now. */
-  members?: string[] | undefined;
+  /** Of the segments in `verdicts`, those the user is a member of now, each with since when (epoch ms). */
+  members?: Record<string, number> | undefined;
 }
 
 /** One membership the segment sweep settled without the evaluator (`applySegmentVerdicts`). */
 export interface SegmentVerdict {
   segment: string;
   userId: string;
+  /**
+   * A leave: since when the membership being left began, as `listSegmentCandidates` reported
+   * it. Only that membership is dropped, not one begun since.
+   */
+  since?: number | undefined;
 }
 
 export interface JourneyStore {
@@ -794,11 +799,12 @@ export interface JourneyStore {
   /** Drop the membership and any start it still owed. */
   removeSegmentMember(segment: string, userId: string): Promise<void>;
   /**
-   * A sweep page's memberships at once, in one transaction under every named user's lock:
+   * A sweep page's memberships at once, in transactions of up to 250 users under their locks:
    * `enter` as `addSegmentMember(segment, user, ts, [])` would (an entry that owes no start: the
-   * segment has no routed workflow or is being seeded), `leave` as `removeSegmentMember`. What a
-   * per-user call costs in round trips, this costs once a page. Optional: without it the sweep
-   * makes the per-user calls.
+   * segment has no routed workflow or is being seeded), `leave` as `removeSegmentMember` — except
+   * that a membership begun since `since`, or one owing a start by now, is left alone for the
+   * per-user path. What a per-user call costs in round trips, this costs once for a batch of
+   * users. Optional: without it the sweep makes the per-user calls.
    */
   applySegmentVerdicts?(
     verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },

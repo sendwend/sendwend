@@ -8,7 +8,7 @@ import { handleRequest } from '../src/host/http';
 import {
   LOST_INSTANCE_AFTER_MS,
   LOST_START_AFTER_MS,
-  SWEEP_CONCURRENCY,
+  SWEEP_BATCH,
   deployBundle,
   failLostInstances,
   failLostStarts,
@@ -1016,7 +1016,7 @@ describe('the sweep writes what it can settle a page at a time', () => {
   }
 
   /** A segment SQL cannot decide (a comparison across types), still being seeded. */
-  async function undecidedSegment() {
+  async function undecidedSegment(count = 120) {
     await database.pg.query(
       `INSERT INTO workflow.segment (id, condition, hash, seeding_since)
        VALUES ('score_text', $1::jsonb, 'h-score-text', now())`,
@@ -1027,7 +1027,7 @@ describe('the sweep writes what it can settle a page at a time', () => {
        SELECT 'u' || lpad(i::text, 4, '0'),
          jsonb_build_object('score', case when i % 3 = 0 then to_jsonb(i) else to_jsonb(i::text) end)
        FROM generate_series(0, $1 - 1) AS i`,
-      [120]
+      [count]
     );
   }
 
@@ -1070,14 +1070,15 @@ describe('the sweep writes what it can settle a page at a time', () => {
     await sweepSegments(env, paged.store);
     expect(await members('score_text')).toEqual(expected);
     expect(paged.calls.get('addSegmentMember') ?? 0).toBe(0);
-    // The profiles came in one read for the page, not one per user
+    // The profiles came in one read for each batch of users, not one per user
     expect(paged.calls.get('getProfile') ?? 0).toBe(0);
-    expect(paged.calls.get('getProfiles')).toBe(1);
+    expect(paged.calls.get('getProfiles')).toBeGreaterThan(0);
+    expect(paged.calls.get('getProfiles')).toBeLessThanOrEqual(Math.ceil(120 / SWEEP_BATCH));
   });
 
   test('past its deadline a page stops after the users in flight, and the pass resumes there', async () => {
     const { env, store } = setup();
-    await undecidedSegment();
+    await undecidedSegment(400);
     // The pass never cut, for reference
     await sweepSegmentsPaged(env, store, {});
     const all = await members('score_text');
@@ -1085,8 +1086,8 @@ describe('the sweep writes what it can settle a page at a time', () => {
 
     const cut = await sweepSegmentsPaged(env, store, { deadline: Date.now() - 1 });
     expect(cut.more).toBe(true);
-    expect(cut.evaluated).toBeGreaterThanOrEqual(SWEEP_CONCURRENCY);
-    expect(cut.evaluated).toBeLessThan(120);
+    expect(cut.evaluated).toBeGreaterThanOrEqual(SWEEP_BATCH);
+    expect(cut.evaluated).toBeLessThan(400);
     const upTo = cut.lastUserId ?? '';
     // Everyone up to where it stopped is settled; past it, only what SQL decided on its own
     expect((await members('score_text')).filter((id) => id <= upTo)).toEqual(
@@ -1098,7 +1099,7 @@ describe('the sweep writes what it can settle a page at a time', () => {
     expect(await members('score_text')).toEqual(all);
   });
 
-  test('a bulk entry is refused for an erased user, and a bulk leave drops what was owed', async () => {
+  test('a bulk entry is refused for an erased user', async () => {
     const { store } = setup();
     await store.mergeProfile('u1', {});
     await store.mergeProfile('u2', {});
@@ -1115,12 +1116,55 @@ describe('the sweep writes what it can settle a page at a time', () => {
     );
     expect(await store.isSegmentMember('s', 'u1')).toBe(true);
     expect(await store.isSegmentMember('s', 'u2')).toBe(false);
+  });
 
-    await store.addSegmentMember('t', 'u1', 1, ['welcome']);
-    await store.applySegmentVerdicts?.({ enter: [], leave: [{ segment: 't', userId: 'u1' }] }, 2);
-    expect(await store.isSegmentMember('t', 'u1')).toBe(false);
-    expect(await store.pendingSegmentStarts('t', 'u1')).toEqual([]);
-    expect(await store.isSegmentMember('s', 'u1')).toBe(true);
+  test('a bulk leave drops only the membership it saw, and never a start that is owed', async () => {
+    const { store } = setup();
+    await store.mergeProfile('u1', {});
+    await store.addSegmentMember('a', 'u1', 1, []);
+    await store.addSegmentMember('b', 'u1', 5, []);
+    await store.addSegmentMember('c', 'u1', 1, ['welcome']);
+    await store.applySegmentVerdicts?.(
+      {
+        enter: [],
+        leave: [
+          { segment: 'a', userId: 'u1', since: 1 },
+          // Left and entered again since the page was listed: another membership, kept
+          { segment: 'b', userId: 'u1', since: 1 },
+          // Owes a start now: the per-user path's, kept with its start
+          { segment: 'c', userId: 'u1', since: 1 },
+        ],
+      },
+      9
+    );
+    expect(await store.isSegmentMember('a', 'u1')).toBe(false);
+    expect(await store.isSegmentMember('b', 'u1')).toBe(true);
+    expect(await store.isSegmentMember('c', 'u1')).toBe(true);
+    expect(await store.pendingSegmentStarts('c', 'u1')).toEqual([
+      { workflow: 'welcome', since: 1 },
+    ]);
+  });
+
+  test('a bulk write that fails leaves the page to the per-user path, not stuck', async () => {
+    const { env, store: base } = setup();
+    await deployBundle(env, bundle(), base);
+    await profiles(40);
+    const failing = new Proxy(base, {
+      get(target, property, receiver) {
+        if (property === 'applySegmentVerdicts') {
+          return () => Promise.reject(new Error('lock timeout'));
+        }
+        return Reflect.get(target, property, receiver);
+      },
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const result = await sweepSegments(env, failing);
+      expect(result.finished).toBe(true);
+    } finally {
+      errors.mockRestore();
+    }
+    expect(await rows('segment_member', "segment = 'inactive_30d'")).toBe(40);
   });
 });
 
