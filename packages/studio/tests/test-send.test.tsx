@@ -94,7 +94,7 @@ describe('sendTestEmail', () => {
     const { sent, transport } = capture();
     const result = await sendTestEmail({
       config,
-      request: { key: 'greetingEmail', to: 'me@example.com' },
+      request: { key: 'greeting', to: 'me@example.com' },
       env,
       transport,
     });
@@ -114,7 +114,7 @@ describe('sendTestEmail', () => {
     expect(message.idempotencyKey).toMatch(/^studio-test:/);
   });
 
-  test('finds a template by its id too, with the page props and a subject of its own', async () => {
+  test('sends the page props and a subject of its own', async () => {
     const { sent, transport } = capture();
     const result = await sendTestEmail({
       config,
@@ -147,6 +147,10 @@ describe('sendTestEmail', () => {
       status: 412,
     });
     await expect(attempt({ key: 'nope', to: 'me@example.com' })).rejects.toMatchObject({
+      status: 404,
+    });
+    /* The registry's property name is not the template's name: the page sends ids. */
+    await expect(attempt({ key: 'greetingEmail', to: 'me@example.com' })).rejects.toMatchObject({
       status: 404,
     });
     const invalid = await attempt({

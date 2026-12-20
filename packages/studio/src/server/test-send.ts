@@ -13,7 +13,6 @@ import {
 } from 'sendwend/transports';
 import { type Plugin, type ViteDevServer, loadEnv } from 'vite';
 import { parseDevVars } from '../cloudflare-config';
-import { lookup } from '../utils/lookup';
 
 /**
  * Test send: one email template, rendered on the dev server exactly as the Worker renders it
@@ -185,13 +184,11 @@ export async function sendTestEmail(options: {
         'and CLOUDFLARE_API_TOKEN, or the AWS SES variables in .env or .dev.vars'
     );
   }
+  /* By id, as the page keys its registries (`byId` in server/project.ts) and the Worker renders. */
   const registry = (config.templates?.email ?? {}) as Record<string, unknown>;
-  const found = lookup(registry, request.key);
-  const template: EmailTemplate | undefined = isEmailTemplate(found)
-    ? found
-    : (Object.values(registry).find(
-        (entry): entry is EmailTemplate => isEmailTemplate(entry) && entry.id === request.key
-      ) ?? undefined);
+  const template = Object.values(registry).find(
+    (entry): entry is EmailTemplate => isEmailTemplate(entry) && entry.id === request.key
+  );
   if (template === undefined) {
     throw new TestSendError(404, `no email template '${request.key}' is registered`);
   }
