@@ -257,8 +257,6 @@ describe('ingest', () => {
     });
   });
 
-
-
   test('a failed entry is reclaimed, a live one is not', async () => {
     const { store } = setup();
     const entry = { workflow: 'welcome', userId: 'u1', hash: 'h' };
@@ -670,8 +668,6 @@ describe('erasure', () => {
     await store.subscribe('i1', 'u1', ['x'], 2);
     expect(await store.findWakeHandles('u1', 'x')).toEqual(['i1']);
   });
-
-
 
   test('a stored event reads back as it was written', async () => {
     const { store } = setup();

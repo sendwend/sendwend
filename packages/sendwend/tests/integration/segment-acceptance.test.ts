@@ -117,7 +117,10 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
       ingestEvent(env, twice, a),
       ingestEvent(env, twice, b),
     ]);
-    expect([first.stored, second.stored].sort((x, y) => Number(x) - Number(y))).toEqual([false, true]);
+    expect([first.stored, second.stored].sort((x, y) => Number(x) - Number(y))).toEqual([
+      false,
+      true,
+    ]);
     expect(await a.countEvents('u1', 'purchase', {})).toBe(1);
     // One purchase is not two: no entry yet
     expect(await members()).toEqual([]);

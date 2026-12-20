@@ -2,7 +2,6 @@ import { dateTimeMs } from '../date-time';
 import type { PushDevice } from '../engine/ports';
 import { type BundleIR, ConditionIR, ReentryIR, WorkflowIR } from '../ir';
 import { conditionToSql } from './condition-sql';
-import { SegmentEngine } from './segments';
 import { type ErasureState, UserErasedError } from './erasure';
 import { visitorIdOf, visitorSubject } from './identity';
 import type {
@@ -32,6 +31,7 @@ import type {
   VisitorMerge,
 } from './index';
 import { PostgresReporting } from './postgres-reporting';
+import { SegmentEngine } from './segments';
 import { type SqlClientLike, uuidv7 } from './sql';
 import {
   type ColumnType,

@@ -183,7 +183,13 @@ describe('sweep', () => {
   const DAY = 86_400_000;
   const t0 = Date.UTC(2026, 0, 1);
   const loggedIn = (userId: string) =>
-    database.store.insertEvent({ id: `login-${userId}`, userId, event: 'login', ts: t0, payload: { method: 'x' } });
+    database.store.insertEvent({
+      id: `login-${userId}`,
+      userId,
+      event: 'login',
+      ts: t0,
+      payload: { method: 'x' },
+    });
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(t0);

@@ -440,8 +440,6 @@ describe('nothing from a condition reaches the statement as text', () => {
     expect(rows.rows).toHaveLength(USERS.length - NO_PROFILE.length);
   }, 60_000);
 
-
-
   test('a count or a window that is not a number cannot enter the text or fail the statement', async () => {
     const count = '1) >= 0 OR (1';
     const hostile: ConditionIR[] = [

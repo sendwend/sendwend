@@ -270,8 +270,6 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
     expect(exec.rows[0]?.user_id).toBe('u1');
   });
 
-
-
   test('B2a: reporting lockMessage and recordUnsubscribe retry once when owner changes mid-transaction', async () => {
     const subject = visitorSubject('v1');
     await database.store.touchVisitor('v1', 1);
@@ -483,7 +481,6 @@ describe('B3: engine, SQL & schema index fixes', () => {
     expect(matchesWhere({}, { type: 'payload', path: 'constructor', op: 'exists' })).toBe(false);
     expect(matchesWhere({}, { type: 'payload', path: '__proto__', op: 'exists' })).toBe(false);
     expect(matchesWhere({ a: 1 }, { type: 'payload', path: 'a', op: 'eq', value: 1 })).toBe(true);
-
   });
 
   // Also ensure runJourney directly honors B3e without simulator wrapper

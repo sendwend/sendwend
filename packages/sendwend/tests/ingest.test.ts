@@ -844,8 +844,6 @@ describe('segment-entry triggers', () => {
   });
 });
 
-
-
 /* ------------------------- erasure against a late create ------------------------- */
 
 /**

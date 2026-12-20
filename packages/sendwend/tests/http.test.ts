@@ -231,7 +231,9 @@ describe('identify', () => {
       { workflow: 'vip_welcome', user_id: 'u3' },
     ]);
     expect(
-      await database.client.query("SELECT user_id FROM workflow.segment_member WHERE segment = 'vip'")
+      await database.client.query(
+        "SELECT user_id FROM workflow.segment_member WHERE segment = 'vip'"
+      )
     ).toEqual([{ user_id: 'u3' }]);
   });
 });

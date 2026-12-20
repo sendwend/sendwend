@@ -162,7 +162,10 @@ export const TABLES = {
         ts,
         'Set when a deploy brings the segment in new or with a changed condition, cleared once seeding has been through every known user. While set, whoever matches is recorded as a member without a journey being started: they were already in it, they did not enter.'
       ),
-      seedCursor: nullable(text, 'The last user id the seeding went past; the next batch starts after it.'),
+      seedCursor: nullable(
+        text,
+        'The last user id the seeding went past; the next batch starts after it.'
+      ),
     },
     primaryKey: ['id'],
   }),
@@ -275,7 +278,10 @@ export const TABLES = {
         type: 'timestamptz',
         doc: 'When the sweep tries the start (again): a little after the write that owed it, which tries first.',
       },
-      attempts: { type: 'integer', doc: 'Failed attempts so far; the retry delay doubles with each.' },
+      attempts: {
+        type: 'integer',
+        doc: 'Failed attempts so far; the retry delay doubles with each.',
+      },
     },
     primaryKey: ['occurrence', 'workflow'],
     indexes: [['userId'], ['nextAttemptAt'], ['segment', 'workflow']],
