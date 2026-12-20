@@ -67,6 +67,44 @@ describe('upgrading from 15.x', () => {
     expect(merged.merge?.from).toBe(visitor.subject);
   });
 
+  test("a signed-in visitor forgotten by their visitor id keeps their own tombstone, not the user's", async () => {
+    // 15.x let a visitor id be forgotten after sign-in: the erasure was the visitor's alone
+    await pg.exec(`
+      SET search_path TO workflow;
+      INSERT INTO visitor VALUES ('v3', 'u1', '2024-03-02', '2024-03-02'), ('v4', 'u1', '2024-03-03', '2024-03-03');
+      INSERT INTO erasure VALUES ('visitor:v3', '2024-03-04', '2024-03-04'), ('visitor:v4', '2024-03-05', NULL);
+      INSERT INTO event VALUES ('01890000-0000-7000-8000-000000000009','e9','visitor:v4','browse','2024-03-03','{}');
+      RESET search_path;`);
+
+    await pg.exec(UPGRADE);
+
+    const user = (await store.findSubject({ userId: 'u1' })) ?? '';
+    expect(await store.erasureState(user)).toBe('none');
+    expect(await store.getProfile(user)).toEqual({ name: 'Ada' });
+    for (const [visitorId, state] of [
+      ['v3', 'erased'],
+      ['v4', 'erasing'],
+    ] as const) {
+      const subject = (await store.findSubject({ visitorId })) ?? '';
+      expect(subject).not.toBe(user);
+      expect(await store.erasureState(subject)).toBe(state);
+    }
+    expect(await store.pendingErasures()).toEqual([await store.findSubject({ visitorId: 'v4' })]);
+  });
+
+  test('several visitors who signed in as a user known from nothing else', async () => {
+    await pg.exec(`
+      INSERT INTO workflow.visitor VALUES
+        ('v5', 'u9', '2024-05-01', '2024-05-01'), ('v6', 'u9', '2024-05-02', '2024-05-02');`);
+
+    await pg.exec(UPGRADE);
+
+    const user = await store.findSubject({ userId: 'u9' });
+    expect(user).toBeDefined();
+    expect(await store.findSubject({ visitorId: 'v5' })).toBe(user);
+    expect(await store.findSubject({ visitorId: 'v6' })).toBe(user);
+  });
+
   test('refuses while a journey is running, and changes nothing', async () => {
     await pg.exec(`UPDATE workflow.entry SET status = 'running' WHERE instance_id = 'i1'`);
 

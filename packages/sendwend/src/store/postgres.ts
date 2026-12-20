@@ -557,14 +557,16 @@ export class PostgresJourneyStore implements JourneyStore {
     );
     const hit = known.at(0);
     if (hit !== undefined) {
-      if (hit.kind === 'anonymous') {
-        // Heard from: what keeps an anonymous subject from the idle prune
-        await sql.query(
-          `UPDATE ${this.t.subject} SET seen_at = ${TS('$2')} WHERE id = $1 AND seen_at < ${TS('$2')}`,
-          [hit.subject, at]
-        );
-      }
-      return hit;
+      if (hit.kind !== 'anonymous') return hit;
+      // Heard from: what keeps an anonymous subject from the idle prune, which asks again under
+      // the subject's lock. Still there means it stays; gone means the prune took it between the
+      // read and here, and the id makes someone new below.
+      const touched = await sql.query(
+        `UPDATE ${this.t.subject} SET seen_at = GREATEST(seen_at, ${TS('$2')})
+         WHERE id = $1 AND kind = 'anonymous' RETURNING id`,
+        [hit.subject, at]
+      );
+      if (touched.length > 0) return hit;
     }
     // A second try sees the concurrent first use committed
     const found =
@@ -789,8 +791,10 @@ export class PostgresJourneyStore implements JourneyStore {
     // Kept, marked, so a write about it still on its way is refused rather than orphaned
     // (`SubjectMergedError`); `pruneAnonymous` drops it later
     await tx.query(
-      `UPDATE ${this.t.subject} SET kind = 'merged', seen_at = ${TS('$2')} WHERE id = $1`,
-      [from, at]
+      // Dated now, not by the batch's `at`: a late sign-in report must not leave a marker the
+      // prune takes at once
+      `UPDATE ${this.t.subject} SET kind = 'merged', seen_at = now() WHERE id = $1`,
+      [from]
     );
     return { from, dropped: droppedIds, events: events.map((row) => row.name), props };
   }
@@ -1422,6 +1426,8 @@ export class PostgresJourneyStore implements JourneyStore {
       [workflow, subject, entry.instanceId, occurrence, entry.hash, entry.ts, claimedAt]
     );
     if (inserted.length > 0) return 'entered';
+    // Refused: erased, or merged into a user since the caller resolved them
+    await this.refuseIfErased(sql, subject);
     throw new UserErasedError(subject);
   }
 
@@ -1457,6 +1463,7 @@ export class PostgresJourneyStore implements JourneyStore {
       ]
     );
     if (claimed.length > 0) return 'reclaimed';
+    await this.refuseIfErased(sql, entry.subject);
     throw new UserErasedError(entry.subject);
   }
 
@@ -1491,7 +1498,10 @@ export class PostgresJourneyStore implements JourneyStore {
       ]
     );
     // Refused between the claim and this: the throw rolls the claimed entry back with it
-    if (rows.length === 0) throw new UserErasedError(entry.subject);
+    if (rows.length === 0) {
+      await this.refuseIfErased(tx, entry.subject);
+      throw new UserErasedError(entry.subject);
+    }
   }
 
   async removeEntry(instanceId: string): Promise<void> {
