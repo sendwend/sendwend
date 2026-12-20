@@ -2,7 +2,6 @@ import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
 import {
   type EngineStep,
-  type FactSource,
   type JourneyContext,
   type OutboundMessage,
   type PushDevice,
@@ -22,7 +21,8 @@ import {
   trigger,
   workflow,
 } from '../src/index';
-import type { ConditionIR, NodeIR, ScalarIR, WorkflowIR } from '../src/ir';
+import type { NodeIR, WorkflowIR } from '../src/ir';
+import { MemoryFacts } from './memory-facts';
 
 const contract = defineContract({
   events: { login: z.looseObject({}) },
@@ -280,26 +280,7 @@ class DurableStep implements EngineStep {
   }
 }
 
-class Facts implements FactSource {
-  props: Record<string, ScalarIR> = {};
-  devices: PushDevice[] = [];
-  suppressed = new Set<string>();
-  async countEvents(): Promise<number> {
-    return 0;
-  }
-  async getProperty(path: string): Promise<ScalarIR | undefined> {
-    return this.props[path];
-  }
-  async getSegmentCondition(): Promise<ConditionIR | undefined> {
-    return undefined;
-  }
-  async listDevices(): Promise<PushDevice[]> {
-    return this.devices;
-  }
-  async isSuppressed(channel: string): Promise<boolean> {
-    return this.suppressed.has(channel);
-  }
-}
+class Facts extends MemoryFacts {}
 
 const phone: PushDevice = { token: 'tok-phone', platform: 'ios' };
 

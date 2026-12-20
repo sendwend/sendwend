@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { z } from 'zod';
-import { evaluateCondition } from '../src/engine/condition';
 import { runJourney } from '../src/engine/interpreter';
-import type { EngineStep, FactSource, JourneyContext, OutboundMessage } from '../src/engine/ports';
+import type { EngineStep, JourneyContext, OutboundMessage } from '../src/engine/ports';
 import { parseBatch } from '../src/host/batch';
 import { MAX_EVENT_PAYLOAD_BYTES, payloadSizeError } from '../src/host/ingest';
 import {
@@ -25,6 +24,7 @@ import {
   workflow,
 } from '../src/index';
 import type { ScalarIR } from '../src/ir';
+import { MemoryFacts } from './memory-facts';
 
 /**
  * `t.payload.<field>`: the payload of the event that started a journey, read anywhere in the
@@ -107,12 +107,8 @@ const step: EngineStep = {
   waitForWake: async () => 'timeout',
 };
 
-const facts: FactSource = {
-  countEvents: async () => 0,
-  getProperty: async (path) => (path === 'email' ? 'ada@example.com' : undefined),
-  getSegmentCondition: async () => undefined,
-  listDevices: async () => [],
-};
+const facts = new MemoryFacts('u1');
+facts.props = { email: 'ada@example.com' };
 
 function run(payload: Record<string, unknown> | undefined) {
   const sent: OutboundMessage[] = [];
@@ -288,8 +284,8 @@ describe('running', () => {
   test('outside a journey there is no trigger payload: evaluating the predicate is an error', async () => {
     const condition = recovery.toIR().flow[0];
     if (condition.type !== 'branch') throw new Error('expected the branch');
-    await expect(evaluateCondition(condition.cases[0].condition, facts, 0)).rejects.toThrow(
-      /only valid in the workflow their event triggers/
+    await expect(facts.holds(condition.cases[0].condition, { now: 0 })).rejects.toThrow(
+      /only valid in the journey its event starts/
     );
   });
 });

@@ -45,7 +45,8 @@ All tests live in `tests/` — `src/` ships, `tests/` never does.
    `examples/playground/src/marketing`; the fixtures mirror their shapes so the
    suite keeps exercising realistic trees, but they are independent copies.
 4. **Engine semantics are tested through ports** (`EngineStep`, `FactSource`,
-   …), never against a platform. Adapter-specific behaviour belongs to the
+   …), never against a platform. `tests/memory-facts.ts` keeps a user's facts
+   in memory and answers conditions in SQL on PGlite, as the store does. Adapter-specific behaviour belongs to the
    adapter's own future suite; `examples/cloudflare-demo` is a manual
    verification harness, not a test.
 5. **Every public API change lands with tests in the same commit** — functional

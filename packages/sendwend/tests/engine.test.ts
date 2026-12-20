@@ -6,13 +6,10 @@ import {
   type ActionInvocation,
   DEVICES_UPDATED_EVENT,
   type EngineStep,
-  type FactSource,
   type JourneyContext,
   type OutboundMessage,
   type PushDevice,
   RegistryActionInvoker,
-  evaluateCondition,
-  matchesWhere,
   profileUpdatedEvent,
   relevantEvents,
   runJourney,
@@ -46,6 +43,7 @@ import {
   u,
   winback,
 } from './fixtures';
+import { MemoryFacts } from './memory-facts';
 
 /* ------------------------------ in-memory ports ------------------------------ */
 
@@ -81,41 +79,14 @@ const SEGMENT_DEFS: Record<string, ConditionIR> = Object.fromEntries(
   compileBundle({ workflows: [], segments: allSegments }).segments.map((s) => [s.id, s.condition])
 );
 
-class FakeFacts implements FactSource {
-  events: { name: string; ts: number; payload?: Record<string, unknown> }[] = [];
-  props: Record<string, ScalarIR> = {};
-  devices: PushDevice[] = [];
-  /** Opt-outs as the store keeps them: `channel` for the whole channel, `channel:topic` for one topic. */
-  suppressed = new Set<string>();
-
-  async countEvents(
-    event: string,
-    opts?: { sinceMs?: number; untilMs?: number; where?: ConditionIR }
-  ): Promise<number> {
-    return this.events.filter(
-      (e) =>
-        e.name === event &&
-        (opts?.sinceMs === undefined || e.ts >= opts.sinceMs) &&
-        (opts?.untilMs === undefined || e.ts <= opts.untilMs) &&
-        (opts?.where === undefined || matchesWhere(e.payload ?? {}, opts.where))
-    ).length;
-  }
-  async getProperty(path: string): Promise<ScalarIR | undefined> {
-    return this.props[path];
-  }
-  async getSegmentCondition(name: string): Promise<ConditionIR | undefined> {
-    return SEGMENT_DEFS[name];
-  }
-  async listDevices(): Promise<PushDevice[]> {
-    return this.devices;
-  }
-  async isSuppressed(channel: string, topic?: string): Promise<boolean> {
-    return (
-      this.suppressed.has(channel) ||
-      (topic !== undefined && this.suppressed.has(`${channel}:${topic}`))
-    );
-  }
+/** The test user's facts, with the fixtures' segments deployed. */
+class FakeFacts extends MemoryFacts {
+  override definitions: ReadonlyMap<string, ConditionIR> = new Map(Object.entries(SEGMENT_DEFS));
 }
+
+/** A condition asked of the facts at `now`. */
+const evaluateCondition = (condition: ConditionIR, facts: FakeFacts, now: number) =>
+  facts.holds(condition, { now });
 
 function makeContext() {
   const step = new FakeStep();
@@ -225,13 +196,10 @@ describe('runJourney: reengagement (wait_until)', () => {
 
   test('wake with the condition met exits as reengaged', async () => {
     const { ctx, step, facts, sent } = makeContext();
-    step.wakeScript = ['event'];
     // first check false, post-wake check true: the login lands in between
-    let checks = 0;
-    facts.countEvents = async (event: string) => {
-      if (event !== 'login') return 0;
-      checks += 1;
-      return checks >= 2 ? 1 : 0;
+    step.waitForWake = async () => {
+      facts.events.push({ name: 'login', ts: Date.now() });
+      return 'event';
     };
 
     const outcome = await runJourney(ir, ctx);
@@ -1014,7 +982,12 @@ describe('performed anchoring', () => {
 });
 
 describe('payload where clauses', () => {
-  test('matchesWhere: nested paths, combinators, existence, comparisons', () => {
+  test('where: nested paths, combinators, existence, comparisons', async () => {
+    const matches = async (payload: Record<string, unknown>, where: ConditionIR) => {
+      const facts = new FakeFacts();
+      facts.events.push({ name: 'x', ts: 1, payload });
+      return evaluateCondition({ type: 'performed', event: 'x', where }, facts, 10);
+    };
     const where: ConditionIR = {
       type: 'and',
       conditions: [
@@ -1022,17 +995,17 @@ describe('payload where clauses', () => {
         { type: 'payload', path: 'tags.utm_source', op: 'eq', value: 'meta' },
       ],
     };
-    expect(matchesWhere({ platform: 'web', tags: { utm_source: 'meta' } }, where)).toBe(true);
-    expect(matchesWhere({ platform: 'ios', tags: { utm_source: 'meta' } }, where)).toBe(false);
-    expect(matchesWhere({ platform: 'web' }, where)).toBe(false);
+    expect(await matches({ platform: 'web', tags: { utm_source: 'meta' } }, where)).toBe(true);
+    expect(await matches({ platform: 'ios', tags: { utm_source: 'meta' } }, where)).toBe(false);
+    expect(await matches({ platform: 'web' }, where)).toBe(false);
 
-    expect(matchesWhere({}, { type: 'payload', path: 'tags', op: 'exists' })).toBe(false);
-    expect(matchesWhere({ tags: {} }, { type: 'payload', path: 'tags', op: 'exists' })).toBe(true);
+    expect(await matches({}, { type: 'payload', path: 'tags', op: 'exists' })).toBe(false);
+    expect(await matches({ tags: {} }, { type: 'payload', path: 'tags', op: 'exists' })).toBe(true);
     expect(
-      matchesWhere({ value: 50 }, { type: 'payload', path: 'value', op: 'gt', value: 30 })
+      await matches({ value: 50 }, { type: 'payload', path: 'value', op: 'gt', value: 30 })
     ).toBe(true);
     expect(
-      matchesWhere(
+      await matches(
         { platform: 'ios' },
         { type: 'not', condition: { type: 'payload', path: 'platform', op: 'eq', value: 'web' } }
       )
@@ -1442,37 +1415,28 @@ describe('segment cycles in hand-built IR', () => {
     active: { type: 'performed', event: 'login' },
   };
 
-  /** Records every definition read, so "bounded" can be asserted and not just assumed. */
   function trackingFacts() {
-    const lookups: string[] = [];
-    const facts: FactSource = {
-      countEvents: async () => 1,
-      getProperty: async () => undefined,
-      getSegmentCondition: async (name) => {
-        lookups.push(name);
-        return definitions[name];
-      },
-      listDevices: async () => [],
-    };
-    return { facts, lookups };
+    const facts = new FakeFacts();
+    facts.events.push({ name: 'login', ts: 0 });
+    facts.definitions = new Map(Object.entries(definitions));
+    return { facts };
   }
 
   const ref = (segment: string): ConditionIR => ({ type: 'segment', segment });
 
   test('a self-referencing segment reports the cycle instead of exhausting the stack', async () => {
-    const { facts, lookups } = trackingFacts();
+    const { facts } = trackingFacts();
 
     await expect(evaluateCondition(ref('loops'), facts, 0)).rejects.toThrow(
-      "segment 'loops' references itself: loops -> loops"
+      "Segment 'loops' refers to itself: loops -> loops"
     );
-    expect(lookups).toEqual(['loops']); // one read, not one per level of recursion
   });
 
   test('a cycle closed through a second segment is caught on the same path', async () => {
     const { facts } = trackingFacts();
 
     await expect(evaluateCondition(ref('ping'), facts, 0)).rejects.toThrow(
-      "segment 'ping' references itself: ping -> pong -> ping"
+      "Segment 'ping' refers to itself: ping -> pong -> ping"
     );
   });
 
@@ -1483,11 +1447,10 @@ describe('segment cycles in hand-built IR', () => {
     await expect(evaluateCondition(diamond, facts, 0)).resolves.toBe(true);
   });
 
-  test('relevantEvents expands each segment once, so a cycle terminates', async () => {
-    const { facts, lookups } = trackingFacts();
-
-    await expect(relevantEvents(ref('ping'), facts)).resolves.toEqual(['login']);
-    expect(lookups).toEqual(['ping', 'pong']);
+  test('relevantEvents expands a segment, and refuses a cycle', () => {
+    const segments = new Map(Object.entries(definitions));
+    expect(relevantEvents(ref('active'), segments)).toEqual(['login']);
+    expect(() => relevantEvents(ref('ping'), segments)).toThrow('refers to itself');
   });
 });
 
@@ -1593,7 +1556,7 @@ describe('push goes to devices', () => {
     expect(await evaluateCondition(condition, facts, Date.now())).toBe(false);
     facts.devices = [phone];
     expect(await evaluateCondition(condition, facts, Date.now())).toBe(true);
-    expect(await relevantEvents(condition, facts)).toEqual([DEVICES_UPDATED_EVENT]);
+    expect(relevantEvents(condition, facts.definitions)).toEqual([DEVICES_UPDATED_EVENT]);
   });
 
   test("reachable('email') is the recipient property being set", async () => {
@@ -1602,23 +1565,23 @@ describe('push goes to devices', () => {
     expect(await evaluateCondition(condition, facts, Date.now())).toBe(false);
     facts.props.email = 'ada@acme.test';
     expect(await evaluateCondition(condition, facts, Date.now())).toBe(true);
-    expect(await relevantEvents(condition, facts)).toEqual([profileUpdatedEvent('email')]);
+    expect(relevantEvents(condition, facts.definitions)).toEqual([profileUpdatedEvent('email')]);
   });
 
   test('relevantEvents scopes profile wake-ups to the property each predicate reads', async () => {
     const facts = new FakeFacts();
     const props = condIR(and(eq(u.subscription_plan, 'pro'), reachable('sms')));
-    expect(await relevantEvents(props, facts)).toEqual([
+    expect(relevantEvents(props, facts.definitions)).toEqual([
       profileUpdatedEvent('subscription_plan'),
       profileUpdatedEvent('phone'),
     ]);
     // A survey goes to the email address; in_app, slack and discord have no address to wait on
-    expect(await relevantEvents(condIR(reachable('survey')), facts)).toEqual([
+    expect(relevantEvents(condIR(reachable('survey')), facts.definitions)).toEqual([
       profileUpdatedEvent('email'),
     ]);
-    expect(await relevantEvents(condIR(reachable('in_app')), facts)).toEqual([]);
-    expect(await relevantEvents(condIR(reachable('slack')), facts)).toEqual([]);
-    expect(await relevantEvents(condIR(reachable('discord')), facts)).toEqual([]);
+    expect(relevantEvents(condIR(reachable('in_app')), facts.definitions)).toEqual([]);
+    expect(relevantEvents(condIR(reachable('slack')), facts.definitions)).toEqual([]);
+    expect(relevantEvents(condIR(reachable('discord')), facts.definitions)).toEqual([]);
   });
 });
 

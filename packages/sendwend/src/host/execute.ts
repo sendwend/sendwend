@@ -11,7 +11,7 @@ import type {
 } from '../engine/ports';
 import { scaleDurations } from '../engine/time-scale';
 import { type JourneyRuntimeOptions, resolveRuntime } from '../runtime';
-import { JourneyFactSource } from '../store/facts';
+import { storeFacts } from '../store/facts';
 import { type JourneyStore, instanceOwner } from '../store/index';
 import { readWithRetry } from './fresh-read';
 import { ingestEvent } from './ingest';
@@ -164,7 +164,7 @@ export async function executeJourney(
           : { event: input.params.trigger.event, ts: input.params.trigger.ts },
       triggerPayload: input.params.trigger.payload,
       step,
-      facts: new JourneyFactSource(store, userId, owner),
+      facts: storeFacts(store, owner),
       messages,
       events,
       actions: parts.actions,

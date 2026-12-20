@@ -1,7 +1,13 @@
+import { compileCondition } from '../condition/compile';
+import {
+  type HoldsQuestion,
+  NO_SEGMENTS,
+  holdsStatement,
+  mentionsSegment,
+} from '../condition/holds';
 import { dateTimeMs } from '../date-time';
 import type { PushDevice } from '../engine/ports';
 import { type BundleIR, ConditionIR, ReentryIR, WorkflowIR } from '../ir';
-import { conditionToSql } from './condition-sql';
 import { type ErasureState, UserErasedError } from './erasure';
 import { visitorIdOf, visitorSubject } from './identity';
 import type {
@@ -13,7 +19,6 @@ import type {
   EntryInput,
   EntryOutcome,
   EntryState,
-  EventCursor,
   EventInput,
   EventWindow,
   ExecutionRecord,
@@ -307,35 +312,6 @@ export class PostgresJourneyStore implements JourneyStore {
     return Number(rows.at(0)?.c ?? 0);
   }
 
-  async pageEventPayloads(
-    userId: string,
-    event: string,
-    window: EventWindow | undefined,
-    page: { limit: number; after?: EventCursor | undefined }
-  ): Promise<{ payloads: Record<string, unknown>[]; next?: EventCursor | undefined }> {
-    const { where, params } = this.eventWindow(userId, event, window);
-    let keyset = '';
-    if (page.after !== undefined) {
-      params.push(page.after.ts, page.after.id);
-      keyset = ` AND (ts, id) > ($${params.length - 1}::timestamptz, $${params.length}::uuid)`;
-    }
-    params.push(page.limit);
-    // `ts::text` is the cursor: Postgres renders and re-reads its own timestamp exactly, where
-    // a float of epoch milliseconds could land a hair off and repeat or skip a row
-    const rows = await this.sql.query<{ payload: unknown; ts: string; id: string }>(
-      `SELECT payload, ts::text AS ts, id::text AS id FROM ${this.t.event}
-       WHERE ${where}${keyset} ORDER BY ts, id LIMIT $${params.length}`,
-      params
-    );
-    const last = rows.at(-1);
-    return {
-      payloads: rows.map((row) => asJson<Record<string, unknown>>(row.payload)),
-      ...(last !== undefined && rows.length === page.limit
-        ? { next: { ts: last.ts, id: last.id } }
-        : {}),
-    };
-  }
-
   async getProfile(userId: string): Promise<ProfileProps | undefined> {
     const rows = await this.sql.query<{ props: unknown }>(
       `SELECT props FROM ${this.t.profile} WHERE user_id = $1`,
@@ -388,10 +364,7 @@ export class PostgresJourneyStore implements JourneyStore {
     limit: number;
   }): Promise<DateCandidate[]> {
     if (page.limit <= 0) return [];
-    const segments =
-      page.filter === undefined
-        ? undefined
-        : new Map((await this.listSegments()).map((s) => [s.id, s.condition]));
+    const segments = mentionsSegment(page.filter) ? await this.segments.definitions() : NO_SEGMENTS;
     const windowSize = Math.max(page.limit * 10, 5_000);
     const visitorPrefix = `${visitorSubject('')}%`;
     const notVisitor = `user_id NOT LIKE '${visitorPrefix}'`;
@@ -404,17 +377,20 @@ export class PostgresJourneyStore implements JourneyStore {
         params.push(value);
         return `$${params.length}`;
       };
+      const clock = bind(page.now);
       const matches =
-        page.filter === undefined || segments === undefined
+        page.filter === undefined
           ? 'TRUE'
-          : conditionToSql(page.filter, {
+          : compileCondition(page.filter, {
               tables: this.t,
-              user: 'u.user_id',
+              subjectColumn: 'user_id',
+              subject: 'u.user_id',
+              userId: 'u.user_id',
               props: 'p.props',
-              nowMs: page.now,
+              now: 'c.now',
               segments,
               bind,
-            });
+            }).predicate;
       const boundWindow = bind(windowSize);
       const cursorFilter = cursor === undefined ? '' : ` AND user_id > ${bind(cursor)}::text`;
       const remaining = bind(page.limit - results.length);
@@ -439,12 +415,11 @@ export class PostgresJourneyStore implements JourneyStore {
            LIMIT ${boundWindow}::int
          ),
          matched AS (
-           SELECT u.user_id, m.matches IS TRUE AS certain
+           SELECT u.user_id
            FROM u
+           CROSS JOIN (SELECT to_timestamp(${clock}::double precision / 1000) AS now) c
            LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
-           CROSS JOIN LATERAL (SELECT (${matches}) AS matches) m
-           -- NULL is what SQL cannot decide: the evaluator takes it
-           WHERE m.matches IS NOT FALSE
+           WHERE ${matches}
            ORDER BY u.user_id
            LIMIT ${remaining}::int
          )
@@ -452,7 +427,7 @@ export class PostgresJourneyStore implements JourneyStore {
            (SELECT count(*)::int FROM u) AS scanned,
            (SELECT user_id FROM u ORDER BY user_id DESC LIMIT 1) AS last_scanned,
            coalesce(
-             (SELECT json_agg(json_build_object('userId', user_id, 'certain', certain) ORDER BY user_id) FROM matched),
+             (SELECT json_agg(json_build_object('userId', user_id) ORDER BY user_id) FROM matched),
              '[]'::json
            ) AS rows`,
         params
@@ -916,23 +891,14 @@ export class PostgresJourneyStore implements JourneyStore {
     return rows[0] === undefined ? undefined : deviceOwner(rows[0]);
   }
 
-  async listSegments(): Promise<{ id: string; condition: ConditionIR }[]> {
-    const rows = await this.sql.query<{ id: string; condition: unknown }>(
-      `SELECT id, condition FROM ${this.t.segment} ORDER BY id`
-    );
-    return rows.map((row) => ({
-      id: row.id,
-      condition: ConditionIR.parse(asJson(row.condition)),
-    }));
-  }
-
-  async getSegmentCondition(id: string): Promise<ConditionIR | undefined> {
-    const rows = await this.sql.query<{ condition: unknown }>(
-      `SELECT condition FROM ${this.t.segment} WHERE id = $1`,
-      [id]
-    );
-    const row = rows.at(0);
-    return row === undefined ? undefined : ConditionIR.parse(asJson(row.condition));
+  async conditionHolds(question: HoldsQuestion): Promise<boolean> {
+    // The deployed segments are read only for a condition that names one
+    const segments = mentionsSegment(question.condition)
+      ? await this.segments.definitions()
+      : NO_SEGMENTS;
+    const { text, params } = holdsStatement(question, this.t, segments);
+    const rows = await this.sql.query<{ holds: boolean }>(text, params);
+    return rows.at(0)?.holds ?? false;
   }
 
   async findTriggers(event: string): Promise<TriggerRoute[]> {

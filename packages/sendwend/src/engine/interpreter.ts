@@ -1,11 +1,7 @@
+import type { JourneyBounds } from '../condition/compile';
 import type { ConditionIR, NodeIR, PropValueIR, ScalarIR, WorkflowIR } from '../ir';
 import { hashToBucket } from './bucket';
-import {
-  type EvaluateOptions,
-  evaluateCondition,
-  payloadScalar,
-  relevantEvents,
-} from './condition';
+import { payloadScalar, relevantEvents } from './condition';
 import type {
   JourneyContext,
   JourneyOutcome,
@@ -104,7 +100,7 @@ async function goalReached(
   if (goal === undefined) return null;
   const deadline = goalDeadline(ir, ctx);
   const met = await holds(goal.condition, ctx, now, {
-    anchorMs: ctx.enteredAtMs,
+    sinceMs: ctx.enteredAtMs,
     // The trigger's own occurrence sits exactly on the anchor: it entered, it did not convert
     ...(ctx.trigger === undefined
       ? {}
@@ -672,7 +668,7 @@ async function waitUntil(
     async () => Date.now() + node.timeout.ms
   );
   const events = await ctx.step.do(`${node.id}:events`, async () =>
-    relevantEvents(node.condition, ctx.facts)
+    relevantEvents(node.condition, await ctx.facts.segments())
   );
   // Anchor at the moment the wait began (deadline is checkpointed, so this is
   // replay-stable): `performed` inside the condition only counts events that
@@ -684,7 +680,7 @@ async function waitUntil(
     ctx.trigger === undefined ? undefined : { event: ctx.trigger.event, ms: ctx.trigger.ts };
   const met = await waitLoop(node.id, ctx, deadline, events, async (now) =>
     (await holds(node.condition, ctx, now, {
-      anchorMs,
+      sinceMs: anchorMs,
       untilMs: deadline,
       ...(after === undefined ? {} : { after }),
     }))
@@ -711,12 +707,15 @@ async function awaitTail(ir: WorkflowIR, ctx: JourneyContext): Promise<FlowSigna
   const open = await ctx.step.do('goal:open', async () => deadline > Date.now());
   if (!open) return null;
   const exitWhen = ir.exitWhen;
-  const events = await ctx.step.do('goal:events', async () => [
-    ...new Set([
-      ...(await relevantEvents(goal.condition, ctx.facts)),
-      ...(exitWhen === undefined ? [] : await relevantEvents(exitWhen, ctx.facts)),
-    ]),
-  ]);
+  const events = await ctx.step.do('goal:events', async () => {
+    const segments = await ctx.facts.segments();
+    return [
+      ...new Set([
+        ...relevantEvents(goal.condition, segments),
+        ...(exitWhen === undefined ? [] : relevantEvents(exitWhen, segments)),
+      ]),
+    ];
+  });
   const hit = await waitLoop('goal', ctx, deadline, events, async (now) => {
     const reached = await goalReached(ir, ctx, now);
     if (reached !== null) return { kind: 'goal' as const, at: reached.at };
@@ -809,10 +808,11 @@ function holds(
   condition: ConditionIR,
   ctx: JourneyContext,
   nowMs: number,
-  opts?: EvaluateOptions
+  bounds?: JourneyBounds
 ): Promise<boolean> {
-  return evaluateCondition(condition, ctx.facts, nowMs, {
-    ...opts,
+  return ctx.facts.holds(condition, {
+    ...bounds,
+    now: nowMs,
     triggerPayload: ctx.triggerPayload ?? {},
   });
 }

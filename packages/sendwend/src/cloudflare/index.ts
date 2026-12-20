@@ -91,7 +91,6 @@ export { cloudflareQueue } from '@sendwend/core/client';
 export type { JourneyQueueBinding, QueueSend } from '@sendwend/core/client';
 // The data plane lives in ../store; re-exported here so a Cloudflare host imports one path.
 export {
-  JourneyFactSource,
   PostgresJourneyStore,
   PostgresReporting,
   SchemaMismatchError,
