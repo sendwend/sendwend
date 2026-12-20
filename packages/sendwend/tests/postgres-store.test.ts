@@ -266,8 +266,21 @@ describe('ingest', () => {
       await store.addSegmentMember('everyone', 'in', 1, []);
       await store.addSegmentMember('nobody', 'in', 1, []);
       expect(await list(store, { segments: [everyone, nobody] })).toEqual([
-        { userId: 'in', segments: ['nobody'] },
-        { userId: 'out', segments: ['everyone'] },
+        // What SQL says, for the sweep to write without the evaluator: a leave and an entry
+        {
+          userId: 'in',
+          segments: ['nobody'],
+          verdicts: { nobody: false },
+          members: { nobody: 1 },
+          stamp: expect.any(String),
+        },
+        {
+          userId: 'out',
+          segments: ['everyone'],
+          verdicts: { everyone: true },
+          members: {},
+          stamp: expect.any(String),
+        },
       ]);
     });
 
@@ -275,7 +288,16 @@ describe('ingest', () => {
       const { store } = setup();
       await store.mergeProfile('u1', {});
       await store.addSegmentMember('everyone', 'u1', 1, ['welcome']);
-      expect(await list(store, {})).toEqual([{ userId: 'u1', segments: ['everyone'] }]);
+      // No verdict where a start is pending: that entry goes through the per-user path
+      expect(await list(store, {})).toEqual([
+        {
+          userId: 'u1',
+          segments: ['everyone'],
+          verdicts: {},
+          members: {},
+          stamp: expect.any(String),
+        },
+      ]);
       await store.completeSegmentStart('everyone', 'u1', 'welcome');
       expect(await list(store, {})).toEqual([]);
     });
@@ -284,7 +306,13 @@ describe('ingest', () => {
       const { store } = setup();
       await store.addSegmentMember('nobody', 'gone', 1, []);
       expect(await list(store, { segments: [nobody] })).toEqual([
-        { userId: 'gone', segments: ['nobody'] },
+        {
+          userId: 'gone',
+          segments: ['nobody'],
+          verdicts: { nobody: false },
+          members: { nobody: 1 },
+          stamp: expect.any(String),
+        },
       ]);
     });
 

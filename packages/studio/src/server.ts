@@ -165,28 +165,37 @@ export interface BuiltinStatsOptions {
   connectionString: string;
   environment?: string;
   timeZone?: string;
+  /** Keep the connections open between pages (`postgresStats`' `keepWarm`); off by default. */
+  keepWarm?: boolean;
 }
 
 /** Resolve built-in Postgres stats from `--database-url`, `STATS_DATABASE_URL`, or `--cf-config`. */
 export async function resolveBuiltinStats(
   cwd: string,
-  options: Pick<StartOptions, 'databaseUrl' | 'cloudflareConfig' | 'environment' | 'timeZone'>,
+  options: Pick<
+    StartOptions,
+    'databaseUrl' | 'cloudflareConfig' | 'environment' | 'timeZone' | 'keepWarm'
+  >,
   env: Record<string, string | undefined> = process.env
 ): Promise<BuiltinStatsOptions | undefined> {
-  const tz = options.timeZone === undefined ? {} : { timeZone: options.timeZone };
+  const warm = options.keepWarm === true || env.STATS_KEEP_WARM === '1';
+  const extra = {
+    ...(options.timeZone === undefined ? {} : { timeZone: options.timeZone }),
+    ...(warm ? { keepWarm: true } : {}),
+  };
   // Blank is an unset variable in the shell, not a database
   if (options.databaseUrl !== undefined && options.databaseUrl.trim().length > 0) {
     return {
       connectionString: options.databaseUrl,
       environment: options.environment ?? 'production',
-      ...tz,
+      ...extra,
     };
   }
   if (env.STATS_DATABASE_URL !== undefined && env.STATS_DATABASE_URL.trim().length > 0) {
     return {
       connectionString: env.STATS_DATABASE_URL,
       environment: options.environment ?? 'production',
-      ...tz,
+      ...extra,
     };
   }
   if (options.cloudflareConfig !== undefined) {
@@ -205,7 +214,7 @@ export async function resolveBuiltinStats(
     return {
       connectionString: hyperdriveDevConnectionString,
       environment,
-      ...tz,
+      ...extra,
     };
   }
   return undefined;
@@ -234,6 +243,7 @@ export function projectPlugin(
       connectionString: builtinStats.connectionString,
       ...(builtinStats.environment === undefined ? {} : { environment: builtinStats.environment }),
       ...(builtinStats.timeZone === undefined ? {} : { timeZone: builtinStats.timeZone }),
+      keepWarm: builtinStats.keepWarm === true,
     }) as Partial<Record<StatsMethod, (...args: unknown[]) => unknown>>;
   };
 
@@ -667,6 +677,8 @@ export interface StartOptions {
   environment?: string;
   /** IANA time zone for built-in stats day bucketing. */
   timeZone?: string;
+  /** Keep built-in stats' connections open and touched while the Studio runs (`--keep-warm`). */
+  keepWarm?: boolean;
   port?: number;
   open?: boolean;
 }

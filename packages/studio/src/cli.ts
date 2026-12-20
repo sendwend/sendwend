@@ -5,7 +5,7 @@ import { startStudio } from './server';
 /**
  * `sendwend`: the command `@sendwend/studio` installs, run in a project that has the package.
  *
- *   sendwend dev [--cf-config ./cloudflare.config.ts] [--database-url $DATABASE_URL]
+ *   sendwend dev [--cf-config ./cloudflare.config.ts] [--database-url $DATABASE_URL] [--keep-warm]
  *   sendwend generate --out ../../packages/db/src/schema/workflow.ts [--check]
  *   sendwend plan --database-url $DATABASE_URL
  *   sendwend check-env [--env ./src/env.ts] [--cf-config ./cloudflare.config.ts] [--local]
@@ -27,6 +27,7 @@ interface Args {
   local: boolean;
   check: boolean;
   open: boolean;
+  keepWarm: boolean;
   help: boolean;
 }
 
@@ -35,11 +36,12 @@ const WRANGLER_REMOVED =
   '(`npx cf migrate` writes cloudflare.config.ts), then pass --cf-config ./cloudflare.config.ts.';
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { local: false, open: false, check: false, help: false };
+  const args: Args = { local: false, open: false, check: false, keepWarm: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') args.help = true;
     else if (arg === '--open') args.open = true;
+    else if (arg === '--keep-warm') args.keepWarm = true;
     else if (arg === '--check') args.check = true;
     else if (arg === '--local') args.local = true;
     else if (arg === '--out' || arg === '-o') args.out = argv[++i];
@@ -82,6 +84,9 @@ const HELP = `
     -e, --env <val>        dev: runtime mode for stats timeScale; check-env: path to Zod envSchema
         --tz <iana>        dev: IANA time zone for built-in stats day buckets
         --open             dev: open the browser on start
+        --keep-warm        dev: keep built-in stats' database connections open (also
+                           $STATS_KEEP_WARM=1): faster pages on a far database, but an
+                           idle serverless database never suspends
     -c, --config <path>    Project file (default ./workflow.config.ts)
     -o, --out <file>       generate: where the drizzle schema file goes
         --check            generate: fail when the file is out of date, write nothing
@@ -226,6 +231,7 @@ async function main(): Promise<void> {
       ...(args.cloudflareConfig !== undefined ? { cloudflareConfig: args.cloudflareConfig } : {}),
       ...(args.env !== undefined ? { environment: args.env } : {}),
       ...(args.tz !== undefined ? { timeZone: args.tz } : {}),
+      ...(args.keepWarm ? { keepWarm: true } : {}),
       open: args.open,
     });
     const address = server.resolvedUrls?.local[0] ?? `http://localhost:${args.port ?? 4321}`;

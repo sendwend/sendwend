@@ -38,6 +38,9 @@ const PROFILES: Record<string, Record<string, unknown>> = {
   bool_score: { score: true, plan: 'é' },
   nested: { score: { value: 5 }, plan: ['pro'], email: { to: 'x' } },
   json_null: { score: null, plan: null, email: null },
+  // Code point and UTF-16 order part between an astral character and U+E000 to U+FFFF
+  astral: { plan: '\u{1F600}', email: 'a\u{1F600}' },
+  bmp_high: { plan: '\uFF21', email: 'a\uFF21' },
   empty: {},
 };
 /** Users with events or devices only, and a profile-less one for the left join. */
@@ -161,7 +164,22 @@ const payload = (
 ): ConditionIR => ({ type: 'payload', path, op, ...extra });
 
 const OPS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'contains', 'not_contains'] as const;
-const VALUES: ScalarIR[] = [5, 0, 0.1, -1, '5', 'abc', '', 'pro', 'é', true, false];
+const VALUES: ScalarIR[] = [
+  5,
+  0,
+  0.1,
+  -1,
+  '5',
+  'abc',
+  '',
+  'pro',
+  'é',
+  '\uFF21',
+  '\u{1F600}',
+  'a\uFF21',
+  true,
+  false,
+];
 const LISTS: ScalarIR[][] = [
   [],
   [5],

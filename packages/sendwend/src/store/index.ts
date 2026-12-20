@@ -486,6 +486,46 @@ export interface DateCandidate {
 export interface SegmentCandidate {
   userId: string;
   segments: string[];
+  /**
+   * For each named segment with no start pending, what SQL says of the condition: `true` or
+   * `false` where it decided — the membership differs from it, that being why the segment is
+   * named, so `true` is an entry and `false` a leave — and `null` where only the evaluator can.
+   * A segment with a start pending is left out, and the whole field by a store that does not
+   * compile conditions to SQL.
+   */
+  verdicts?: Record<string, boolean | null> | undefined;
+  /** Of the segments in `verdicts`, those the user is a member of now, each with since when (epoch ms). */
+  members?: Record<string, number> | undefined;
+  /**
+   * What the user's facts were when the page was listed — their profile, events, opt-outs and
+   * devices — as an opaque value that changes whenever any of them does. A bulk write carries it
+   * back (`SegmentVerdict.stamp`) and is only made while it still holds.
+   */
+  stamp?: string | undefined;
+}
+
+/** One membership the segment sweep settled without the evaluator (`applySegmentVerdicts`). */
+export interface SegmentVerdict {
+  segment: string;
+  userId: string;
+  /**
+   * A leave: since when the membership being left began, as `listSegmentCandidates` reported
+   * it. Only that membership is dropped, not one begun since.
+   */
+  since?: number | undefined;
+  /**
+   * The stamp of the facts the verdict was reached on — `SegmentCandidate.stamp` for one SQL
+   * reached in the listing, `ProfileSnapshot.stamp` for one the evaluator reached on a snapshot —
+   * written only while it holds.
+   */
+  stamp?: string | undefined;
+}
+
+/** A user's profile as `getProfiles` read it, with the stamp of their facts in the same read. */
+export interface ProfileSnapshot {
+  props: ProfileProps | undefined;
+  /** As `SegmentCandidate.stamp`, of the facts at the moment `props` was read. */
+  stamp: string;
 }
 
 export interface JourneyStore {
@@ -628,6 +668,13 @@ export interface JourneyStore {
 
   /* --------------------------------- profiles -------------------------------- */
   getProfile(userId: string): Promise<ProfileProps | undefined>;
+  /**
+   * Several users' profiles in one read, each with the stamp of their facts read in the same
+   * statement, so a verdict the evaluator reaches on that profile can name the exact facts it
+   * rested on (`SegmentVerdict.stamp`). Every user asked for is in the map, `props` undefined for
+   * one with no profile. Optional: the sweep evaluates user by user without it.
+   */
+  getProfiles?(userIds: readonly string[]): Promise<Map<string, ProfileSnapshot>>;
   /**
    * Merge-patch `props` into the stored profile (a null removes the property) and return the
    * result, atomically: two concurrent identifies cannot lose each other's keys. `at` is when the
@@ -775,6 +822,20 @@ export interface JourneyStore {
   completeSegmentStart(segment: string, userId: string, workflow: string): Promise<void>;
   /** Drop the membership and any start it still owed. */
   removeSegmentMember(segment: string, userId: string): Promise<void>;
+  /**
+   * A sweep page's memberships at once, in transactions of up to 250 users under their locks:
+   * `enter` as `addSegmentMember(segment, user, ts, [])` would (an entry that owes no start: the
+   * segment has no routed workflow or is being seeded), `leave` as `removeSegmentMember` — except
+   * that a membership begun since `since`, or one owing a start by now, is left alone for the
+   * per-user path. A verdict whose `stamp` no longer holds (the user's facts changed since it was
+   * reached) is not written either: those come back, for the caller to decide again. What a
+   * per-user call costs in round trips, this costs once for a batch of users. Optional: without
+   * it the sweep makes the per-user calls.
+   */
+  applySegmentVerdicts?(
+    verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },
+    ts: number
+  ): Promise<SegmentVerdict[]>;
 
   /* ------------------------------- entry ledger ------------------------------- */
   /**

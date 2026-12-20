@@ -406,7 +406,15 @@ describe('B3: engine, SQL & schema index fixes', () => {
       now: 200,
       limit: 10,
     });
-    expect(segCandidates).toEqual([{ userId: 'device-only-user', segments: ['has_push'] }]);
+    expect(segCandidates).toEqual([
+      {
+        userId: 'device-only-user',
+        segments: ['has_push'],
+        verdicts: { has_push: true },
+        members: {},
+        stamp: expect.any(String),
+      },
+    ]);
 
     const dateCandidates = await database.store.listDateCandidates({
       filter: { type: 'reachable', channel: 'push' },

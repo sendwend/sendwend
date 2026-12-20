@@ -22,11 +22,13 @@ import type {
   JourneyReporting,
   JourneyStore,
   ProfileProps,
+  ProfileSnapshot,
   RunningInstance,
   RunningPin,
   SeedingSegment,
   SegmentCandidate,
   SegmentTriggerRoute,
+  SegmentVerdict,
   SuppressionChanges,
   SweepPass,
   TriggerRoute,
@@ -79,6 +81,9 @@ const UDT: Record<ColumnType, string> = {
 /** Epoch milliseconds → timestamptz, so the tables keep the database's native type. */
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 /** A timestamptz column as epoch milliseconds, the inverse of `TS`. */
+/** Users whose verdicts one `applySegmentVerdicts` transaction writes, under all their locks. */
+const VERDICT_BATCH_USERS = 250;
+
 const MS = (column: string) => `(extract(epoch FROM ${column}) * 1000)::double precision`;
 
 function asJson<T>(value: unknown): T {
@@ -345,6 +350,26 @@ export class PostgresJourneyStore implements JourneyStore {
     return row === undefined ? undefined : asJson<ProfileProps>(row.props);
   }
 
+  async getProfiles(userIds: readonly string[]): Promise<Map<string, ProfileSnapshot>> {
+    if (userIds.length === 0) return new Map();
+    // One statement, one snapshot: the stamp is of the very facts the props were read with
+    const rows = await this.sql.query<{ user_id: string; props: unknown; stamp: string }>(
+      `SELECT u.user_id, p.props, ${this.factStamp('u.user_id')} AS stamp
+       FROM (SELECT DISTINCT jsonb_array_elements_text($1::text::jsonb) AS user_id) u
+       LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id`,
+      [JSON.stringify(userIds)]
+    );
+    return new Map(
+      rows.map((row) => [
+        row.user_id,
+        {
+          props: row.props === null ? undefined : asJson<ProfileProps>(row.props),
+          stamp: row.stamp,
+        },
+      ])
+    );
+  }
+
   async mergeProfile(
     userId: string,
     props: ProfileProps,
@@ -412,10 +437,14 @@ export class PostgresJourneyStore implements JourneyStore {
           bind,
         });
         const key = `segment = ${segment}::text AND user_id = u.user_id`;
-        // NULL is distinct from both, so whatever SQL cannot decide goes to the evaluator
-        return `SELECT ${segment}::text AS segment
-          WHERE (${matches}) IS DISTINCT FROM EXISTS (SELECT 1 FROM ${this.t.segmentMember} WHERE ${key})
-             OR EXISTS (SELECT 1 FROM ${this.t.segmentStart} WHERE ${key})`;
+        // NULL is distinct from both, so whatever SQL cannot decide goes to the evaluator. The
+        // verdict (SQL's answer, NULL when it has none) is reported where no start is pending: the
+        // sweep can then write the membership in bulk, a pending start needs the per-user path
+        return `SELECT ${segment}::text AS segment, s.matches AS verdict, s.since, s.pending
+          FROM (SELECT (${matches}) AS matches,
+            (SELECT ${MS('ts')} FROM ${this.t.segmentMember} WHERE ${key}) AS since,
+            EXISTS (SELECT 1 FROM ${this.t.segmentStart} WHERE ${key}) AS pending) s
+          WHERE s.matches IS DISTINCT FROM (s.since IS NOT NULL) OR s.pending`;
       });
       const boundWindow = bind(windowSize);
       const cursorFilter = cursor === undefined ? '' : ` AND user_id > ${bind(cursor)}::text`;
@@ -444,7 +473,10 @@ export class PostgresJourneyStore implements JourneyStore {
            LIMIT ${boundWindow}::int
          ),
          matched AS (
-           SELECT u.user_id, json_agg(c.segment) AS segments
+           SELECT u.user_id, json_agg(c.segment) AS segments,
+             coalesce(json_object_agg(c.segment, c.verdict) FILTER (WHERE NOT c.pending), '{}') AS verdicts,
+             coalesce(json_object_agg(c.segment, c.since) FILTER (WHERE NOT c.pending AND c.since IS NOT NULL), '{}') AS members,
+             ${this.factStamp('u.user_id')} AS stamp
            FROM u
            LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
            CROSS JOIN LATERAL (${branches.join('\n UNION ALL ')}) c
@@ -456,7 +488,7 @@ export class PostgresJourneyStore implements JourneyStore {
            (SELECT count(*)::int FROM u) AS scanned,
            (SELECT user_id FROM u ORDER BY user_id DESC LIMIT 1) AS last_scanned,
            coalesce(
-             (SELECT json_agg(json_build_object('userId', user_id, 'segments', segments) ORDER BY user_id) FROM matched),
+             (SELECT json_agg(json_build_object('userId', user_id, 'segments', segments, 'verdicts', verdicts, 'members', members, 'stamp', stamp) ORDER BY user_id) FROM matched),
              '[]'::json
            ) AS rows`,
         params
@@ -1436,6 +1468,118 @@ export class PostgresJourneyStore implements JourneyStore {
           [segment, workflow, userId, ts]
         );
       }
+    });
+  }
+
+  /**
+   * The user's facts as one value: what a condition can read of them — the profile, the events
+   * (only ever added, or erased all at once, so their number tells), the opt-outs and the
+   * devices. Any write about them changes it.
+   */
+  private factStamp(user: string): string {
+    return `md5(concat_ws('|',
+      (SELECT props::text FROM ${this.t.profile} WHERE user_id = ${user}),
+      -- The events' ids as well as their number: a merge can drop a duplicate as one arrives
+      (SELECT count(*)::text || ':' || coalesce(sum(hashtext(event_id)::bigint)::text, '')
+         FROM ${this.t.event} WHERE user_id = ${user}),
+      (SELECT string_agg(channel || ':' || coalesce(topic, '') || ':' || ts::text, ',' ORDER BY channel, topic)
+         FROM ${this.t.suppression} WHERE user_id = ${user}),
+      (SELECT string_agg(token || ':' || platform, ',' ORDER BY token)
+         FROM ${this.t.device} WHERE user_id = ${user})))`;
+  }
+
+  async applySegmentVerdicts(
+    verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },
+    ts: number
+  ): Promise<SegmentVerdict[]> {
+    // Batches of users, each its own transaction: one page's 500 locks at once can fill the
+    // server's lock table, and hold ingest for those users for longer than a batch does
+    const users = [...new Set([...verdicts.enter, ...verdicts.leave].map((v) => v.userId))].sort();
+    const skipped: SegmentVerdict[] = [];
+    for (let i = 0; i < users.length; i += VERDICT_BATCH_USERS) {
+      const batch = new Set(users.slice(i, i + VERDICT_BATCH_USERS));
+      skipped.push(
+        ...(await this.applyVerdictBatch(
+          [...batch],
+          verdicts.enter.filter((v) => batch.has(v.userId)),
+          verdicts.leave.filter((v) => batch.has(v.userId)),
+          ts
+        ))
+      );
+    }
+    return skipped;
+  }
+
+  private async applyVerdictBatch(
+    users: readonly string[],
+    enter: readonly SegmentVerdict[],
+    leave: readonly SegmentVerdict[],
+    ts: number
+  ): Promise<SegmentVerdict[]> {
+    return this.sql.transaction(async (tx) => {
+      // The per-user protocol (user-lock.ts) for every user of the batch, in one statement: always
+      // taken in the same order, so two of these cannot deadlock, and one-user writers hold only
+      // their own. Locked before anything about them is read, as lockUser is.
+      await beginReadCommitted(tx);
+      await tx.query(
+        `SELECT count(pg_advisory_xact_lock(hashtext($1), hashtext(u)))
+         FROM (SELECT u FROM jsonb_array_elements_text($2::text::jsonb) u ORDER BY u) o`,
+        [this.schema, JSON.stringify(users)]
+      );
+      // Whose facts changed since the verdicts about them were reached: an event, a profile
+      // update, an opt-out in between. Nothing is written for them; the caller decides again
+      const stamps = new Map<string, string>();
+      for (const v of [...enter, ...leave]) {
+        if (v.stamp !== undefined) stamps.set(v.userId, v.stamp);
+      }
+      const changed = new Set(
+        stamps.size === 0
+          ? []
+          : (
+              await tx.query<{ user_id: string }>(
+                `SELECT s.user_id FROM jsonb_to_recordset($1::text::jsonb) AS s(user_id text, stamp text)
+                 WHERE ${this.factStamp('s.user_id')} IS DISTINCT FROM s.stamp`,
+                [JSON.stringify([...stamps].map(([user_id, stamp]) => ({ user_id, stamp })))]
+              )
+            ).map((row) => row.user_id)
+      );
+      const kept = (list: readonly SegmentVerdict[]) => list.filter((v) => !changed.has(v.userId));
+      const rows = (list: readonly SegmentVerdict[]) =>
+        JSON.stringify(
+          list.map(({ segment, userId, since }) => ({
+            segment,
+            user_id: userId,
+            since: since ?? null,
+          }))
+        );
+      const set = (param: string) =>
+        `jsonb_to_recordset(${param}::text::jsonb) AS v(segment text, user_id text, since double precision)`;
+      const entering = kept(enter);
+      if (entering.length > 0) {
+        // addSegmentMember with no start owed: a member already, or erased, writes nothing
+        await tx.query(
+          `INSERT INTO ${this.t.segmentMember} (segment, user_id, ts)
+           SELECT v.segment, v.user_id, ${TS('$2')} FROM ${set('$1')}
+           WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} e WHERE e.user_id = v.user_id)
+           ON CONFLICT DO NOTHING`,
+          [rows(entering), ts]
+        );
+      }
+      const leaving = kept(leave);
+      if (leaving.length > 0) {
+        // Only the membership the verdict was about: one begun since (left and entered again
+        // meanwhile) is another qualification, and one that owes a start now is the per-user
+        // path's, which starts what is owed before anything is dropped
+        await tx.query(
+          `DELETE FROM ${this.t.segmentMember} m USING ${set('$1')}
+           WHERE m.segment = v.segment AND m.user_id = v.user_id
+             AND (v.since IS NULL OR ${MS('m.ts')} = v.since)
+             AND NOT EXISTS (SELECT 1 FROM ${this.t.segmentStart} s
+               WHERE s.segment = m.segment AND s.user_id = m.user_id)`,
+          [rows(leaving)]
+        );
+      }
+      return [...enter, ...leave].filter((v) => changed.has(v.userId));
     });
   }
 

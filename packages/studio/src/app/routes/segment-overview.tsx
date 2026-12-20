@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, createRoute, useNavigate } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card } from '../../components/card';
 import { lastDays } from '../../components/date-range';
@@ -78,14 +78,15 @@ function SegmentOverview() {
 
   /* The same people, columns and all, as the People page narrowed to this segment. A source without
      `people` still lists its members from `profiles`, with nothing in the columns it cannot fill. */
+  const readMembers = async (at: number): Promise<PeoplePage> => {
+    const query = { limit: PAGE_SIZE, offset: at * PAGE_SIZE };
+    if (config.stats?.people !== undefined) return config.stats.people({ ...query, segment: id });
+    const found = await config.stats?.profiles?.(id, query);
+    return { people: found?.profiles ?? [], total: found?.total ?? 0 };
+  };
   const membersQuery = useQuery({
     queryKey: ['segment-members', id, page],
-    queryFn: async (): Promise<PeoplePage> => {
-      const query = { limit: PAGE_SIZE, offset: page * PAGE_SIZE };
-      if (config.stats?.people !== undefined) return config.stats.people({ ...query, segment: id });
-      const found = await config.stats?.profiles?.(id, query);
-      return { people: found?.profiles ?? [], total: found?.total ?? 0 };
-    },
+    queryFn: () => readMembers(page),
     enabled: hasMembers,
     /* The page before, while the next one loads; never another segment's members. */
     placeholderData: (previous, query) => (query?.queryKey[1] === id ? previous : undefined),
@@ -93,6 +94,15 @@ function SegmentOverview() {
 
   const members = membersQuery.data;
   const total = members?.total ?? 0;
+
+  /* The next page fetched as soon as this one is in, so paging on shows it at once. */
+  const hasNext = (page + 1) * PAGE_SIZE < total;
+  useEffect(() => {
+    if (!hasMembers || !hasNext) return;
+    queryClient
+      .query({ queryKey: ['segment-members', id, page + 1], queryFn: () => readMembers(page + 1) })
+      .catch(() => {});
+  }, [hasMembers, hasNext, id, page, queryClient]);
 
   /*
    * Neither in the code nor used by it. The source may still hold it, deployed from elsewhere (a
