@@ -919,8 +919,8 @@ describe('snapshotSegments', () => {
     await pg.exec(`
       INSERT INTO workflow.segment (id, condition, hash) VALUES
         ('a', '{}', 'h'), ('b', '{}', 'h');
-      INSERT INTO workflow.segment_member (segment, user_id, ts) VALUES
-        ('a', 'u1', now()), ('a', 'u2', now()), ('gone', 'u1', now());`);
+      INSERT INTO workflow.segment_member (segment, user_id, occurrence, ts) VALUES
+        ('a', 'u1', 'o1', now()), ('a', 'u2', 'o2', now()), ('gone', 'u1', 'o3', now());`);
     expect(await reporting().snapshotSegments(5_000)).toEqual([
       { segment: 'a', size: 2 },
       { segment: 'b', size: 0 },

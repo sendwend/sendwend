@@ -1,5 +1,5 @@
 import { createElement } from 'react';
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { z } from 'zod';
 import { cloudflareJourneyBinding } from '../src/cloudflare/bindings';
 import { journeyWorker } from '../src/cloudflare/worker';
@@ -180,6 +180,17 @@ describe('sweep', () => {
     segments: [dormant],
     templates: { email: emails },
   });
+  const DAY = 86_400_000;
+  const t0 = Date.UTC(2026, 0, 1);
+  const loggedIn = (userId: string) =>
+    database.store.insertEvent({ id: `login-${userId}`, userId, event: 'login', ts: t0, payload: { method: 'x' } });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(t0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   test('starts the journeys of a segment a user entered by the clock alone, once', async () => {
     const journey = new FakeJourney();
@@ -189,12 +200,13 @@ describe('sweep', () => {
       store: () => database.store,
       config: sweeping,
     });
-    // Known users, written straight to the store: identify would already evaluate the trigger
-    await database.store.mergeProfile('u1', { plan: 'free' });
-    await database.store.mergeProfile('u2', { plan: 'free' });
+    // Both logged in at t0, so seeding finds neither dormant; the clock alone moves them in
+    for (const user of ['u1', 'u2']) await loggedIn(user);
     await worker.fetch(new Request('http://worker/bundle/deploy', { method: 'POST' }), env);
     await seeded(database.store);
+    expect(journey.created).toEqual([]);
 
+    vi.setSystemTime(t0 + 8 * DAY);
     const first = await worker.sweep(env);
     expect(first).toMatchObject({ evaluated: 2, sizes: [{ segment: 'dormant', size: 2 }] });
     expect(first.started).toHaveLength(2);
@@ -211,9 +223,10 @@ describe('sweep', () => {
       store: () => database.store,
       config: sweeping,
     });
-    await database.store.mergeProfile('u1', { plan: 'free' });
+    await loggedIn('u1');
     await worker.fetch(new Request('http://worker/bundle/deploy', { method: 'POST' }), env);
     await seeded(database.store);
+    vi.setSystemTime(t0 + 8 * DAY);
 
     // Nothing is parked in waitUntil: a runtime that cut the handler off there would lose the sweep
     const parked: Promise<unknown>[] = [];

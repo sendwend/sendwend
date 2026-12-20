@@ -50,41 +50,14 @@ export interface SegmentTriggerRoute {
   hash: string;
   segment: string;
   /**
-   * The segment is being seeded (see `SeedingSegment`): a user found matching is recorded as a
-   * member and no journey is started for them.
+   * The segment is being seeded: a user found matching is recorded as a member and no journey
+   * is started for them.
    */
   seeding?: boolean | undefined;
   /** As `TriggerRoute.reentry`. */
   reentry: ReentryIR;
   /** As `TriggerRoute.version`. */
   version?: string | undefined;
-}
-
-/**
- * A segment a deploy brought in new, or with a changed condition, that no sweep has gone through
- * yet. Its membership says nothing so far, so a user who matches cannot be told from one who has
- * matched all along — and a segment trigger is about entering, not about being in. Until a sweep
- * completes, matching users become members without a journey; from then on a new member entered.
- * `since` is when the deploy set it: a sweep ends the seeding it began with, not a later one's.
- */
-export interface SeedingSegment {
-  id: string;
-  since: number;
-}
-
-/**
- * One pass of the segment sweep over every user. It lives in the store, not in the sweep that
- * began it: a sweep that runs out of time leaves it where it got to and the next one carries on,
- * so a pass ends however many sweeps it takes. `seeding` is what `seedingSegments` answered when
- * it began — only that pass has been through every user for them.
- */
-export interface SweepPass {
-  startedAt: number;
-  /** The last user id the pass went past; undefined before its first page. */
-  after?: string | undefined;
-  seeding: SeedingSegment[];
-  /** Users evaluated so far. */
-  evaluated: number;
 }
 
 /**
@@ -254,6 +227,7 @@ export interface StoreLease {
 }
 
 import type { ErasureState } from './erasure';
+import type { OwedStart, SegmentChanges, TransitionResult } from './segments';
 
 export { type ErasureState, UserErasedError } from './erasure';
 export { instanceOwner, isVisitorSubject, visitorIdOf, visitorSubject } from './identity';
@@ -482,55 +456,36 @@ export interface DateCandidate {
   certain: boolean;
 }
 
-/** A user the segment sweep has to evaluate, and for which segments. */
-export interface SegmentCandidate {
-  userId: string;
-  segments: string[];
-  /**
-   * For each named segment with no start pending, what SQL says of the condition: `true` or
-   * `false` where it decided — the membership differs from it, that being why the segment is
-   * named, so `true` is an entry and `false` a leave — and `null` where only the evaluator can.
-   * A segment with a start pending is left out, and the whole field by a store that does not
-   * compile conditions to SQL.
-   */
-  verdicts?: Record<string, boolean | null> | undefined;
-  /** Of the segments in `verdicts`, those the user is a member of now, each with since when (epoch ms). */
-  members?: Record<string, number> | undefined;
-  /**
-   * What the user's facts were when the page was listed — their profile, events, opt-outs and
-   * devices — as an opaque value that changes whenever any of them does. A bulk write carries it
-   * back (`SegmentVerdict.stamp`) and is only made while it still holds.
-   */
-  stamp?: string | undefined;
-}
-
-/** One membership the segment sweep settled without the evaluator (`applySegmentVerdicts`). */
-export interface SegmentVerdict {
-  segment: string;
-  userId: string;
-  /**
-   * A leave: since when the membership being left began, as `listSegmentCandidates` reported
-   * it. Only that membership is dropped, not one begun since.
-   */
-  since?: number | undefined;
-  /**
-   * The stamp of the facts the verdict was reached on — `SegmentCandidate.stamp` for one SQL
-   * reached in the listing, `ProfileSnapshot.stamp` for one the evaluator reached on a snapshot —
-   * written only while it holds.
-   */
-  stamp?: string | undefined;
-}
-
-/** A user's profile as `getProfiles` read it, with the stamp of their facts in the same read. */
-export interface ProfileSnapshot {
-  props: ProfileProps | undefined;
-  /** As `SegmentCandidate.stamp`, of the facts at the moment `props` was read. */
-  stamp: string;
+/**
+ * Segment membership (store/segments.ts): every change goes through one statement that evaluates
+ * the conditions and writes the memberships, the starts they owe and the times to look again,
+ * under the users' locks.
+ */
+export interface SegmentStore {
+  /** After a write about the user: the segments it can move, and every one if they are new. */
+  refresh(userId: string, changes: SegmentChanges, now: number): Promise<TransitionResult>;
+  /** The (segment, user) pairs whose time to be looked at again has come, a batch. */
+  sweepDue(now: number, limit?: number): Promise<TransitionResult & { users: number }>;
+  /** One batch of a segment's seeding; undefined when none is being seeded. */
+  seed(
+    now: number,
+    limit?: number
+  ): Promise<{ segment: string; users: number; done: boolean } | undefined>;
+  /** Owed starts due for an attempt. */
+  dueStarts(now: number, limit: number): Promise<OwedStart[]>;
+  /** The start happened (or the re-entry policy refused it): nothing is owed any more. */
+  completeStart(start: Pick<OwedStart, 'occurrence' | 'workflow'>): Promise<void>;
+  /** The start failed: try again later. */
+  deferStart(start: Pick<OwedStart, 'occurrence' | 'workflow'>, now: number): Promise<void>;
+  /** Whether a seeding is under way or a pair is due. */
+  pending(now: number): Promise<boolean>;
 }
 
 export interface JourneyStore {
   /** Where instances stand, every copy and its engagement, segment sizes. */
   readonly reporting: JourneyReporting;
+  /** Who is in each segment. */
+  readonly segments: SegmentStore;
 
   /**
    * Record that the user's data must go (a deleted account): the tombstone every write about
@@ -669,33 +624,12 @@ export interface JourneyStore {
   /* --------------------------------- profiles -------------------------------- */
   getProfile(userId: string): Promise<ProfileProps | undefined>;
   /**
-   * Several users' profiles in one read, each with the stamp of their facts read in the same
-   * statement, so a verdict the evaluator reaches on that profile can name the exact facts it
-   * rested on (`SegmentVerdict.stamp`). Every user asked for is in the map, `props` undefined for
-   * one with no profile. Optional: the sweep evaluates user by user without it.
-   */
-  getProfiles?(userIds: readonly string[]): Promise<Map<string, ProfileSnapshot>>;
-  /**
    * Merge-patch `props` into the stored profile (a null removes the property) and return the
    * result, atomically: two concurrent identifies cannot lose each other's keys. `at` is when the
    * values were read (now by default): a property written with a later `at` keeps its value, so
    * a redelivered patch cannot undo a newer one.
    */
   mergeProfile(userId: string, props: ProfileProps, at?: number): Promise<ProfileProps>;
-
-  /**
-   * Who the segment sweep has to evaluate: for each user the engine knows (a profile, an event or
-   * a membership), the segments whose membership may have to change, or whose entry still owes a
-   * start. It may name a user whose membership turns out right, since `evaluateCondition` decides;
-   * it must not leave out one whose membership is wrong. Users come in ascending order; `after`
-   * resumes past the last id of the previous page, and users with nothing to do are left out.
-   */
-  listSegmentCandidates(page: {
-    segments: readonly { id: string; condition: ConditionIR }[];
-    now: number;
-    after?: string | undefined;
-    limit: number;
-  }): Promise<SegmentCandidate[]>;
 
   /* ---------------------------------- devices --------------------------------- */
   /** The push devices a user or visitor holds now, most recently registered first. */
@@ -719,25 +653,6 @@ export interface JourneyStore {
   getSegmentCondition(id: string): Promise<ConditionIR | undefined>;
   /** Every deployed segment with its definition: what the segment sweep evaluates. */
   listSegments(): Promise<{ id: string; condition: ConditionIR }[]>;
-  /** The segments still being seeded, as a sweep reads them before its first page. */
-  seedingSegments(): Promise<SeedingSegment[]>;
-  /**
-   * A sweep went through every user: the segments it began with are seeded. One redeployed
-   * since (another `since`) stays as it is, for the next sweep.
-   */
-  finishSeeding(segments: readonly SeedingSegment[]): Promise<void>;
-  /** The segment sweep's pass under way, or a new one begun at `now` with the segments being seeded. */
-  openSweepPass(now: number): Promise<SweepPass>;
-  /**
-   * The pass went past `after`. Only from the place `pass` was read at: false when another sweep
-   * moved it meanwhile (an overlap, a sweep called by hand), and this one should leave it alone.
-   */
-  advanceSweepPass(
-    pass: SweepPass,
-    progress: { after: string; evaluated: number }
-  ): Promise<boolean>;
-  /** The pass has been through every user: the next sweep begins another. False as above. */
-  finishSweepPass(pass: SweepPass): Promise<boolean>;
   findTriggers(event: string): Promise<TriggerRoute[]>;
   listSegmentTriggers(): Promise<SegmentTriggerRoute[]>;
   /** Date triggers at or past their time (`at <= now`) with a fan-out still to finish, earliest first. */
@@ -800,42 +715,6 @@ export interface JourneyStore {
    * routes in force. False, with nothing written, when a version as new or newer is live.
    */
   replaceRoutesIfNewer(bundle: BundleIR, version: BundleVersion): Promise<boolean>;
-
-  /* ----------------------------- segment membership --------------------------- */
-  isSegmentMember(segment: string, userId: string): Promise<boolean>;
-  /** Record the membership, with the workflows its entry has to start (see segment_start). */
-  addSegmentMember(
-    segment: string,
-    userId: string,
-    ts: number,
-    workflows: readonly string[]
-  ): Promise<void>;
-  /**
-   * The workflows the member's entry has not started yet, each with when the membership began
-   * (`since`, the `ts` it was added with): one qualification's stable identity, so a retried start
-   * is the same occurrence and a fresh qualification a new one.
-   */
-  pendingSegmentStarts(
-    segment: string,
-    userId: string
-  ): Promise<{ workflow: string; since: number }[]>;
-  completeSegmentStart(segment: string, userId: string, workflow: string): Promise<void>;
-  /** Drop the membership and any start it still owed. */
-  removeSegmentMember(segment: string, userId: string): Promise<void>;
-  /**
-   * A sweep page's memberships at once, in transactions of up to 250 users under their locks:
-   * `enter` as `addSegmentMember(segment, user, ts, [])` would (an entry that owes no start: the
-   * segment has no routed workflow or is being seeded), `leave` as `removeSegmentMember` — except
-   * that a membership begun since `since`, or one owing a start by now, is left alone for the
-   * per-user path. A verdict whose `stamp` no longer holds (the user's facts changed since it was
-   * reached) is not written either: those come back, for the caller to decide again. What a
-   * per-user call costs in round trips, this costs once for a batch of users. Optional: without
-   * it the sweep makes the per-user calls.
-   */
-  applySegmentVerdicts?(
-    verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },
-    ts: number
-  ): Promise<SegmentVerdict[]>;
 
   /* ------------------------------- entry ledger ------------------------------- */
   /**
@@ -905,3 +784,4 @@ export {
   type UniqueConstraintSpec,
 } from './tables';
 export type { PostgresJourneyStoreOptions, SqlClientLike } from './postgres';
+export type { OwedStart, SegmentChanges, TransitionResult } from './segments';

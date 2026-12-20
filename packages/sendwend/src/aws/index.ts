@@ -324,9 +324,9 @@ export function journeyLambda<Env extends JourneyLambdaEnv = JourneyLambdaEnv>(
       dated.push(...page.started);
       if (page.failed) failedDates.push(page.workflow);
     }
-    // The pass over the segments, a page a step. Its place is in the store (`sweep_pass`), as
-    // the date triggers' is: a step only says what its page did, and whichever invocation runs
-    // the next one goes on from there. The pass ends — seeding, sizes — inside its last page.
+    // The segments, a round of batches a step. Their place is in the store (the seeding cursor,
+    // the re-check and retry times), as the date triggers' is: a step only says what its round
+    // did, and whichever invocation runs the next one goes on from there.
     let evaluated = 0;
     const started: string[] = [...dated];
     let sizes: SweepResult['sizes'] = [];

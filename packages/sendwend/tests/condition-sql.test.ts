@@ -440,21 +440,7 @@ describe('nothing from a condition reaches the statement as text', () => {
     expect(rows.rows).toHaveLength(USERS.length - NO_PROFILE.length);
   }, 60_000);
 
-  test('the whole candidates statement treats a hostile segment and cursor as data', async () => {
-    const page = await database.store.listSegmentCandidates({
-      segments: HOSTILE.map((id) => ({ id, condition: { type: 'and', conditions: [] } })),
-      now: NOW,
-      after: "' OR '1'='1",
-      limit: 100,
-    });
-    // Everyone is new to every segment, under the name it was given
-    expect(page.length).toBeGreaterThan(0);
-    for (const candidate of page) {
-      expect([...candidate.segments].sort()).toEqual([...HOSTILE].sort());
-    }
-    const rows = await database.pg.query('SELECT 1 FROM workflow.profile');
-    expect(rows.rows.length).toBeGreaterThan(0);
-  });
+
 
   test('a count or a window that is not a number cannot enter the text or fail the statement', async () => {
     const count = '1) >= 0 OR (1';

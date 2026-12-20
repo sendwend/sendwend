@@ -25,7 +25,7 @@ beforeAll(async () => {
   // 'ghost' is a member the engine knows from events alone: no profile, so not a person listed
   for (const id of ['a', 'b', 'c', 'ghost']) {
     await db.pg.query(
-      `insert into workflow.segment_member (segment, user_id, ts) values ('vip', $1, now())`,
+      `insert into workflow.segment_member (segment, user_id, occurrence, ts) values ('vip', $1, $1, now())`,
       [id]
     );
   }

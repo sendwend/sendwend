@@ -549,12 +549,16 @@ describe('a visitor before and after sign-in', () => {
     await post('/ingest', { visitorId: 'v1', events: [browse('a')] });
     await post('/ingest', { userId: 'u1', events: [browse('b')] });
 
-    const candidates = await database.store.listSegmentCandidates({
-      segments: [{ id: 'everyone', condition: { type: 'and', conditions: [] } }],
-      now: Date.now(),
-      limit: 10,
-    });
-    expect(candidates.map((candidate) => candidate.userId)).toEqual(['u1']);
+    // A segment everyone is in, seeded over every known user
+    await database.pg.query(
+      `INSERT INTO workflow.segment (id, condition, hash, seeding_since, seed_cursor)
+       VALUES ('everyone', '{"type":"and","conditions":[]}', 'h', now(), NULL)`
+    );
+    while ((await database.store.segments.seed(Date.now())) !== undefined);
+    const members = await database.pg.query<{ user_id: string }>(
+      `SELECT user_id FROM workflow.segment_member WHERE segment = 'everyone'`
+    );
+    expect(members.rows.map((row) => row.user_id)).toEqual(['u1']);
   });
 });
 

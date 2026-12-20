@@ -160,8 +160,9 @@ export const TABLES = {
       hash: text,
       seedingSince: nullable(
         ts,
-        'Set when a deploy brings the segment in new or with a changed condition, cleared by the first sweep to complete after it. While set, whoever matches is recorded as a member without a journey being started: they were already in it, they did not enter.'
+        'Set when a deploy brings the segment in new or with a changed condition, cleared once seeding has been through every known user. While set, whoever matches is recorded as a member without a journey being started: they were already in it, they did not enter.'
       ),
+      seedCursor: nullable(text, 'The last user id the seeding went past; the next batch starts after it.'),
     },
     primaryKey: ['id'],
   }),
@@ -225,21 +226,6 @@ export const TABLES = {
     },
     primaryKey: ['workflow', 'at'],
   }),
-  sweepPass: table({
-    name: 'sweep_pass',
-    doc: "The segment sweep's pass over every user, while one is under way: at most one row (`id` is 'segments'), written when a pass begins and removed when it has been through everyone. It is what lets a sweep that ran out of time be carried on by the next instead of starting over.",
-    columns: {
-      id: text,
-      startedAt: ts,
-      cursor: nullable(text, 'The last user id the pass went past; the next page starts after it.'),
-      seeding: {
-        type: 'jsonb',
-        doc: 'The segments that were being seeded when the pass began (`SeedingSegment[]`): the ones its end seeds.',
-      },
-      evaluated: { type: 'integer', doc: 'Users evaluated so far.' },
-    },
-    primaryKey: ['id'],
-  }),
   segmentTrigger: table({
     name: 'segment_trigger',
     doc: 'Segment-entry trigger routes.',
@@ -261,8 +247,16 @@ export const TABLES = {
   }),
   segmentMember: table({
     name: 'segment_member',
-    doc: 'Who is in each deployed segment and since when: kept by the scheduled sweep, and for trigger-routed segments on every event too.',
-    columns: { segment: text, userId: text, ts },
+    doc: 'Who is in each deployed segment and since when, kept by the segment engine (store/segments.ts) on every write and by the sweep.',
+    columns: {
+      segment: text,
+      userId: text,
+      ts,
+      occurrence: {
+        type: 'text',
+        doc: "This entry's id: a new one each time the user enters, so the starts it owes and the journeys it starts are told apart from the next entry's.",
+      },
+    },
     primaryKey: ['segment', 'userId'],
     // userId: an erasure deletes every row of a user under their lock (`deleteSubjectRows`), and
     // the primary key leads with the segment — the same for the other tables indexed on userId
@@ -270,10 +264,34 @@ export const TABLES = {
   }),
   segmentStart: table({
     name: 'segment_start',
-    doc: 'Workflows a segment entry still has to start for a member: written with the membership, removed as each one starts, so a failed start is retried by the next evaluation instead of being hidden behind the membership.',
-    columns: { segment: text, workflow: text, userId: text, ts },
-    primaryKey: ['segment', 'workflow', 'userId'],
-    indexes: [['userId']],
+    doc: 'The outbox of segment entries: one row per workflow an entry still has to start, written with the membership and removed once the start is known to have happened, or with the membership when the user leaves first.',
+    columns: {
+      occurrence: text,
+      workflow: text,
+      segment: text,
+      userId: text,
+      ts: { type: 'timestamptz', doc: 'When the membership began.' },
+      nextAttemptAt: {
+        type: 'timestamptz',
+        doc: 'When the sweep tries the start (again): a little after the write that owed it, which tries first.',
+      },
+      attempts: { type: 'integer', doc: 'Failed attempts so far; the retry delay doubles with each.' },
+    },
+    primaryKey: ['occurrence', 'workflow'],
+    indexes: [['userId'], ['nextAttemptAt'], ['segment', 'workflow']],
+  }),
+  segmentState: table({
+    name: 'segment_state',
+    doc: 'When each (segment, user) must be evaluated again because its condition can change by the clock alone (a window moving past an event). No row: only a write can change it.',
+    columns: { segment: text, userId: text, recheckAt: ts },
+    primaryKey: ['segment', 'userId'],
+    indexes: [['recheckAt'], ['userId']],
+  }),
+  segmentSubject: table({
+    name: 'segment_subject',
+    doc: 'Users the segment engine has evaluated: the first write about anyone else evaluates every segment, so one about something never done is decided too.',
+    columns: { userId: text, ts },
+    primaryKey: ['userId'],
   }),
   segmentSnapshot: table({
     name: 'segment_snapshot',

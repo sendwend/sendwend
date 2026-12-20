@@ -270,17 +270,7 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
     expect(exec.rows[0]?.user_id).toBe('u1');
   });
 
-  test('B2b: removeSegmentMember cleans membership and pending starts cleanly', async () => {
-    await database.store.addSegmentMember('vip', 'u1', 100, ['w1']);
-    expect(await database.store.isSegmentMember('vip', 'u1')).toBe(true);
-    expect(await database.store.pendingSegmentStarts('vip', 'u1')).toEqual([
-      { workflow: 'w1', since: 100 },
-    ]);
 
-    await database.store.removeSegmentMember('vip', 'u1');
-    expect(await database.store.isSegmentMember('vip', 'u1')).toBe(false);
-    expect(await database.store.pendingSegmentStarts('vip', 'u1')).toEqual([]);
-  });
 
   test('B2a: reporting lockMessage and recordUnsubscribe retry once when owner changes mid-transaction', async () => {
     const subject = visitorSubject('v1');
@@ -393,28 +383,13 @@ describe('B3: engine, SQL & schema index fixes', () => {
     expect(second).toBe('entered');
   });
 
-  test('B3b: listSegmentCandidates & listDateCandidates include device-only users; swapRoutes cleans orphaned segment_start', async () => {
+  test('B3b: listDateCandidates includes device-only users; swapRoutes cleans orphaned segment_start', async () => {
     await database.store.upsertDevice({
       userId: 'device-only-user',
       token: 'tok-1',
       platform: 'ios',
       at: 100,
     });
-
-    const segCandidates = await database.store.listSegmentCandidates({
-      segments: [{ id: 'has_push', condition: { type: 'reachable', channel: 'push' } }],
-      now: 200,
-      limit: 10,
-    });
-    expect(segCandidates).toEqual([
-      {
-        userId: 'device-only-user',
-        segments: ['has_push'],
-        verdicts: { has_push: true },
-        members: {},
-        stamp: expect.any(String),
-      },
-    ]);
 
     const dateCandidates = await database.store.listDateCandidates({
       filter: { type: 'reachable', channel: 'push' },
@@ -429,12 +404,17 @@ describe('B3: engine, SQL & schema index fixes', () => {
     const w = workflow({ id: 'w_seg', reentry: { mode: 'never' }, trigger: trigger.enters(s) });
     const env = { JOURNEY: new FakeJourney(), ENVIRONMENT: 'development' };
     await deployBundle(env, compileBundle({ workflows: [w], segments: [s] }), database.store);
-    await database.store.addSegmentMember('seg1', 'u1', 100, ['w_seg']);
-    expect(await database.store.pendingSegmentStarts('seg1', 'u1')).toHaveLength(1);
+    await database.pg.query(
+      `INSERT INTO workflow.segment_start (occurrence, workflow, segment, user_id, ts, next_attempt_at, attempts)
+       VALUES ('o1', 'w_seg', 'seg1', 'u1', now(), now(), 0)`
+    );
+    const owed = async () =>
+      (await database.pg.query(`SELECT 1 FROM workflow.segment_start WHERE segment = 'seg1'`)).rows;
+    expect(await owed()).toHaveLength(1);
 
     // Redeploy without w_seg -> orphaned segment_start removed
     await deployBundle(env, compileBundle({ workflows: [], segments: [s] }), database.store);
-    expect(await database.store.pendingSegmentStarts('seg1', 'u1')).toEqual([]);
+    expect(await owed()).toEqual([]);
   });
 
   test('B3d: TABLES and renderPostgresDdl include the 3 new additive indexes', () => {
@@ -498,16 +478,12 @@ describe('B3: engine, SQL & schema index fixes', () => {
     expect(res2.outcome).toEqual({ status: 'completed' });
   });
 
-  test('B3g: valueAtPath blocks prototype traversal and pendingSegmentStarts returns number', async () => {
+  test('B3g: valueAtPath blocks prototype traversal', async () => {
     expect(matchesWhere({}, { type: 'payload', path: 'toString', op: 'exists' })).toBe(false);
     expect(matchesWhere({}, { type: 'payload', path: 'constructor', op: 'exists' })).toBe(false);
     expect(matchesWhere({}, { type: 'payload', path: '__proto__', op: 'exists' })).toBe(false);
     expect(matchesWhere({ a: 1 }, { type: 'payload', path: 'a', op: 'eq', value: 1 })).toBe(true);
 
-    await database.store.addSegmentMember('seg', 'u1', 1_700_000_000_000, ['wf']);
-    const pending = await database.store.pendingSegmentStarts('seg', 'u1');
-    expect(typeof pending[0]?.since).toBe('number');
-    expect(pending[0]?.since).toBe(1_700_000_000_000);
   });
 
   // Also ensure runJourney directly honors B3e without simulator wrapper

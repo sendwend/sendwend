@@ -23,7 +23,6 @@ import {
   user,
   workflow,
 } from '../src/index';
-import type { ConditionIR } from '../src/ir';
 import { JourneyFactSource } from '../src/store/facts';
 import { UserErasedError } from '../src/store/index';
 import { PostgresJourneyStore, uuidv7 } from '../src/store/postgres';
@@ -54,6 +53,34 @@ const knownUsers = async () =>
       `SELECT user_id FROM workflow.profile UNION SELECT user_id FROM workflow.event ORDER BY 1`
     )
   ).rows.map((row) => row.user_id);
+
+/** A membership with the start it owes, written as the segment engine writes one. */
+const addMember = async (segment: string, userId: string, ts: number, workflow: string) => {
+  await pg.query(
+    `INSERT INTO workflow.segment_member (segment, user_id, ts, occurrence)
+     VALUES ($1, $2, to_timestamp($3::double precision / 1000), $4)`,
+    [segment, userId, ts, `${segment}-${userId}-${String(ts)}`]
+  );
+  await pg.query(
+    `INSERT INTO workflow.segment_start (occurrence, workflow, segment, user_id, ts, next_attempt_at, attempts)
+     VALUES ($1, $2, $3, $4, to_timestamp($5::double precision / 1000), to_timestamp($5::double precision / 1000), 0)`,
+    [`${segment}-${userId}-${String(ts)}`, workflow, segment, userId, ts]
+  );
+};
+const isMember = async (segment: string, userId: string) =>
+  (
+    await pg.query(`SELECT 1 FROM workflow.segment_member WHERE segment = $1 AND user_id = $2`, [
+      segment,
+      userId,
+    ])
+  ).rows.length > 0;
+const owedStarts = async (segment: string, userId: string) =>
+  (
+    await pg.query<{ workflow: string }>(
+      `SELECT workflow FROM workflow.segment_start WHERE segment = $1 AND user_id = $2`,
+      [segment, userId]
+    )
+  ).rows;
 
 beforeAll(async () => {
   database = await pgliteDatabase();
@@ -230,98 +257,7 @@ describe('ingest', () => {
     });
   });
 
-  describe('segment candidates', () => {
-    type Segment = { id: string; condition: ConditionIR };
-    const everyone: Segment = { id: 'everyone', condition: { type: 'and', conditions: [] } };
-    const nobody: Segment = { id: 'nobody', condition: { type: 'or', conditions: [] } };
-    const list = (
-      store: ReturnType<typeof setup>['store'],
-      page: { after?: string; limit?: number; segments?: readonly Segment[] }
-    ) =>
-      store.listSegmentCandidates({
-        segments: page.segments ?? [everyone],
-        now: 1000,
-        limit: page.limit ?? 100,
-        after: page.after,
-      });
 
-    test('page in ascending order past the last id seen, whoever is known by what', async () => {
-      const { store } = setup();
-      await store.mergeProfile('u3', { a: 1 });
-      await store.insertEvent({ id: 'e', userId: 'u1', event: 'x', ts: 1, payload: {} });
-      await store.insertEvent({ id: 'e', userId: 'u2', event: 'x', ts: 1, payload: {} });
-      await store.mergeProfile('u2', { a: 1 });
-      const ids = async (page: { after?: string; limit?: number }) =>
-        (await list(store, page)).map((candidate) => candidate.userId);
-      expect(await ids({})).toEqual(['u1', 'u2', 'u3']);
-      expect(await ids({ limit: 2 })).toEqual(['u1', 'u2']);
-      expect(await ids({ after: 'u2', limit: 2 })).toEqual(['u3']);
-      expect(await ids({ after: 'u3' })).toEqual([]);
-    });
-
-    test('name only the segments whose membership is wrong', async () => {
-      const { store } = setup();
-      await store.mergeProfile('in', {});
-      await store.mergeProfile('out', {});
-      await store.addSegmentMember('everyone', 'in', 1, []);
-      await store.addSegmentMember('nobody', 'in', 1, []);
-      expect(await list(store, { segments: [everyone, nobody] })).toEqual([
-        // What SQL says, for the sweep to write without the evaluator: a leave and an entry
-        {
-          userId: 'in',
-          segments: ['nobody'],
-          verdicts: { nobody: false },
-          members: { nobody: 1 },
-          stamp: expect.any(String),
-        },
-        {
-          userId: 'out',
-          segments: ['everyone'],
-          verdicts: { everyone: true },
-          members: {},
-          stamp: expect.any(String),
-        },
-      ]);
-    });
-
-    test('name a member whose entry still owes a start', async () => {
-      const { store } = setup();
-      await store.mergeProfile('u1', {});
-      await store.addSegmentMember('everyone', 'u1', 1, ['welcome']);
-      // No verdict where a start is pending: that entry goes through the per-user path
-      expect(await list(store, {})).toEqual([
-        {
-          userId: 'u1',
-          segments: ['everyone'],
-          verdicts: {},
-          members: {},
-          stamp: expect.any(String),
-        },
-      ]);
-      await store.completeSegmentStart('everyone', 'u1', 'welcome');
-      expect(await list(store, {})).toEqual([]);
-    });
-
-    test('name a member with no profile or event left to be known by', async () => {
-      const { store } = setup();
-      await store.addSegmentMember('nobody', 'gone', 1, []);
-      expect(await list(store, { segments: [nobody] })).toEqual([
-        {
-          userId: 'gone',
-          segments: ['nobody'],
-          verdicts: { nobody: false },
-          members: { nobody: 1 },
-          stamp: expect.any(String),
-        },
-      ]);
-    });
-
-    test('nothing without segments', async () => {
-      const { store } = setup();
-      await store.mergeProfile('u1', {});
-      expect(await list(store, { segments: [] })).toEqual([]);
-    });
-  });
 
   test('a failed entry is reclaimed, a live one is not', async () => {
     const { store } = setup();
@@ -446,12 +382,12 @@ describe('identify', () => {
     expect(second.props).toEqual({ email: 'a@example.com', plan: 'pro' });
     expect(second.started).toHaveLength(1);
     expect(journey.created[0]?.params).toMatchObject({ workflowId: 'pro_nudge' });
-    expect(await store.isSegmentMember('pro', 'u1')).toBe(true);
+    expect(await isMember('pro', 'u1')).toBe(true);
 
     const third = await identifyUser(env, 'u1', { plan: null }, store);
     expect(third.props).toEqual({ email: 'a@example.com' });
     expect(await facts.getProperty('plan')).toBeUndefined();
-    expect(await store.isSegmentMember('pro', 'u1')).toBe(false);
+    expect(await isMember('pro', 'u1')).toBe(false);
   });
 });
 
@@ -552,7 +488,7 @@ describe('erasure', () => {
     await store.insertEvent({ id: 'e', userId: 'u1', event: 'x', ts: 1, payload: {} });
     await store.mergeProfile('u1', { plan: 'pro' });
     await store.subscribe('i1', 'u1', ['x'], 1);
-    await store.addSegmentMember('s', 'u1', 1, ['w']);
+    await addMember('s', 'u1', 1, 'w');
     await store.enterJourney({
       occurrence: 'test',
       reentry: { mode: 'never' },
@@ -581,8 +517,8 @@ describe('erasure', () => {
     expect(await store.countEvents('u1', 'x')).toBe(0);
     expect(await store.listDevices('u1')).toEqual([]);
     expect(await store.findWakeHandles('u1', 'x')).toEqual([]);
-    expect(await store.isSegmentMember('s', 'u1')).toBe(false);
-    expect(await store.pendingSegmentStarts('s', 'u1')).toEqual([]);
+    expect(await isMember('s', 'u1')).toBe(false);
+    expect(await owedStarts('s', 'u1')).toEqual([]);
     expect(await store.runningInstances('u1')).toEqual([]);
     expect(await knownUsers()).toEqual(['u2']);
     // The opt-outs go too: the tombstone keeps the id from ever being sent to again
@@ -632,9 +568,6 @@ describe('erasure', () => {
       await expect(
         store.upsertDevice({ userId: 'u1', token: 't', platform: 'ios', at: 7 })
       ).rejects.toBeInstanceOf(UserErasedError);
-      await expect(store.addSegmentMember('s', 'u1', 7, ['w'])).rejects.toBeInstanceOf(
-        UserErasedError
-      );
       await expect(
         store.enterJourney({
           occurrence: 'test',
@@ -675,8 +608,8 @@ describe('erasure', () => {
       expect(await store.countEvents('u1', 'x')).toBe(0);
       expect(await store.getProfile('u1')).toBeUndefined();
       expect(await store.listDevices('u1')).toEqual([]);
-      expect(await store.isSegmentMember('s', 'u1')).toBe(false);
-      expect(await store.pendingSegmentStarts('s', 'u1')).toEqual([]);
+      expect(await isMember('s', 'u1')).toBe(false);
+      expect(await owedStarts('s', 'u1')).toEqual([]);
       expect(await store.findWakeHandles('u1', 'x')).toEqual([]);
       expect((await pg.query('SELECT 1 FROM workflow.entry')).rows).toHaveLength(entriesBefore);
       expect(await store.executions.get('i3')).toBeUndefined();
@@ -736,23 +669,9 @@ describe('erasure', () => {
     await store.subscribe('i1', 'u1', ['x'], 1);
     await store.subscribe('i1', 'u1', ['x'], 2);
     expect(await store.findWakeHandles('u1', 'x')).toEqual(['i1']);
-    await store.addSegmentMember('s', 'u1', 1, ['w']);
-    await store.addSegmentMember('s', 'u1', 2, ['w']);
-    expect(await store.isSegmentMember('s', 'u1')).toBe(true);
   });
 
-  test('entering a segment the user is already in owes no start', async () => {
-    // Two evaluations both read "not a member"; the first entered, started and crossed its
-    const { store } = setup();
-    // start off before the second wrote. The second is no new qualification
-    await store.addSegmentMember('s', 'u1', 1000, ['w']);
-    expect(await store.pendingSegmentStarts('s', 'u1')).toEqual([{ workflow: 'w', since: 1000 }]);
-    await store.completeSegmentStart('s', 'u1', 'w');
 
-    await store.addSegmentMember('s', 'u1', 2000, ['w']);
-
-    expect(await store.pendingSegmentStarts('s', 'u1')).toEqual([]);
-  });
 
   test('a stored event reads back as it was written', async () => {
     const { store } = setup();
