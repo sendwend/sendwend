@@ -15,4 +15,5 @@ export { ResendSendError, emailTransport as resendEmailTransport } from './resen
 export type { ResendEmailTransportOptions } from './resend';
 export { SesSendError, emailTransport as sesEmailTransport } from './ses';
 export type { AwsCredentialProvider, AwsCredentials, SesEmailTransportOptions } from './ses';
+export { unsubscribeHeaders } from '../email-sender';
 export type { EmailMessage, EmailTransport } from '../email-sender';

@@ -1,0 +1,401 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { dirname, resolve } from 'node:path';
+import { type EmailTemplate, TemplateValidationError, isConfig, isEmailTemplate } from 'sendwend';
+import { registryRenderer } from 'sendwend/react-email';
+import {
+  type EmailTransport,
+  cloudflareEmailTransport,
+  resendEmailTransport,
+  sesEmailTransport,
+  unsubscribeHeaders,
+} from 'sendwend/transports';
+import { type Plugin, type ViteDevServer, loadEnv } from 'vite';
+import { parseDevVars } from '../cloudflare-config';
+
+/**
+ * Test send: one email template, rendered on the dev server exactly as the Worker renders it
+ * (`registryRenderer`), sent to one address through a real provider, so the developer sees it in
+ * a real inbox. The only studio endpoint with an effect outside the project, so it is held to
+ * more than the read-only ones: a JSON POST from the studio's own page, one recipient, and only
+ * a template the project registers — the page never hands the server HTML or a sender to use.
+ *
+ * The provider comes from the environment the project already keeps beside its code — the
+ * process, `.env` / `.env.local` and the Worker's `.dev.vars`, read on every request so an edit
+ * applies without a restart. The credentials never reach the page; it only learns which provider
+ * a send would use. With none configured, react.email's free relay sends it (see
+ * `TestSendProvider`).
+ */
+
+/**
+ * `react-email` is react.email's own relay (`https://react.email/api/send/test`, what react-email's
+ * preview uses): no key, but its sender, rate limits, and the copy stored on its servers. It is
+ * the fallback when no provider of the project's own is configured, and
+ * `SENDWEND_TEST_RELAY=off` turns it off.
+ */
+export type TestSendProvider = 'resend' | 'cloudflare' | 'ses' | 'react-email';
+
+/** What the page may know before a send: which provider, never its credentials. */
+export interface TestSendStatus {
+  provider: TestSendProvider | null;
+  /** With no provider: why, and what to change. */
+  reason?: string;
+}
+
+export interface TestSendResult {
+  provider: TestSendProvider;
+  to: string;
+  subject: string;
+  providerMessageId?: string;
+}
+
+/** `SENDWEND_TEST_TRANSPORT` picks one when several are configured; otherwise the first here. */
+const PROVIDERS = ['resend', 'cloudflare', 'ses'] as const;
+type OwnProvider = (typeof PROVIDERS)[number];
+
+/** react.email's relay, the endpoint react-email's preview posts `{ to, subject, html }` to. */
+export const REACT_EMAIL_RELAY = 'https://react.email/api/send/test';
+
+const OFF = new Set(['0', 'off', 'false', 'no']);
+
+type Env = Record<string, string | undefined>;
+
+const has = (env: Env, name: string): boolean => (env[name] ?? '').trim() !== '';
+
+function configured(provider: OwnProvider, env: Env): boolean {
+  switch (provider) {
+    case 'resend':
+      return has(env, 'RESEND_API_KEY');
+    case 'cloudflare':
+      return has(env, 'CLOUDFLARE_ACCOUNT_ID') && has(env, 'CLOUDFLARE_API_TOKEN');
+    case 'ses':
+      return (
+        (has(env, 'AWS_REGION') || has(env, 'AWS_DEFAULT_REGION')) &&
+        has(env, 'AWS_ACCESS_KEY_ID') &&
+        has(env, 'AWS_SECRET_ACCESS_KEY')
+      );
+  }
+}
+
+/** The provider a send would use, or null when none is configured. */
+export function testSendProvider(env: Env): TestSendProvider | null {
+  const wanted = env.SENDWEND_TEST_TRANSPORT?.trim().toLowerCase();
+  const relayOff = OFF.has((env.SENDWEND_TEST_RELAY ?? '').trim().toLowerCase());
+  if (wanted !== undefined && wanted !== '') {
+    if (wanted === 'react-email') return relayOff ? null : 'react-email';
+    const named = PROVIDERS.find((provider) => provider === wanted);
+    return named !== undefined && configured(named, env) ? named : null;
+  }
+  const own = PROVIDERS.find((provider) => configured(provider, env));
+  if (own !== undefined) return own;
+  return relayOff ? null : 'react-email';
+}
+
+/** Why `testSendProvider` found none, in words that say what to change; undefined when it found one. */
+export function testSendUnavailable(env: Env): string | undefined {
+  if (testSendProvider(env) !== null) return undefined;
+  const wanted = env.SENDWEND_TEST_TRANSPORT?.trim().toLowerCase();
+  if (wanted !== undefined && wanted !== '') {
+    if (wanted === 'react-email') {
+      return 'SENDWEND_TEST_TRANSPORT is react-email, but SENDWEND_TEST_RELAY turns the relay off';
+    }
+    if (!(PROVIDERS as readonly string[]).includes(wanted)) {
+      return `SENDWEND_TEST_TRANSPORT is '${wanted}', which is none of resend, cloudflare, ses or react-email`;
+    }
+    return `SENDWEND_TEST_TRANSPORT is '${wanted}', but its variables are not set`;
+  }
+  return 'no email provider is configured and SENDWEND_TEST_RELAY turns the react.email relay off';
+}
+
+/**
+ * react.email's relay as a transport. It sends from its own address, so the template's from,
+ * reply-to and headers are dropped. Its answer says only whether it took the request (it does
+ * not pass on Resend's), and a 429 is its rate limit.
+ */
+export function reactEmailRelayTransport(fetchImpl: typeof fetch = fetch): EmailTransport {
+  return {
+    async send(message) {
+      let response: Response;
+      try {
+        response = await fetchImpl(REACT_EMAIL_RELAY, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ to: message.to, subject: message.subject, html: message.html }),
+        });
+      } catch (error) {
+        throw new Error(
+          `react.email relay: no answer (${error instanceof Error ? error.message : String(error)})`,
+          { cause: error }
+        );
+      }
+      if (response.status === 429) {
+        throw new Error('react.email relay: too many test sends, try again in about a minute');
+      }
+      if (!response.ok) {
+        throw new Error(`react.email relay refused the email (${response.status})`);
+      }
+      return {};
+    },
+  };
+}
+
+export function testSendTransport(provider: TestSendProvider, env: Env): EmailTransport {
+  const value = (name: string): string => (env[name] ?? '').trim();
+  switch (provider) {
+    case 'react-email':
+      return reactEmailRelayTransport();
+    case 'resend':
+      return resendEmailTransport({ apiKey: value('RESEND_API_KEY') });
+    case 'cloudflare':
+      return cloudflareEmailTransport({
+        accountId: value('CLOUDFLARE_ACCOUNT_ID'),
+        apiToken: value('CLOUDFLARE_API_TOKEN'),
+      });
+    case 'ses': {
+      const sessionToken = value('AWS_SESSION_TOKEN');
+      return sesEmailTransport({
+        region: value('AWS_REGION') || value('AWS_DEFAULT_REGION'),
+        credentials: {
+          accessKeyId: value('AWS_ACCESS_KEY_ID'),
+          secretAccessKey: value('AWS_SECRET_ACCESS_KEY'),
+          ...(sessionToken === '' ? {} : { sessionToken }),
+        },
+      });
+    }
+  }
+}
+
+/**
+ * The environment a send reads: `.dev.vars`, then `.env` files, then the process — later wins,
+ * so a variable exported in the shell overrides one in a file, as with Vite and Wrangler.
+ */
+export function readProjectEnv(dirs: readonly string[], processEnv: Env = process.env): Env {
+  const env: Env = {};
+  for (const dir of new Set(dirs)) {
+    const devVars = resolve(dir, '.dev.vars');
+    if (existsSync(devVars)) Object.assign(env, parseDevVars(readFileSync(devVars, 'utf8')));
+  }
+  for (const dir of new Set(dirs)) Object.assign(env, loadEnv('development', dir, ''));
+  return { ...env, ...processEnv };
+}
+
+/** One address, plainly: `name@domain`, no display name, no list. */
+const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+
+export function isRecipient(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 254 && ADDRESS.test(value);
+}
+
+export class TestSendError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly issues?: readonly { path: string; message: string }[]
+  ) {
+    super(message);
+  }
+}
+
+interface SendRequest {
+  key: string;
+  to: string;
+  props?: Record<string, unknown>;
+}
+
+function parseRequest(body: string): SendRequest {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    throw new TestSendError(400, 'the body must be JSON');
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new TestSendError(400, 'the body must be a JSON object');
+  }
+  const { key, to, props } = value as Record<string, unknown>;
+  if (typeof key !== 'string' || key === '')
+    throw new TestSendError(400, 'expected a template key');
+  if (!isRecipient(to)) throw new TestSendError(400, 'expected one email address to send to');
+  if (
+    props !== undefined &&
+    (typeof props !== 'object' || props === null || Array.isArray(props))
+  ) {
+    throw new TestSendError(400, 'props must be a JSON object');
+  }
+  return {
+    key,
+    to,
+    ...(props === undefined ? {} : { props: props as Record<string, unknown> }),
+  };
+}
+
+/** Render and send one test copy. Throws TestSendError with what to fix. */
+export async function sendTestEmail(options: {
+  config: unknown;
+  request: SendRequest;
+  env: Env;
+  /** Only for tests: the transport a provider would get. */
+  transport?: (provider: TestSendProvider, env: Env) => EmailTransport;
+}): Promise<TestSendResult> {
+  const { config, request, env } = options;
+  if (!isConfig(config)) throw new TestSendError(500, 'the project config did not load');
+  const provider = testSendProvider(env);
+  if (provider === null) {
+    throw new TestSendError(
+      412,
+      `test sends are off: ${testSendUnavailable(env) ?? 'no email provider'}. Set RESEND_API_KEY, ` +
+        'CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, or the AWS SES variables in .env or .dev.vars'
+    );
+  }
+  /* By id, as the page keys its registries (`byId` in server/project.ts) and the Worker renders. */
+  const registry = (config.templates?.email ?? {}) as Record<string, unknown>;
+  const template = Object.values(registry).find(
+    (entry): entry is EmailTemplate => isEmailTemplate(entry) && entry.id === request.key
+  );
+  if (template === undefined) {
+    throw new TestSendError(404, `no email template '${request.key}' is registered`);
+  }
+  const render = registryRenderer({ [template.id]: template }, config.email);
+  let rendered: Awaited<ReturnType<typeof render>>;
+  try {
+    rendered = await render(template.id, (request.props ?? { ...template.preview }) as never);
+  } catch (error) {
+    if (error instanceof TemplateValidationError) {
+      throw new TestSendError(422, 'the props do not match the template', error.issues);
+    }
+    throw new TestSendError(
+      422,
+      `the template failed to render: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  const { subject } = rendered;
+  const headers = unsubscribeHeaders(rendered.unsubscribeUrl, undefined);
+  const transport = (options.transport ?? testSendTransport)(provider, env);
+  let sent: { providerMessageId?: string };
+  try {
+    sent = await transport.send({
+      from: rendered.from,
+      to: request.to,
+      ...(rendered.replyTo === undefined ? {} : { replyTo: rendered.replyTo }),
+      subject,
+      html: rendered.html,
+      ...(headers === undefined ? {} : { headers }),
+      /* Every click is its own copy: a provider that de-duplicates must not drop the second one. */
+      idempotencyKey: `studio-test:${randomUUID()}`,
+    });
+  } catch (error) {
+    throw new TestSendError(502, error instanceof Error ? error.message : String(error));
+  }
+  return {
+    provider,
+    to: request.to,
+    subject,
+    ...(sent.providerMessageId === undefined ? {} : { providerMessageId: sent.providerMessageId }),
+  };
+}
+
+function readBody(req: IncomingMessage, limit = 1_000_000): Promise<string> {
+  return new Promise((resolveBody, reject) => {
+    let body = '';
+    req.setEncoding('utf8');
+    req.on('data', (chunk: string) => {
+      body += chunk;
+      if (body.length > limit) reject(new TestSendError(413, 'the body is too large'));
+    });
+    req.on('end', () => resolveBody(body));
+    req.on('error', reject);
+  });
+}
+
+/**
+ * `GET /__studio/test-send` answers which provider a send would use; `POST
+ * /__studio/test-send/email` sends. `rejection` is the studio's own-origin check
+ * (`studioRequestRejection`), passed in so this module does not import the server's.
+ */
+export function testSendPlugin(options: {
+  cwd: string;
+  configPath: string;
+  rejection: (req: IncomingMessage) => string | undefined;
+}): Plugin {
+  const { cwd, configPath, rejection } = options;
+  const envDirs = [cwd, dirname(configPath)];
+  const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
+    res.statusCode = status;
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('cache-control', 'no-store');
+    res.end(JSON.stringify(body));
+  };
+  let server: ViteDevServer | undefined;
+
+  return {
+    name: 'sendwend-studio:test-send',
+    configureServer(dev) {
+      server = dev;
+      dev.middlewares.use('/__studio/test-send', (req, res, next) => {
+        const path = (req.url ?? '/').split('?')[0];
+        const refused = rejection(req);
+        if (refused !== undefined) {
+          sendJson(res, 403, { error: refused });
+          return;
+        }
+        if (path === '/' || path === '') {
+          if (req.method !== 'GET' && req.method !== 'HEAD') {
+            res.setHeader('allow', 'GET, HEAD');
+            sendJson(res, 405, { error: 'GET only' });
+            return;
+          }
+          const env = readProjectEnv(envDirs);
+          const reason = testSendUnavailable(env);
+          const status: TestSendStatus = {
+            provider: testSendProvider(env),
+            ...(reason === undefined ? {} : { reason }),
+          };
+          sendJson(res, 200, status);
+          return;
+        }
+        if (path !== '/email') {
+          next();
+          return;
+        }
+        if (req.method !== 'POST') {
+          res.setHeader('allow', 'POST');
+          sendJson(res, 405, { error: 'a test send is a POST' });
+          return;
+        }
+        /* A form on another page cannot send JSON without a preflight the server never answers. */
+        if (!(req.headers['content-type'] ?? '').startsWith('application/json')) {
+          sendJson(res, 415, { error: 'the body must be application/json' });
+          return;
+        }
+        void (async () => {
+          try {
+            const request = parseRequest(await readBody(req));
+            const dev = server;
+            if (dev === undefined) throw new TestSendError(503, 'the studio is starting');
+            const mod = await dev.ssrLoadModule(configPath);
+            const result = await sendTestEmail({
+              config: mod.default,
+              request,
+              env: readProjectEnv(envDirs),
+            });
+            dev.config.logger.info(
+              `[sendwend] test email '${request.key}' sent to ${result.to} via ${result.provider}`
+            );
+            sendJson(res, 200, result);
+          } catch (error) {
+            const failure =
+              error instanceof TestSendError
+                ? error
+                : new TestSendError(500, error instanceof Error ? error.message : String(error));
+            server?.config.logger.error(`[sendwend] test send failed: ${failure.message}`);
+            sendJson(res, failure.status, {
+              error: failure.message,
+              ...(failure.issues === undefined ? {} : { issues: failure.issues }),
+            });
+          }
+        })();
+      });
+    },
+  };
+}

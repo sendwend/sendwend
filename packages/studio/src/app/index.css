@@ -402,14 +402,25 @@
   initial-value: 0%;
 }
 
+/* The hairline under a sticky header once something has scrolled beneath it; none at the top. */
+@property --header-edge {
+  syntax: '<percentage>';
+  inherits: false;
+  initial-value: 0%;
+}
+
 @keyframes header-fill {
   to {
     --header-fill: 70%;
+    --header-edge: 100%;
   }
 }
 
 @utility header-fill {
   background-color: color-mix(in oklab, var(--color-page) var(--header-fill), transparent);
+  /* A shadow, not a border: the header keeps its height whether the line shows or not. */
+  box-shadow: inset 0 -1px 0
+    color-mix(in oklab, var(--color-border) var(--header-edge), transparent);
   /* Frosted glass: what scrolls under it is blurred out rather than read through. */
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   backdrop-filter: saturate(180%) blur(20px);
@@ -422,5 +433,6 @@
   .header-fill,
   .md\:header-fill {
     --header-fill: 70%;
+    --header-edge: 100%;
   }
 }

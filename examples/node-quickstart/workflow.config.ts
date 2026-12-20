@@ -20,7 +20,7 @@ export default defineConfig({
   workflows: [welcome, checkoutRecovery, reengagement, trialEnding, winback, postPurchase],
   segments: [activated, proUsers, inactive7d, purchasers],
   templates,
-  email: { unsubscribeUrl: 'https://sendwend.com/unsubscribe' },
+  email: { unsubscribeUrl: 'https://sendwend.com/email-preferences' },
   // One day of journey time takes 10 seconds locally: the 3-day delay passes in 30 seconds
   runtime: { development: { timeScale: 8640, logMessages: true } },
 });

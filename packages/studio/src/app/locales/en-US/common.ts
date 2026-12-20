@@ -369,6 +369,28 @@ export default {
       'In memory only, never saved. Checked against the template’s props schema on every change.',
     previewLocale: 'Language',
     previewLocaleUnset: 'Not set',
+    testSend: {
+      button: 'Send test',
+      title: 'Send a test email',
+      recipient: 'Recipient',
+      send: 'Send',
+      sending: 'Sending…',
+      checking: 'Checking the email provider…',
+      via: 'Rendered on the dev server and sent through {{provider}}, with the props on this page.',
+      relay: 'Sent through react.email’s free relay',
+      relaySender:
+        'From preview@react.email: this template’s sender, reply-to and unsubscribe header are not used.',
+      relayStored: 'The recipient, subject and HTML go to react.email’s servers, which keep them.',
+      relayAccepted:
+        'Sent only means the relay took it; it does not pass on delivery errors. Limited to a few a minute.',
+      relayOwn: 'To send as this template does, add a provider of your own to .env or .dev.vars:',
+      relayOff: 'turns the relay off.',
+      noProvider: 'Test sends are off',
+      noProviderHint:
+        'Add one to .env or .dev.vars beside workflow.config.ts; it is read on every send, no restart needed.',
+      blocked: 'Fix the preview props first: a test send uses them as the preview does.',
+      sent: 'Test email sent to {{to}} via {{provider}}',
+    },
     previewPropsReset: 'Reset',
     previewPropsNotObject: 'Expected a JSON object',
     failure: {

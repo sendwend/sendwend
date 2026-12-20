@@ -148,9 +148,43 @@ journey from a template change. See `sendwend`'s README, "Versioning".
 
 The studio views your project; it never changes it. Edit workflows, templates
 and `workflow.config.ts` in your editor — Vite picks the change up and the
-canvas and previews refresh in place. There is no write-back, no publish
-button and no test send: a test send has effects outside the project, so it
-belongs in a command of its own.
+canvas and previews refresh in place. There is no write-back and no publish
+button.
+
+## Test send
+
+An email template's page has **Send test** at the top right, the way
+react-email's preview does: give a recipient (remembered in the browser) and
+the dev server renders the template with
+the props on the page — exactly as the Worker's `registryRenderer` would — and
+sends that one copy through a real provider. The page never hands the server
+HTML or a sender: it names a registered template, and the template's own from,
+reply-to and unsubscribe header go out with it.
+
+The provider comes from the environment beside the project, read again on
+every send (no restart): the process, `.env` / `.env.local` and `.dev.vars`.
+
+| Provider         | Variables                                                                       |
+| ---------------- | ------------------------------------------------------------------------------- |
+| Resend           | `RESEND_API_KEY`                                                                |
+| Cloudflare Email | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (allowed to send email)         |
+| Amazon SES       | `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` |
+
+With several configured the first in this order is used;
+`SENDWEND_TEST_TRANSPORT=resend|cloudflare|ses` picks one. Cloudflare Email
+goes through its REST API, not a Worker's `send_email` binding, so the copy is
+really delivered (the sender's domain must be onboarded in Cloudflare Email).
+
+With none configured, the copy goes through react.email's free relay
+(`https://react.email/api/send/test`, what react-email's preview uses), so a
+new project can send a test with no setup. The popover says so, and what it
+costs: the copy comes from `preview@react.email`, without the template's
+sender, reply-to or unsubscribe header; the recipient, subject and HTML are
+kept on react.email's servers; "sent" only means the relay took it; and it
+allows a few sends a minute. `SENDWEND_TEST_RELAY=off` turns it off. The credentials
+stay on the dev server — the page only learns which provider a send would use —
+and the endpoint takes a JSON POST from the studio's own page only. A test copy
+is not tracked and not recorded in reporting.
 
 ## Views
 

@@ -16,7 +16,12 @@ export function getTanstackQueryContext() {
 
   const queryClient = new QueryClient({
     queryCache: new QueryCache({ onError }),
-    mutationCache: new MutationCache({ onError }),
+    mutationCache: new MutationCache({
+      /* A mutation that shows its own error in place (`meta.inlineError`) is not toasted twice. */
+      onError: (error, _variables, _context, mutation) => {
+        if (mutation.meta?.inlineError !== true) onError(error);
+      },
+    }),
     defaultOptions: {
       // Definitions are read from the local filesystem and stats from the user's
       // own source; neither benefits from aggressive background refetching.
