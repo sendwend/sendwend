@@ -22,6 +22,7 @@ import type {
   JourneyReporting,
   JourneyStore,
   ProfileProps,
+  ProfileSnapshot,
   RunningInstance,
   RunningPin,
   SeedingSegment,
@@ -349,14 +350,24 @@ export class PostgresJourneyStore implements JourneyStore {
     return row === undefined ? undefined : asJson<ProfileProps>(row.props);
   }
 
-  async getProfiles(userIds: readonly string[]): Promise<Map<string, ProfileProps>> {
+  async getProfiles(userIds: readonly string[]): Promise<Map<string, ProfileSnapshot>> {
     if (userIds.length === 0) return new Map();
-    const rows = await this.sql.query<{ user_id: string; props: unknown }>(
-      `SELECT user_id, props FROM ${this.t.profile}
-       WHERE user_id IN (SELECT jsonb_array_elements_text($1::text::jsonb))`,
+    // One statement, one snapshot: the stamp is of the very facts the props were read with
+    const rows = await this.sql.query<{ user_id: string; props: unknown; stamp: string }>(
+      `SELECT u.user_id, p.props, ${this.factStamp('u.user_id')} AS stamp
+       FROM (SELECT DISTINCT jsonb_array_elements_text($1::text::jsonb) AS user_id) u
+       LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id`,
       [JSON.stringify(userIds)]
     );
-    return new Map(rows.map((row) => [row.user_id, asJson<ProfileProps>(row.props)]));
+    return new Map(
+      rows.map((row) => [
+        row.user_id,
+        {
+          props: row.props === null ? undefined : asJson<ProfileProps>(row.props),
+          stamp: row.stamp,
+        },
+      ])
+    );
   }
 
   async mergeProfile(
@@ -1468,7 +1479,9 @@ export class PostgresJourneyStore implements JourneyStore {
   private factStamp(user: string): string {
     return `md5(concat_ws('|',
       (SELECT props::text FROM ${this.t.profile} WHERE user_id = ${user}),
-      (SELECT count(*)::text FROM ${this.t.event} WHERE user_id = ${user}),
+      -- The events' ids as well as their number: a merge can drop a duplicate as one arrives
+      (SELECT count(*)::text || ':' || coalesce(sum(hashtext(event_id)::bigint)::text, '')
+         FROM ${this.t.event} WHERE user_id = ${user}),
       (SELECT string_agg(channel || ':' || coalesce(topic, '') || ':' || ts::text, ',' ORDER BY channel, topic)
          FROM ${this.t.suppression} WHERE user_id = ${user}),
       (SELECT string_agg(token || ':' || platform, ',' ORDER BY token)

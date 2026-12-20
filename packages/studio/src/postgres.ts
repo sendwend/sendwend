@@ -57,7 +57,9 @@ export interface PostgresStatsOptions {
    * Keep the pool's connections open and ready while the Studio runs: opened when the pool is,
    * and touched every few minutes. A connection to a database far away takes several round trips
    * to open (TCP, TLS, sign-in), more than the queries of a page; opened on demand, every page
-   * after a pause paid that first. `true` by default; `false` lets idle connections close.
+   * after a pause paid that first. Off by default: a pool kept warm holds connections open to the
+   * database the whole time the Studio runs, so a serverless one that suspends when idle never
+   * does. The CLI turns it on with `--keep-warm` (or `STATS_KEEP_WARM=1`).
    */
   keepWarm?: boolean;
 }
@@ -158,7 +160,7 @@ export function statsTimeScale(config: JourneyConfig, environment = 'production'
 }
 
 export function postgresStats(options: PostgresStatsOptions): StatsSource {
-  const sql = pool(options.connectionString, options.keepWarm ?? true);
+  const sql = pool(options.connectionString, options.keepWarm ?? false);
   const schema = options.config.database?.schema ?? DEFAULT_SCHEMA;
   /** A table of the engine's schema. */
   const t = (name: string) => sql(`${schema}.${name}`);

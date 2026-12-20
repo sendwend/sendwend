@@ -513,8 +513,19 @@ export interface SegmentVerdict {
    * it. Only that membership is dropped, not one begun since.
    */
   since?: number | undefined;
-  /** The user's `SegmentCandidate.stamp` the verdict was reached on: written only while it holds. */
+  /**
+   * The stamp of the facts the verdict was reached on — `SegmentCandidate.stamp` for one SQL
+   * reached in the listing, `ProfileSnapshot.stamp` for one the evaluator reached on a snapshot —
+   * written only while it holds.
+   */
   stamp?: string | undefined;
+}
+
+/** A user's profile as `getProfiles` read it, with the stamp of their facts in the same read. */
+export interface ProfileSnapshot {
+  props: ProfileProps | undefined;
+  /** As `SegmentCandidate.stamp`, of the facts at the moment `props` was read. */
+  stamp: string;
 }
 
 export interface JourneyStore {
@@ -657,8 +668,13 @@ export interface JourneyStore {
 
   /* --------------------------------- profiles -------------------------------- */
   getProfile(userId: string): Promise<ProfileProps | undefined>;
-  /** Several users' profiles in one read; those without one are left out. Optional: `getProfile` each otherwise. */
-  getProfiles?(userIds: readonly string[]): Promise<Map<string, ProfileProps>>;
+  /**
+   * Several users' profiles in one read, each with the stamp of their facts read in the same
+   * statement, so a verdict the evaluator reaches on that profile can name the exact facts it
+   * rested on (`SegmentVerdict.stamp`). Every user asked for is in the map, `props` undefined for
+   * one with no profile. Optional: the sweep evaluates user by user without it.
+   */
+  getProfiles?(userIds: readonly string[]): Promise<Map<string, ProfileSnapshot>>;
   /**
    * Merge-patch `props` into the stored profile (a null removes the property) and return the
    * result, atomically: two concurrent identifies cannot lose each other's keys. `at` is when the

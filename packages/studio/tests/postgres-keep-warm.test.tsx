@@ -44,7 +44,7 @@ const open = (keepWarm?: boolean) =>
 
 test('a reload with keepWarm off stops the warming, and turning it on again restarts it', async () => {
   // The pools map exists once the module has been imported
-  open();
+  open(true);
   await vi.advanceTimersByTimeAsync(0);
   const first = counter.pings;
   expect(first).toBeGreaterThan(0);
@@ -61,10 +61,16 @@ test('a reload with keepWarm off stops the warming, and turning it on again rest
 });
 
 test('evaluating the module again with the same setting keeps one timer', async () => {
-  open();
-  open();
+  open(true);
+  open(true);
   await vi.advanceTimersByTimeAsync(0);
   const first = counter.pings;
   await vi.advanceTimersByTimeAsync(4 * 60_000);
   expect(counter.pings).toBe(first * 2);
+});
+
+test('a pool is not kept warm unless asked', async () => {
+  open();
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(counter.pings).toBe(0);
 });

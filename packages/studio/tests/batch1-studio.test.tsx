@@ -93,6 +93,18 @@ describe('S5a: cloudflare.config.ts reading & built-in stats resolution', () => 
     ).toMatchObject({ connectionString: 'postgres://env' });
   });
 
+  test('built-in stats keep their connections warm only when asked', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio-warm-'));
+    const url = { databaseUrl: 'postgres://db' };
+    expect(await resolveBuiltinStats(dir, url, {})).not.toHaveProperty('keepWarm');
+    expect(await resolveBuiltinStats(dir, { ...url, keepWarm: true }, {})).toMatchObject({
+      keepWarm: true,
+    });
+    expect(await resolveBuiltinStats(dir, url, { STATS_KEEP_WARM: '1' })).toMatchObject({
+      keepWarm: true,
+    });
+  });
+
   test('resolveBuiltinStats prioritizes --database-url > STATS_DATABASE_URL > --cf-config and sets environment defaults', async () => {
     const dir = FIXTURE_DIR;
 
