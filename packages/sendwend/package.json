@@ -27,7 +27,8 @@
   },
   "files": [
     "dist",
-    "src/cloudflare/workers.d.ts"
+    "src/cloudflare/workers.d.ts",
+    "upgrade"
   ],
   "type": "module",
   "exports": {
