@@ -206,6 +206,8 @@ export interface ResolvedSubject {
   merge?: SubjectMerge | undefined;
   /** With both ids, the anonymous subject became a new user in place: its user id is new. */
   promoted?: boolean | undefined;
+  /** Whether the subject has an erasure tombstone, when the lookup read it; undefined: not read. */
+  erased?: boolean | undefined;
 }
 
 /** An instance of a user still in the ledger, and whether its runner was admitted (see `admitInstance`). */
