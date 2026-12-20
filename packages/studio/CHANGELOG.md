@@ -1,5 +1,12 @@
 # @sendwend/studio
 
+## 3.3.1
+
+### Patch Changes
+
+- Updated dependencies [cffc5c4]
+  - sendwend@14.4.0
+
 ## 3.3.0
 
 ### Minor Changes
