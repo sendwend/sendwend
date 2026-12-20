@@ -412,6 +412,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
         segments: ['has_push'],
         verdicts: { has_push: true },
         members: {},
+        stamp: expect.any(String),
       },
     ]);
 

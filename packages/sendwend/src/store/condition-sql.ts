@@ -275,7 +275,8 @@ function compare(
 /**
  * An ordering of two values of one type; across types JavaScript coerces, so that is the
  * evaluator's to answer. Strings compare by code point, what `COLLATE "C"` does on UTF-8: JavaScript
- * compares UTF-16 units, which differs only between an astral character and U+E000 to U+FFFF.
+ * compares UTF-16 units, which differs only between an astral character and U+E000 to U+FFFF, so
+ * a value that could meet that pair is left to the evaluator too.
  */
 function order(
   scalar: () => string,
@@ -291,7 +292,21 @@ function order(
     same = `(CASE WHEN jsonb_typeof(${actual}) = 'number' THEN (${actual})::numeric ${operator} ${bound} END)`;
   } else if (typeof value === 'string') {
     const bound = `${context.bind(value)}::text`;
-    same = `(CASE WHEN jsonb_typeof(${actual}) = 'string' THEN (${actual} #>> '{}') COLLATE "C" ${operator} ${bound} END)`;
+    const text = `(${actual} #>> '{}')`;
+    // The two orders part only where one side has an astral character and the other one of
+    // U+E000 to U+FFFF: such a value is the evaluator's. The bound is known here, so only the
+    // characters that can disagree with it are looked for
+    const astral = /[\uD800-\uDFFF]/.test(value);
+    const high = /[\uE000-\uFFFF]/.test(value);
+    const unsure = [
+      ...(astral ? [`${text} ~ '[\\uE000-\\uFFFF]'`] : []),
+      ...(high ? [`${text} ~ '[\\U00010000-\\U0010FFFF]'`] : []),
+    ];
+    const compared = `${text} COLLATE "C" ${operator} ${bound}`;
+    same =
+      unsure.length === 0
+        ? `(CASE WHEN jsonb_typeof(${actual}) = 'string' THEN ${compared} END)`
+        : `(CASE WHEN jsonb_typeof(${actual}) = 'string' AND NOT (${unsure.join(' OR ')}) THEN ${compared} END)`;
   }
   return `(CASE WHEN ${actual} IS NULL THEN FALSE ELSE ${same} END)`;
 }

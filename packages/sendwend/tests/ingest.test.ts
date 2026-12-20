@@ -1099,6 +1099,96 @@ describe('the sweep writes what it can settle a page at a time', () => {
     expect(await members('score_text')).toEqual(all);
   });
 
+  /** A new segment (being seeded) with this condition. */
+  const seedingSegment = (id: string, condition: unknown) =>
+    database.pg.query(
+      `INSERT INTO workflow.segment (id, condition, hash, seeding_since)
+       VALUES ($1, $2::jsonb, $3, now())`,
+      [id, JSON.stringify(condition), `h-${id}`]
+    );
+
+  /** The store, running `meanwhile` after the page is listed and before it is acted on. */
+  const listedThen = (store: JourneyStore, meanwhile: () => Promise<void>) => {
+    let done = false;
+    return new Proxy(store, {
+      get(target, property, receiver) {
+        if (property !== 'listSegmentCandidates') return Reflect.get(target, property, receiver);
+        return async (page: Parameters<JourneyStore['listSegmentCandidates']>[0]) => {
+          const listed = await target.listSegmentCandidates(page);
+          if (!done) {
+            done = true;
+            await meanwhile();
+          }
+          return listed;
+        };
+      },
+    });
+  };
+
+  test('an entry SQL decided is not written once the facts it rests on changed', async () => {
+    const { env, store } = setup();
+    await seedingSegment('pro', { type: 'property', path: 'plan', op: 'eq', value: 'pro' });
+    await store.mergeProfile('u1', { plan: 'pro' });
+    await store.mergeProfile('u2', { plan: 'pro' });
+    // u1 is downgraded between the listing and the write
+    const racing = listedThen(store, async () => {
+      await store.mergeProfile('u1', { plan: 'free' });
+    });
+    const result = await sweepSegments(env, racing);
+    expect(result.finished).toBe(true);
+    expect(await store.isSegmentMember('pro', 'u1')).toBe(false);
+    expect(await store.isSegmentMember('pro', 'u2')).toBe(true);
+  });
+
+  test('an entry the evaluator decided is not written once the facts changed', async () => {
+    const { env, store } = setup();
+    await seedingSegment('score_text', { type: 'property', path: 'score', op: 'gt', value: '50' });
+    await store.mergeProfile('u1', { score: '90' });
+    const racing = listedThen(store, async () => {
+      await store.mergeProfile('u1', { score: '10' });
+    });
+    await sweepSegments(env, racing);
+    expect(await store.isSegmentMember('score_text', 'u1')).toBe(false);
+  });
+
+  test('a leave is not written once the user left and entered again meanwhile', async () => {
+    const { env, store } = setup();
+    await seedingSegment('pro', { type: 'property', path: 'plan', op: 'eq', value: 'pro' });
+    await store.mergeProfile('u1', { plan: 'free' });
+    await store.addSegmentMember('pro', 'u1', 1, []);
+    // Listed as a member who no longer matches; meanwhile they leave, upgrade, and enter again
+    // with a start owed
+    const racing = listedThen(store, async () => {
+      await store.removeSegmentMember('pro', 'u1');
+      await store.mergeProfile('u1', { plan: 'pro' });
+      await store.addSegmentMember('pro', 'u1', 2, ['welcome']);
+    });
+    await sweepSegmentsPaged(env, racing, {});
+    expect(await store.isSegmentMember('pro', 'u1')).toBe(true);
+    expect(await store.pendingSegmentStarts('pro', 'u1')).toEqual([
+      { workflow: 'welcome', since: 2 },
+    ]);
+  });
+
+  test('a page cut at its deadline counts the users SQL settled past the cursor', async () => {
+    const { env } = setup();
+    await seedingSegment('docs', { type: 'property', path: 'docs_count', op: 'gt', value: 50 });
+    // The first ones need the evaluator (a string against a number), the rest SQL decides
+    const evaluator = SWEEP_BATCH + 1;
+    await database.pg.query(
+      `INSERT INTO workflow.profile (user_id, props)
+       SELECT 'u' || lpad(i::text, 4, '0'),
+         jsonb_build_object('docs_count', case when i < $1 then to_jsonb('90'::text) else to_jsonb(90) end)
+       FROM generate_series(0, $2 - 1) AS i`,
+      [evaluator, 300]
+    );
+    const first = await sweepSegmentsPaged(env, database.store, { deadline: Date.now() - 1 });
+    expect(first.more).toBe(true);
+    const second = await sweepSegmentsPaged(env, database.store, { after: first.lastUserId });
+    expect(first.evaluated + second.evaluated).toBe(300);
+    expect(await rows('segment_member', "segment = 'docs'")).toBe(300);
+  });
+
   test('a bulk entry is refused for an erased user', async () => {
     const { store } = setup();
     await store.mergeProfile('u1', {});

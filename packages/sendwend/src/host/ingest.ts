@@ -635,8 +635,10 @@ async function inParallel<T>(
  * no workflow is routed from or that is still being seeded (a new segment's first pass) — are
  * written in bulk (`applySegmentVerdicts`): what SQL decided at once, before anyone is evaluated,
  * and what the evaluator decided, from reads only, with each batch of users it evaluated, whose
- * profiles it reads in one statement. A leave drops only the membership it saw, and leaves one
- * that owes a start by then to the per-user path; a bulk write that fails falls back to it. An
+ * profiles it reads in one statement. Each write holds only while the user's facts are as they
+ * were listed (`SegmentCandidate.stamp`): one whose facts changed meanwhile is decided again by
+ * the per-user path, as is everyone of a bulk write that fails. A leave drops only the
+ * membership it saw, and leaves one that owes a start by then to the per-user path. An
  * entry that owes a start, or a membership with a start pending, goes through `refreshSegments`
  * user by user. Users are evaluated in batches of `SWEEP_BATCH`, `SWEEP_CONCURRENCY` at a time,
  * in order; past `deadline` (epoch ms) the page stops after the batch in flight and reports the
@@ -703,16 +705,19 @@ export async function sweepSegmentsPaged(
    */
   const apply = async (enter: SegmentVerdict[], leave: SegmentVerdict[]) => {
     if (enter.length === 0 && leave.length === 0) return;
+    let again: SegmentVerdict[];
     try {
-      await store.applySegmentVerdicts?.({ enter, leave }, now);
+      // Those whose facts changed since they were read come back: decided again, user by user
+      again = (await store.applySegmentVerdicts?.({ enter, leave }, now)) ?? [];
     } catch (error) {
       console.error('[workflow] writing a sweep page in bulk failed, going user by user', error);
-      const byUser = new Map<string, string[]>();
-      for (const { userId, segment } of [...enter, ...leave]) {
-        byUser.set(userId, [...(byUser.get(userId) ?? []), segment]);
-      }
-      await inParallel([...byUser], SWEEP_CONCURRENCY, ([userId, named]) => refresh(userId, named));
+      again = [...enter, ...leave];
     }
+    const byUser = new Map<string, string[]>();
+    for (const { userId, segment } of again) {
+      byUser.set(userId, [...(byUser.get(userId) ?? []), segment]);
+    }
+    await inParallel([...byUser], SWEEP_CONCURRENCY, ([userId, named]) => refresh(userId, named));
   };
 
   const enter: SegmentVerdict[] = [];
@@ -721,16 +726,19 @@ export async function sweepSegmentsPaged(
   const work: { userId: string; decide: string[]; refresh: string[] }[] = [];
   /** Per user: the segments they are a member of, each with since when (for a leave to name). */
   const membersOf = new Map<string, Record<string, number>>();
-  for (const { userId, segments: named, verdicts, members } of candidates) {
+  /** Per user: their facts as listed, for a bulk write to check they still hold. */
+  const stampOf = new Map<string, string | undefined>();
+  for (const { userId, segments: named, verdicts, members, stamp } of candidates) {
     membersOf.set(userId, members ?? {});
+    stampOf.set(userId, stamp);
     const decide: string[] = [];
     const rest: string[] = [];
     for (const segment of named) {
       const verdict = bulk ? verdicts?.[segment] : undefined;
       if (verdict === false && members?.[segment] !== undefined) {
-        leave.push({ segment, userId, since: members[segment] });
+        leave.push({ segment, userId, since: members[segment], stamp });
       } else if (verdict === true && owesNoStart.has(segment)) {
-        enter.push({ segment, userId });
+        enter.push({ segment, userId, stamp });
       } else if (verdict === null && owesNoStart.has(segment) && members !== undefined) {
         decide.push(segment);
       } else rest.push(segment);
@@ -766,9 +774,10 @@ export async function sweepSegmentsPaged(
           if (definition === undefined) continue;
           const matches = await evaluateCondition(definition, facts, now);
           const since = members[segment];
-          if (matches && since === undefined) decidedEnter.push({ segment, userId });
+          const stamp = stampOf.get(userId);
+          if (matches && since === undefined) decidedEnter.push({ segment, userId, stamp });
           else if (!matches && since !== undefined) {
-            decidedLeave.push({ segment, userId, since });
+            decidedLeave.push({ segment, userId, since, stamp });
           }
         } catch (error) {
           console.error(`[workflow] segment ${segment} for ${userId} failed`, error);
@@ -784,7 +793,9 @@ export async function sweepSegmentsPaged(
       // settled above are no longer candidates when the rest of the page is listed again
       const resumeAfter = listed[listed.findIndex((c) => c.userId === next.userId) - 1]?.userId;
       if (resumeAfter !== undefined && resumeAfter !== page.after) {
-        const evaluated = candidates.findIndex((c) => c.userId === next.userId);
+        // Everyone this page settled: all but the users still to evaluate. Those past the cursor
+        // that SQL settled on its own are done too, and will not be listed again
+        const evaluated = candidates.length - (work.length - (i + SWEEP_BATCH));
         return { evaluated, started, lastUserId: resumeAfter, more: true };
       }
     }

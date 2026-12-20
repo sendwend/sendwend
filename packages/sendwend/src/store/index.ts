@@ -496,6 +496,12 @@ export interface SegmentCandidate {
   verdicts?: Record<string, boolean | null> | undefined;
   /** Of the segments in `verdicts`, those the user is a member of now, each with since when (epoch ms). */
   members?: Record<string, number> | undefined;
+  /**
+   * What the user's facts were when the page was listed — their profile, events, opt-outs and
+   * devices — as an opaque value that changes whenever any of them does. A bulk write carries it
+   * back (`SegmentVerdict.stamp`) and is only made while it still holds.
+   */
+  stamp?: string | undefined;
 }
 
 /** One membership the segment sweep settled without the evaluator (`applySegmentVerdicts`). */
@@ -507,6 +513,8 @@ export interface SegmentVerdict {
    * it. Only that membership is dropped, not one begun since.
    */
   since?: number | undefined;
+  /** The user's `SegmentCandidate.stamp` the verdict was reached on: written only while it holds. */
+  stamp?: string | undefined;
 }
 
 export interface JourneyStore {
@@ -803,13 +811,15 @@ export interface JourneyStore {
    * `enter` as `addSegmentMember(segment, user, ts, [])` would (an entry that owes no start: the
    * segment has no routed workflow or is being seeded), `leave` as `removeSegmentMember` — except
    * that a membership begun since `since`, or one owing a start by now, is left alone for the
-   * per-user path. What a per-user call costs in round trips, this costs once for a batch of
-   * users. Optional: without it the sweep makes the per-user calls.
+   * per-user path. A verdict whose `stamp` no longer holds (the user's facts changed since it was
+   * reached) is not written either: those come back, for the caller to decide again. What a
+   * per-user call costs in round trips, this costs once for a batch of users. Optional: without
+   * it the sweep makes the per-user calls.
    */
   applySegmentVerdicts?(
     verdicts: { enter: readonly SegmentVerdict[]; leave: readonly SegmentVerdict[] },
     ts: number
-  ): Promise<void>;
+  ): Promise<SegmentVerdict[]>;
 
   /* ------------------------------- entry ledger ------------------------------- */
   /**
