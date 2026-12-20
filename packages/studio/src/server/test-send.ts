@@ -39,6 +39,8 @@ export type TestSendProvider = 'resend' | 'cloudflare' | 'ses' | 'react-email';
 /** What the page may know before a send: which provider, never its credentials. */
 export interface TestSendStatus {
   provider: TestSendProvider | null;
+  /** With no provider: why, and what to change. */
+  reason?: string;
 }
 
 export interface TestSendResult {
@@ -79,13 +81,31 @@ function configured(provider: OwnProvider, env: Env): boolean {
 /** The provider a send would use, or null when none is configured. */
 export function testSendProvider(env: Env): TestSendProvider | null {
   const wanted = env.SENDWEND_TEST_TRANSPORT?.trim().toLowerCase();
+  const relayOff = OFF.has((env.SENDWEND_TEST_RELAY ?? '').trim().toLowerCase());
   if (wanted !== undefined && wanted !== '') {
+    if (wanted === 'react-email') return relayOff ? null : 'react-email';
     const named = PROVIDERS.find((provider) => provider === wanted);
     return named !== undefined && configured(named, env) ? named : null;
   }
   const own = PROVIDERS.find((provider) => configured(provider, env));
   if (own !== undefined) return own;
-  return OFF.has((env.SENDWEND_TEST_RELAY ?? '').trim().toLowerCase()) ? null : 'react-email';
+  return relayOff ? null : 'react-email';
+}
+
+/** Why `testSendProvider` found none, in words that say what to change; undefined when it found one. */
+export function testSendUnavailable(env: Env): string | undefined {
+  if (testSendProvider(env) !== null) return undefined;
+  const wanted = env.SENDWEND_TEST_TRANSPORT?.trim().toLowerCase();
+  if (wanted !== undefined && wanted !== '') {
+    if (wanted === 'react-email') {
+      return 'SENDWEND_TEST_TRANSPORT is react-email, but SENDWEND_TEST_RELAY turns the relay off';
+    }
+    if (!(PROVIDERS as readonly string[]).includes(wanted)) {
+      return `SENDWEND_TEST_TRANSPORT is '${wanted}', which is none of resend, cloudflare, ses or react-email`;
+    }
+    return `SENDWEND_TEST_TRANSPORT is '${wanted}', but its variables are not set`;
+  }
+  return 'no email provider is configured and SENDWEND_TEST_RELAY turns the react.email relay off';
 }
 
 /**
@@ -224,9 +244,8 @@ export async function sendTestEmail(options: {
   if (provider === null) {
     throw new TestSendError(
       412,
-      'no email provider is configured for test sends and the react.email relay is off ' +
-        '(SENDWEND_TEST_RELAY): set RESEND_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, ' +
-        'or the AWS SES variables in .env or .dev.vars'
+      `test sends are off: ${testSendUnavailable(env) ?? 'no email provider'}. Set RESEND_API_KEY, ` +
+        'CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, or the AWS SES variables in .env or .dev.vars'
     );
   }
   /* By id, as the page keys its registries (`byId` in server/project.ts) and the Worker renders. */
@@ -326,7 +345,12 @@ export function testSendPlugin(options: {
             sendJson(res, 405, { error: 'GET only' });
             return;
           }
-          const status: TestSendStatus = { provider: testSendProvider(readProjectEnv(envDirs)) };
+          const env = readProjectEnv(envDirs);
+          const reason = testSendUnavailable(env);
+          const status: TestSendStatus = {
+            provider: testSendProvider(env),
+            ...(reason === undefined ? {} : { reason }),
+          };
           sendJson(res, 200, status);
           return;
         }

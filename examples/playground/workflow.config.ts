@@ -63,7 +63,7 @@ export default defineConfig({
   ],
   actions: [issueCoupon],
   templates,
-  email: { unsubscribeUrl: 'https://sendwend.com/unsubscribe' },
+  email: { unsubscribeUrl: 'https://sendwend.com/email-preferences' },
   runtime: {
     development: { timeScale: 600, logMessages: true },
     production: { timeScale: 1, logMessages: false },

@@ -190,6 +190,8 @@ function EmailView() {
   const previewProps = override?.id === id ? override.props : undefined;
   /* The editor's text that is not JSON, for this template: a test send waits for valid props. */
   const [invalidFor, setInvalidFor] = useState<string | undefined>();
+  /* Leaving a template drops it, as the editor does its text: coming back shows valid props. */
+  if (invalidFor !== undefined && invalidFor !== id) setInvalidFor(undefined);
 
   /* Only email renders a document; every other channel's content is data. */
   const found = lookupTemplate(config, activeChannel, key);

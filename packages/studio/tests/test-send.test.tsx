@@ -14,6 +14,7 @@ import {
   readProjectEnv,
   sendTestEmail,
   testSendProvider,
+  testSendUnavailable,
 } from '../src/server/test-send';
 
 const greeting = emailTemplate({
@@ -72,6 +73,23 @@ describe('test send provider', () => {
     expect(testSendProvider(both)).toBe('resend');
     expect(testSendProvider({ ...both, SENDWEND_TEST_TRANSPORT: 'cloudflare' })).toBe('cloudflare');
     expect(testSendProvider({ ...both, SENDWEND_TEST_TRANSPORT: 'ses' })).toBeNull();
+    expect(testSendProvider({ ...both, SENDWEND_TEST_TRANSPORT: 'react-email' })).toBe(
+      'react-email'
+    );
+  });
+
+  test('says why there is none', () => {
+    expect(testSendUnavailable({})).toBeUndefined();
+    expect(testSendUnavailable({ SENDWEND_TEST_RELAY: 'off' })).toMatch(/relay off/);
+    expect(testSendUnavailable({ SENDWEND_TEST_TRANSPORT: 'resnd' })).toMatch(
+      /'resnd', which is none/
+    );
+    expect(testSendUnavailable({ SENDWEND_TEST_TRANSPORT: 'resend' })).toMatch(
+      /variables are not set/
+    );
+    expect(
+      testSendUnavailable({ SENDWEND_TEST_TRANSPORT: 'react-email', SENDWEND_TEST_RELAY: 'off' })
+    ).toMatch(/turns the relay off/);
   });
 
   test('reads .dev.vars and .env files, the process winning', () => {

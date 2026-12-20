@@ -41,8 +41,11 @@ const DARK = `
   .email-logo { filter: invert(1) !important; }
 }`;
 
-/** Sendwend's logo files as sendwend.com serves them: the mark and the name, and the mark alone. */
-const BRAND = 'https://sendwend.com/brand';
+/**
+ * Sendwend's mark as sendwend.com serves it: a 128px PNG, not the brand SVGs, because Gmail and
+ * Outlook show no SVG images. The name beside it is text, so it reads with images off too.
+ */
+const MARK = 'https://sendwend.com/logo.png';
 
 function Header() {
   return (
@@ -50,12 +53,15 @@ function Header() {
       <Row>
         <Column>
           <Img
-            src={`${BRAND}/logo.svg`}
-            alt="Sendwend"
-            width={123}
+            src={MARK}
+            alt=""
+            width={24}
             height={24}
-            className="email-logo"
+            className="email-logo inline-block align-middle"
           />
+          <span className="email-ink text-ink ml-2 align-middle text-[17px] font-semibold">
+            Sendwend
+          </span>
         </Column>
         <Column align="right">
           <Text className="email-muted text-muted m-0 text-right text-xs">Customer journeys</Text>
@@ -71,7 +77,7 @@ function Footer() {
   return (
     <Section className="px-1 pt-7 text-center">
       <Img
-        src={`${BRAND}/icon.svg`}
+        src={MARK}
         alt="Sendwend"
         width={24}
         height={24}

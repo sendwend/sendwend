@@ -385,7 +385,7 @@ export default {
         'Sent only means the relay took it; it does not pass on delivery errors. Limited to a few a minute.',
       relayOwn: 'To send as this template does, add a provider of your own to .env or .dev.vars:',
       relayOff: 'turns the relay off.',
-      noProvider: 'No email provider, and the react.email relay is off',
+      noProvider: 'Test sends are off',
       noProviderHint:
         'Add one to .env or .dev.vars beside workflow.config.ts; it is read on every send, no restart needed.',
       blocked: 'Fix the preview props first: a test send uses them as the preview does.',

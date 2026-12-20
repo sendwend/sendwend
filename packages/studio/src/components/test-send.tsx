@@ -86,7 +86,8 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
 
   const status = useQuery({
     queryKey: ['test-send-status'],
-    queryFn: () => studioGet<{ provider: Provider | null }>('/__studio/test-send', {}),
+    queryFn: () =>
+      studioGet<{ provider: Provider | null; reason?: string }>('/__studio/test-send', {}),
     /* Read again on every open: an edit to .env applies without a restart. */
     enabled: open,
     staleTime: 0,
@@ -195,6 +196,7 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
                   style={superellipse}
                 >
                   <p className="font-medium text-primary">{t('emails.testSend.noProvider')}</p>
+                  {status.data.reason !== undefined && <p className="mt-1">{status.data.reason}</p>}
                   <p className="mt-1">{t('emails.testSend.noProviderHint')}</p>
                   <ProviderVariables />
                 </div>

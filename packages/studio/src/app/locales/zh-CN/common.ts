@@ -372,7 +372,7 @@ export default {
       relayAccepted: '显示已发送只代表中转收下了请求，它不会转告送达失败。每分钟只能发几封。',
       relayOwn: '要按模板真实的发件人发送，在 .env 或 .dev.vars 中配置自己的服务商：',
       relayOff: '可以关掉中转。',
-      noProvider: '没有配置邮件服务，react.email 中转也已关闭',
+      noProvider: '测试发送已关闭',
       noProviderHint:
         '在 workflow.config.ts 旁的 .env 或 .dev.vars 中添加一个；每次发送都会重新读取，无需重启。',
       blocked: '请先修正预览 props：测试发送和预览使用同一份 props。',
