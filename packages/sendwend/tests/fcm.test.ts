@@ -114,7 +114,7 @@ const message = {
   channel: 'push' as const,
   template: 'comeback',
   props: { name: 'Ada' },
-  userId: 'u1',
+  subject: 'u1',
   recipient: 'fcm-token-1',
   idempotencyKey: 'inst:0',
 };

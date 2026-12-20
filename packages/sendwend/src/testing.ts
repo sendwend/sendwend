@@ -452,7 +452,8 @@ export function createSimulator<C extends Contract | undefined = Contract | unde
     Date.now = () => now;
     try {
       const outcome = await runJourney(workflow, {
-        userId,
+        // The simulator's person has one id: the subject is the user id
+        subject: userId,
         instanceId,
         enteredAtMs: trigger?.ts ?? startAt,
         trigger,

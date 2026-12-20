@@ -517,7 +517,7 @@ describe('EmailSender', () => {
     channel: 'email',
     template: 'welcome',
     props: {},
-    userId: 'u1',
+    subject: 'u1',
     recipient: 'ada@example.com',
     idempotencyKey: 'inst:0',
   };
@@ -614,7 +614,7 @@ describe('List-Unsubscribe headers', () => {
       channel: 'email' as const,
       template: 't',
       props: {},
-      userId: 'u1',
+      subject: 'u1',
       recipient: 'ada@example.com',
       idempotencyKey: 'i:0',
       tracking: { unsubscribe: oneClick },

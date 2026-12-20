@@ -4,6 +4,7 @@ import { postgresJsClient } from '../../src/postgres-js';
 import { type Engagement, type MessageRecord, UserErasedError } from '../../src/store/index';
 import { PostgresJourneyStore, type SqlClientLike } from '../../src/store/postgres';
 import { TABLES, renderPostgresDdl } from '../../src/store/tables';
+import { knownOnFirstFact, seedUsers } from '../pglite';
 
 /**
  * The per-user mutual exclusion of the Postgres store (user-lock.ts: every write about a user,
@@ -103,7 +104,7 @@ const copy = (userId: string, key: string): MessageRecord => ({
   template: 'welcome',
   channel: 'email',
   topic: null,
-  userId,
+  subject: userId,
   sentAt: 1,
 });
 
@@ -130,14 +131,15 @@ const WRITES: Write[] = [
     name: 'insertEvent',
     tables: ['event'],
     refused: true,
-    run: (store, userId) => store.insertEvent({ id: 'e1', userId, event: 'x', ts: 1, payload: {} }),
+    run: (store, userId) =>
+      store.insertEvent({ id: 'e1', subject: userId, event: 'x', ts: 1, payload: {} }),
   },
   {
     name: 'upsertDevice',
     tables: ['device'],
     refused: true,
     run: (store, userId) =>
-      store.upsertDevice({ token: `t-${userId}`, userId, platform: 'ios', at: 1 }),
+      store.upsertDevice({ token: `t-${userId}`, subject: userId, platform: 'ios', at: 1 }),
   },
   {
     // An erased user is left out of the evaluation: nothing written, nothing thrown
@@ -157,7 +159,12 @@ const WRITES: Write[] = [
     tables: ['instance'],
     refused: false,
     run: (store, userId) =>
-      store.reporting.instanceStarted({ workflow: 'w', instanceId: `i-${userId}`, userId, at: 1 }),
+      store.reporting.instanceStarted({
+        workflow: 'w',
+        instanceId: `i-${userId}`,
+        subject: userId,
+        at: 1,
+      }),
   },
   {
     name: 'reporting.recordMessage',
@@ -199,7 +206,7 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
     new PostgresJourneyStore(gate.wrap(postgresJsClient(b)), { schema });
   const entry = (userId: string, instanceId: string) => ({
     workflow: 'w',
-    userId,
+    subject: userId,
     instanceId,
     hash: 'h',
     ts: 1,
@@ -209,7 +216,7 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
   });
   // Both read on connection B: only once no gate holds a transaction there
   const rows = async (table: string) =>
-    (await b.unsafe(`SELECT user_id FROM "${schema}"."${table}"`)).map((row) => row.user_id);
+    (await b.unsafe(`SELECT subject_id FROM "${schema}"."${table}"`)).map((row) => row.subject_id);
   const count = async (table: string) =>
     Number((await b.unsafe(`SELECT count(*)::int AS c FROM "${schema}"."${table}"`))[0]?.c);
 
@@ -227,6 +234,7 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
     a = connect({ default_transaction_isolation: 'repeatable read' });
     b = connect();
     await a.unsafe(renderPostgresDdl(schema));
+    await a.unsafe(knownOnFirstFact(schema));
     storeA = new PostgresJourneyStore(postgresJsClient(a), { schema });
     storeB = new PostgresJourneyStore(postgresJsClient(b), { schema });
   }, 30_000);
@@ -242,7 +250,8 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
         .map((t) => `"${schema}"."${t.name}"`)
         .join(', ')}`
     );
-    // A segment everyone is in, for the segment engine's writes
+    // The users the tests name, and a segment everyone is in, for the segment engine's writes
+    await seedUsers(postgresJsClient(a), ['u1', 'u2'], schema);
     await a.unsafe(
       `INSERT INTO "${schema}".segment (id, condition, hash, seeding_since, seed_cursor)
        VALUES ('s', '{"type":"and","conditions":[]}', 'h', NULL, NULL)`
@@ -452,14 +461,14 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
 
     expect(await storeB.mergeProfile('u2', { plan: 'free' })).toEqual({ plan: 'free' });
     expect(
-      await storeB.insertEvent({ id: 'e', userId: 'u2', event: 'x', ts: 1, payload: {} })
+      await storeB.insertEvent({ id: 'e', subject: 'u2', event: 'x', ts: 1, payload: {} })
     ).toBe(true);
     await storeB.subscribe('h2', 'u2', ['x'], 1);
     await storeB.segments.refresh('u2', { all: true }, 1);
     await storeB.reporting.instanceStarted({
       workflow: 'w',
       instanceId: 'i2',
-      userId: 'u2',
+      subject: 'u2',
       at: 1,
     });
     const id = await storeB.reporting.recordMessage(copy('u2', 'k2'));
@@ -477,13 +486,13 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
 
   test('after forgetUser the tables are empty at once, and a repeat is idempotent', async () => {
     await storeA.mergeProfile('u1', { plan: 'pro' });
-    await storeA.insertEvent({ id: 'e', userId: 'u1', event: 'x', ts: 1, payload: {} });
-    await storeA.upsertDevice({ token: 't', userId: 'u1', platform: 'ios', at: 1 });
+    await storeA.insertEvent({ id: 'e', subject: 'u1', event: 'x', ts: 1, payload: {} });
+    await storeA.upsertDevice({ token: 't', subject: 'u1', platform: 'ios', at: 1 });
     await storeA.subscribe('h', 'u1', ['x'], 1);
     await storeA.segments.refresh('u1', { all: true }, 1);
     // Segment 's' has no route, so the start it would owe is written by hand
     await a.unsafe(
-      `INSERT INTO "${schema}"."segment_start" (occurrence, workflow, segment, user_id, ts, next_attempt_at, attempts)
+      `INSERT INTO "${schema}"."segment_start" (occurrence, workflow, segment, subject_id, ts, next_attempt_at, attempts)
        VALUES ('o', 'w', 's', 'u1', now(), now(), 0)`
     );
     expect(await storeA.enterJourney(entry('u1', 'i1'))).toBe('entered');
@@ -491,13 +500,13 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
     await storeA.reporting.instanceStarted({
       workflow: 'w',
       instanceId: 'i1',
-      userId: 'u1',
+      subject: 'u1',
       at: 1,
     });
     const id = await storeA.reporting.recordMessage(copy('u1', 'k1'));
     await storeA.reporting.recordLinks(id, ['https://example.com/a']);
     expect(await storeA.reporting.recordOpen(id, () => person(2))).toBe(true);
-    expect(await storeA.reporting.recordUnsubscribe(id, 3)).toEqual({ topic: null, userId: 'u1' });
+    expect(await storeA.reporting.recordUnsubscribe(id, 3)).toEqual({ topic: null, subject: 'u1' });
     const userTables = [
       'profile',
       'event',
@@ -525,7 +534,7 @@ describe.skipIf(url === undefined || url === '')('Postgres user locks over two c
     const erasedAt = async () =>
       (
         await b.unsafe(
-          `SELECT (extract(epoch FROM erased_at) * 1000)::bigint::text AS at FROM "${schema}"."erasure" WHERE user_id = 'u1'`
+          `SELECT (extract(epoch FROM erased_at) * 1000)::bigint::text AS at FROM "${schema}"."erasure" WHERE subject_id = 'u1'`
         )
       )[0]?.at;
     expect(await erasedAt()).toBe('6');

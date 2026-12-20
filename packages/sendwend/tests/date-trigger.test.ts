@@ -53,7 +53,7 @@ const bundle = (...workflows: ReturnType<typeof sale>[]) =>
 const buyer = async (userId: string, when = at('2025-01-01 00:00:00')) => {
   await database.store.insertEvent({
     id: `p-${userId}`,
-    userId,
+    subject: userId,
     event: 'purchase',
     ts: when,
     payload: { value: 10, currency: 'USD' },
@@ -70,10 +70,10 @@ const run = async () =>
   )[0];
 const entered = async () =>
   (
-    await database.client.query<{ user_id: string }>(
-      "SELECT user_id FROM workflow.entry WHERE workflow = 'sale' ORDER BY user_id"
+    await database.client.query<{ subject_id: string }>(
+      "SELECT subject_id FROM workflow.entry WHERE workflow = 'sale' ORDER BY subject_id"
     )
-  ).map((row) => row.user_id);
+  ).map((row) => row.subject_id);
 
 describe('the DSL', () => {
   test('a time is written one way, and a date the calendar lacks is refused', () => {
@@ -142,7 +142,8 @@ describe('when the time comes', () => {
     const { env, store } = setup();
     await store.mergeProfile('u1', { email: 'a@example.com' });
     await buyer('u2');
-    await store.mergeProfile('visitor:v1', {});
+    const { subject: visitor } = await store.resolveSubject({ visitorId: 'v1' }, 0);
+    await store.mergeProfile(visitor, {});
     clock('2026-11-20 00:00:00');
     await deployBundle(env, bundle(sale(BLACK_FRIDAY, {})), store);
 
@@ -226,7 +227,7 @@ describe('the fan-out is resumable', () => {
   test('the budget ends a sweep between pages; the rest is the next sweep’s', async () => {
     const { env, store } = setup();
     await database.pg.query(
-      `INSERT INTO workflow.profile (user_id, props)
+      `INSERT INTO workflow.profile (subject_id, props)
          SELECT 'u' || lpad(i::text, 4, '0'), '{}'::jsonb FROM generate_series(0, 600) AS i`
     );
     clock('2026-11-20 00:00:00');

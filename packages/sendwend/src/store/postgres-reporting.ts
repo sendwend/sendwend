@@ -18,7 +18,7 @@ import { beginReadCommitted, lockUser, lockUserTransaction } from './user-lock';
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 const MS = (column: string) => `(extract(epoch from ${column}) * 1000)::double precision`;
 
-/** Internal rollback sentinel when `linkVisitor` moved a message before its owner lock was taken. */
+/** Internal rollback sentinel when a sign-in merge moved a message before its owner lock was taken. */
 class OwnerChangedError extends Error {}
 
 /**
@@ -52,10 +52,10 @@ export class PostgresReporting implements JourneyReporting {
 
   /** The condition every row about a user carries: no erasure tombstone for `$user`. */
   private notErased(user: string): string {
-    return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE user_id = ${user})`;
+    return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = ${user})`;
   }
 
-  /** Internal sentinel: a concurrent `linkVisitor` moved the message to a new owner before we locked it. */
+  /** Internal sentinel: a concurrent sign-in merge moved the message to a new owner before we locked it. */
   private async withOwnerRetry<T>(fn: (tx: SqlClientLike) => Promise<T>): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -72,7 +72,7 @@ export class PostgresReporting implements JourneyReporting {
    * The message-id paths' opening: READ COMMITTED, the copy's owner without a row lock, the
    * owner's user lock, then the copy re-read under it — present and its owner without a
    * tombstone, or `undefined` (the copy went, or its owner is being erased: nothing to record).
-   * If `linkVisitor` moved the copy to a signed-in user before the lock was acquired, throws
+   * If a sign-in merge moved the copy to a signed-in user before the lock was acquired, throws
    * `OwnerChangedError` so `withOwnerRetry` rolls back (releasing the old lock cleanly without
    * deadlock) and retries once under the new owner's lock.
    * `forUpdate` locks the copy's row on that re-read, after the user lock.
@@ -81,45 +81,45 @@ export class PostgresReporting implements JourneyReporting {
     tx: SqlClientLike,
     messageId: string,
     forUpdate = false
-  ): Promise<{ userId: string; deliveredAt: number; channel: string } | undefined> {
+  ): Promise<{ subject: string; deliveredAt: number; channel: string } | undefined> {
     await beginReadCommitted(tx);
-    const owners = await tx.query<{ user_id: string }>(
-      `SELECT user_id FROM ${this.t.message} WHERE id = $1`,
+    const owners = await tx.query<{ subject_id: string }>(
+      `SELECT subject_id FROM ${this.t.message} WHERE id = $1`,
       [messageId]
     );
     const owner = owners.at(0);
     if (owner === undefined) return undefined;
-    await lockUser(tx, this.schema, owner.user_id);
+    await lockUser(tx, this.schema, owner.subject_id);
     const rows = await tx.query<{
-      user_id: string;
+      subject_id: string;
       delivered_at: number | string;
       channel: string;
     }>(
-      `SELECT user_id, channel, ${MS('coalesce(delivered_at, sent_at)')} AS delivered_at
+      `SELECT subject_id, channel, ${MS('coalesce(delivered_at, sent_at)')} AS delivered_at
        FROM ${this.t.message} WHERE id = $1
-         AND NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE user_id = ${this.t.message}.user_id)
+         AND NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = ${this.t.message}.subject_id)
        ${forUpdate ? 'FOR UPDATE' : ''}`,
       [messageId]
     );
     const row = rows.at(0);
     if (row === undefined) return undefined;
-    if (row.user_id !== owner.user_id) throw new OwnerChangedError();
-    return { userId: row.user_id, deliveredAt: Number(row.delivered_at), channel: row.channel };
+    if (row.subject_id !== owner.subject_id) throw new OwnerChangedError();
+    return { subject: row.subject_id, deliveredAt: Number(row.delivered_at), channel: row.channel };
   }
 
   async instanceStarted(input: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     at: number;
   }): Promise<void> {
     await this.sql.transaction(async (tx) => {
-      await lockUserTransaction(tx, this.schema, input.userId);
+      await lockUserTransaction(tx, this.schema, input.subject);
       await tx.query(
-        `INSERT INTO ${this.t.instance} (instance_id, workflow, user_id, entered_at, status)
+        `INSERT INTO ${this.t.instance} (instance_id, workflow, subject_id, entered_at, status)
          SELECT $1, $2, $3, ${TS('$4')}, 'running' ${this.notErased('$3')}
          ON CONFLICT (instance_id) DO NOTHING`,
-        [input.instanceId, input.workflow, input.userId, input.at]
+        [input.instanceId, input.workflow, input.subject, input.at]
       );
     });
   }
@@ -127,17 +127,17 @@ export class PostgresReporting implements JourneyReporting {
   async nodeReached(input: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     nodeId: string;
     at: number;
   }): Promise<void> {
     await this.sql.transaction(async (tx) => {
-      await lockUserTransaction(tx, this.schema, input.userId);
+      await lockUserTransaction(tx, this.schema, input.subject);
       await tx.query(
-        `INSERT INTO ${this.t.instance} (instance_id, workflow, user_id, entered_at, node_id, node_at, status)
+        `INSERT INTO ${this.t.instance} (instance_id, workflow, subject_id, entered_at, node_id, node_at, status)
          SELECT $1, $2, $3, ${TS('$4')}, $5, ${TS('$4')}, 'running' ${this.notErased('$3')}
          ON CONFLICT (instance_id) DO UPDATE SET node_id = EXCLUDED.node_id, node_at = EXCLUDED.node_at`,
-        [input.instanceId, input.workflow, input.userId, input.at, input.nodeId]
+        [input.instanceId, input.workflow, input.subject, input.at, input.nodeId]
       );
     });
   }
@@ -145,7 +145,7 @@ export class PostgresReporting implements JourneyReporting {
   async instanceFinished(input: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     status: string;
     at: number;
     convertedAt?: number;
@@ -153,17 +153,17 @@ export class PostgresReporting implements JourneyReporting {
     // An upsert: an instance that started before its start was reported still gets its row —
     // unless the user is erased, where a late finish must not put one back
     await this.sql.transaction(async (tx) => {
-      await lockUserTransaction(tx, this.schema, input.userId);
+      await lockUserTransaction(tx, this.schema, input.subject);
       await tx.query(
         `INSERT INTO ${this.t.instance}
-           (instance_id, workflow, user_id, entered_at, status, finished_at, converted_at)
+           (instance_id, workflow, subject_id, entered_at, status, finished_at, converted_at)
          SELECT $1, $2, $3, ${TS('$5')}, $4, ${TS('$5')}, ${TS('$6')} ${this.notErased('$3')}
          ON CONFLICT (instance_id) DO UPDATE SET status = EXCLUDED.status,
            finished_at = EXCLUDED.finished_at, converted_at = EXCLUDED.converted_at`,
         [
           input.instanceId,
           input.workflow,
-          input.userId,
+          input.subject,
           input.status,
           input.at,
           input.convertedAt ?? null,
@@ -176,10 +176,10 @@ export class PostgresReporting implements JourneyReporting {
     // A retried step records the same copy again: the row it already wrote is the one. With a
     // tombstone the statement yields nothing, a retry's row included: the copy is not sent
     return this.sql.transaction(async (tx) => {
-      await lockUserTransaction(tx, this.schema, message.userId);
+      await lockUserTransaction(tx, this.schema, message.subject);
       const rows = await tx.query<{ id: string }>(
         `INSERT INTO ${this.t.message}
-           (id, idempotency_key, workflow, instance_id, node_id, template, channel, user_id, topic, sent_at)
+           (id, idempotency_key, workflow, instance_id, node_id, template, channel, subject_id, topic, sent_at)
          SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9::text, ${TS('$10')} ${this.notErased('$8')}
          ON CONFLICT (idempotency_key) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
          RETURNING id`,
@@ -191,7 +191,7 @@ export class PostgresReporting implements JourneyReporting {
           message.nodeId,
           message.template,
           message.channel,
-          message.userId,
+          message.subject,
           message.topic,
           message.sentAt,
         ]
@@ -199,10 +199,10 @@ export class PostgresReporting implements JourneyReporting {
       const id = rows.at(0)?.id;
       if (id !== undefined) return id;
       // Nothing recorded: the tombstone refused it, and the sender must stop here
-      const erased = await tx.query(`SELECT 1 AS x FROM ${this.t.erasure} WHERE user_id = $1`, [
-        message.userId,
+      const erased = await tx.query(`SELECT 1 AS x FROM ${this.t.erasure} WHERE subject_id = $1`, [
+        message.subject,
       ]);
-      if (erased.length > 0) throw new UserErasedError(message.userId);
+      if (erased.length > 0) throw new UserErasedError(message.subject);
       throw new Error(`message ${message.idempotencyKey} was not recorded`);
     });
   }
@@ -293,7 +293,7 @@ export class PostgresReporting implements JourneyReporting {
   async recordOpen(
     messageId: string,
     judge: (message: {
-      userId: string;
+      subject: string;
       deliveredAt: number;
       channel: string;
     }) => Engagement | undefined
@@ -430,58 +430,60 @@ export class PostgresReporting implements JourneyReporting {
   }
 
   async lookupMessage(messageId: string): Promise<MessageSummary | undefined> {
-    const rows = await this.sql.query<{ user_id: string; channel: string; topic: string | null }>(
-      `SELECT user_id, channel, topic FROM ${this.t.message} WHERE id = $1`,
-      [messageId]
-    );
+    const rows = await this.sql.query<{
+      subject_id: string;
+      channel: string;
+      topic: string | null;
+    }>(`SELECT subject_id, channel, topic FROM ${this.t.message} WHERE id = $1`, [messageId]);
     const row = rows.at(0);
     return row === undefined
       ? undefined
-      : { userId: row.user_id, channel: row.channel, topic: row.topic };
+      : { subject: row.subject_id, channel: row.channel, topic: row.topic };
   }
 
   async recordUnsubscribe(
     messageId: string,
     at: number,
     scope: 'topic' | 'all' = 'topic'
-  ): Promise<{ userId: string; topic: string | null } | undefined> {
+  ): Promise<{ subject: string; topic: string | null } | undefined> {
     return this.withOwnerRetry(async (tx) => {
       // The lock order of the other message-id paths (user lock, then the copy's row), so an
       // unsubscribe and an erasure never wait on each other crosswise. Not the tombstone check:
       // an opt-out is recorded whatever the user's state, on the copy as long as it is there
       await beginReadCommitted(tx);
-      const owners = await tx.query<{ user_id: string; topic: string | null }>(
-        `SELECT user_id, topic FROM ${this.t.message} WHERE id = $1 AND channel = 'email'`,
+      const owners = await tx.query<{ subject_id: string; topic: string | null }>(
+        `SELECT subject_id, topic FROM ${this.t.message} WHERE id = $1 AND channel = 'email'`,
         [messageId]
       );
       const owner = owners.at(0);
       if (owner === undefined) return undefined;
       // A transactional copy carries no unsubscribe link: nothing to record, and the caller
       // answers as for a link that does not exist
-      if (owner.topic === null) return { userId: owner.user_id, topic: null };
-      await lockUser(tx, this.schema, owner.user_id);
-      // Verify ownership still holds under the user lock; if linkVisitor moved it, retry once
-      const rows = await tx.query<{ user_id: string; topic: string | null }>(
+      if (owner.topic === null) return { subject: owner.subject_id, topic: null };
+      await lockUser(tx, this.schema, owner.subject_id);
+      // Verify ownership still holds under the user lock; if a sign-in merge moved it, retry once
+      const rows = await tx.query<{ subject_id: string; topic: string | null }>(
         `UPDATE ${this.t.message} SET unsubscribed_at = coalesce(unsubscribed_at, ${TS('$2')})
-         WHERE id = $1 AND channel = 'email' AND user_id = $3 RETURNING user_id, topic`,
-        [messageId, at, owner.user_id]
+         WHERE id = $1 AND channel = 'email' AND subject_id = $3 RETURNING subject_id, topic`,
+        [messageId, at, owner.subject_id]
       );
       const row = rows.at(0);
       if (row === undefined) {
-        const moved = await tx.query<{ user_id: string }>(
-          `SELECT user_id FROM ${this.t.message} WHERE id = $1 AND channel = 'email'`,
+        const moved = await tx.query<{ subject_id: string }>(
+          `SELECT subject_id FROM ${this.t.message} WHERE id = $1 AND channel = 'email'`,
           [messageId]
         );
-        if (moved.length > 0 && moved[0].user_id !== owner.user_id) throw new OwnerChangedError();
+        if (moved.length > 0 && moved[0].subject_id !== owner.subject_id)
+          throw new OwnerChangedError();
         return undefined;
       }
       // The opt-out itself: the copy's topic, or every email (the channel-wide null-topic row)
       await tx.query(
-        `INSERT INTO ${this.t.suppression} (user_id, channel, topic, ts)
+        `INSERT INTO ${this.t.suppression} (subject_id, channel, topic, ts)
          VALUES ($1, 'email', $2::text, ${TS('$3')}) ON CONFLICT DO NOTHING`,
-        [row.user_id, scope === 'all' ? null : row.topic, at]
+        [row.subject_id, scope === 'all' ? null : row.topic, at]
       );
-      return { userId: row.user_id, topic: row.topic };
+      return { subject: row.subject_id, topic: row.topic };
     });
   }
 

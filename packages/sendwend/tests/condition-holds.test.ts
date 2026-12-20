@@ -1,14 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { ConditionCompileError } from '../src/condition/compile';
 import type { ConditionIR } from '../src/ir';
-import { visitorSubject } from '../src/store/index';
 import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
 
 /**
  * `conditionHolds`: the one statement a journey, a trigger's gate and a date filter ask. The
  * condition semantics are pinned in condition-compile.test.ts; these tests pin what this
  * statement adds around them: a journey's event bounds, the trigger payload, a payload gate,
- * deployed segments and a visitor's devices.
+ * deployed segments and a subject's devices.
  */
 
 let database: PgliteDatabase;
@@ -28,7 +27,7 @@ beforeEach(async () => {
 const purchased: ConditionIR = { type: 'performed', event: 'purchase' };
 
 async function purchase(id: string, ts: number, payload: Record<string, unknown> = {}) {
-  await database.store.insertEvent({ id, userId: 'u1', event: 'purchase', ts, payload });
+  await database.store.insertEvent({ id, subject: 'u1', event: 'purchase', ts, payload });
 }
 
 describe('a journey bounds the events a performed counts', () => {
@@ -53,7 +52,7 @@ describe('a journey bounds the events a performed counts', () => {
     // `after` names one event: another event at the trigger's own time still counts
     await database.store.insertEvent({
       id: 'v',
-      userId: 'u1',
+      subject: 'u1',
       event: 'visit',
       ts: 1_000,
       payload: {},
@@ -121,28 +120,16 @@ describe('segments and subjects', () => {
     await expect(ask('nobody')).rejects.toBeInstanceOf(ConditionCompileError);
   });
 
-  test("a visitor's push devices are the ones registered before anyone signed in on them", async () => {
-    const visitor = visitorSubject('v1');
+  test("a subject's push devices are the ones it holds now", async () => {
+    const { subject: visitor } = await database.store.resolveSubject({ visitorId: 'v1' }, 0);
     const reachable: ConditionIR = { type: 'reachable', channel: 'push' };
     const ask = (subject: string) =>
       database.store.conditionHolds({ subject, now: 0, condition: reachable });
     expect(await ask(visitor)).toBe(false);
-    await database.store.upsertDevice({
-      userId: null,
-      visitorId: 'v1',
-      token: 't',
-      platform: 'ios',
-      at: 1,
-    });
+    await database.store.upsertDevice({ subject: visitor, token: 't', platform: 'ios', at: 1 });
     expect(await ask(visitor)).toBe(true);
-    // Signed in: the device is the user's now, not the visitor's
-    await database.store.upsertDevice({
-      userId: 'u1',
-      visitorId: 'v1',
-      token: 't',
-      platform: 'ios',
-      at: 2,
-    });
+    // Registered by someone else now: the device is theirs, not the visitor's
+    await database.store.upsertDevice({ subject: 'u1', token: 't', platform: 'ios', at: 2 });
     expect(await ask(visitor)).toBe(false);
     expect(await ask('u1')).toBe(true);
   });

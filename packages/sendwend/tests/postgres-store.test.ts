@@ -31,7 +31,14 @@ import { TABLES, renderDrizzleSchema, renderPostgresDdl } from '../src/store/tab
 const OXFMT = resolve(import.meta.dirname, '../../../node_modules/.bin/oxfmt');
 import { FakeJourney } from './fake-cloudflare';
 import { plainEmail } from './fixtures';
-import { type PgliteDatabase, pgliteClient, pgliteDatabase, seeded, truncateAll } from './pglite';
+import {
+  type PgliteDatabase,
+  pgliteClient,
+  pgliteDatabase,
+  seedUsers,
+  seeded,
+  truncateAll,
+} from './pglite';
 
 /**
  * PostgresJourneyStore against a real Postgres (PGlite, in-process) through the router — the
@@ -48,27 +55,27 @@ let pg: PGlite;
 /** Everyone the engine holds a profile or an event for. */
 const knownUsers = async () =>
   (
-    await pg.query<{ user_id: string }>(
-      `SELECT user_id FROM workflow.profile UNION SELECT user_id FROM workflow.event ORDER BY 1`
+    await pg.query<{ subject_id: string }>(
+      `SELECT subject_id FROM workflow.profile UNION SELECT subject_id FROM workflow.event ORDER BY 1`
     )
-  ).rows.map((row) => row.user_id);
+  ).rows.map((row) => row.subject_id);
 
 /** A membership with the start it owes, written as the segment engine writes one. */
 const addMember = async (segment: string, userId: string, ts: number, workflow: string) => {
   await pg.query(
-    `INSERT INTO workflow.segment_member (segment, user_id, ts, occurrence)
+    `INSERT INTO workflow.segment_member (segment, subject_id, ts, occurrence)
      VALUES ($1, $2, to_timestamp($3::double precision / 1000), $4)`,
     [segment, userId, ts, `${segment}-${userId}-${String(ts)}`]
   );
   await pg.query(
-    `INSERT INTO workflow.segment_start (occurrence, workflow, segment, user_id, ts, next_attempt_at, attempts)
+    `INSERT INTO workflow.segment_start (occurrence, workflow, segment, subject_id, ts, next_attempt_at, attempts)
      VALUES ($1, $2, $3, $4, to_timestamp($5::double precision / 1000), to_timestamp($5::double precision / 1000), 0)`,
     [`${segment}-${userId}-${String(ts)}`, workflow, segment, userId, ts]
   );
 };
 const isMember = async (segment: string, userId: string) =>
   (
-    await pg.query(`SELECT 1 FROM workflow.segment_member WHERE segment = $1 AND user_id = $2`, [
+    await pg.query(`SELECT 1 FROM workflow.segment_member WHERE segment = $1 AND subject_id = $2`, [
       segment,
       userId,
     ])
@@ -76,7 +83,7 @@ const isMember = async (segment: string, userId: string) =>
 const owedStarts = async (segment: string, userId: string) =>
   (
     await pg.query<{ workflow: string }>(
-      `SELECT workflow FROM workflow.segment_start WHERE segment = $1 AND user_id = $2`,
+      `SELECT workflow FROM workflow.segment_start WHERE segment = $1 AND subject_id = $2`,
       [segment, userId]
     )
   ).rows;
@@ -92,6 +99,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await truncateAll(pg);
+  await seedUsers(database.client);
 });
 
 interface Event {
@@ -185,8 +193,8 @@ describe('ingest', () => {
     const { env, journey, store } = setup();
     await deployBundle(env, bundle(), store);
 
-    const first = await ingestEvent(env, { userId: 'u1', event: 'signed_up' }, store);
-    const second = await ingestEvent(env, { userId: 'u1', event: 'signed_up' }, store);
+    const first = await ingestEvent(env, { subject: 'u1', event: 'signed_up' }, store);
+    const second = await ingestEvent(env, { subject: 'u1', event: 'signed_up' }, store);
 
     expect(first.started).toHaveLength(1);
     expect(second.started).toEqual([]);
@@ -201,7 +209,7 @@ describe('ingest', () => {
       throw new Error('rate limited');
     };
 
-    await expect(ingestEvent(env, { userId: 'u1', event: 'signed_up' }, store)).rejects.toThrow(
+    await expect(ingestEvent(env, { subject: 'u1', event: 'signed_up' }, store)).rejects.toThrow(
       'rate limited'
     );
     expect(
@@ -209,7 +217,7 @@ describe('ingest', () => {
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'welcome',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'x',
         hash: 'h',
         ts: 1,
@@ -220,8 +228,8 @@ describe('ingest', () => {
   test('a repeated event id is a no-op that still routes', async () => {
     const { env, store } = setup();
     await deployBundle(env, bundle(), store);
-    const first = await ingestEvent(env, { id: 'evt-1', userId: 'u1', event: 'signed_up' }, store);
-    const again = await ingestEvent(env, { id: 'evt-1', userId: 'u1', event: 'signed_up' }, store);
+    const first = await ingestEvent(env, { id: 'evt-1', subject: 'u1', event: 'signed_up' }, store);
+    const again = await ingestEvent(env, { id: 'evt-1', subject: 'u1', event: 'signed_up' }, store);
     expect(first).toMatchObject({ id: 'evt-1', stored: true });
     expect(again).toMatchObject({ id: 'evt-1', stored: false, started: [] });
     expect(await store.countEvents('u1', 'signed_up')).toBe(1);
@@ -232,7 +240,7 @@ describe('ingest', () => {
   test('an event id is per user: the same id from another user is its own event', async () => {
     const { env, store } = setup();
     await deployBundle(env, bundle(), store);
-    const row = (userId: string) => ({ id: 'evt-1', userId, event: 'signed_up' });
+    const row = (userId: string) => ({ id: 'evt-1', subject: userId, event: 'signed_up' });
     expect(await ingestEvent(env, row('u1'), store)).toMatchObject({ stored: true });
     expect(await ingestEvent(env, row('u2'), store)).toMatchObject({ stored: true });
     expect(await ingestEvent(env, row('u2'), store)).toMatchObject({ stored: false });
@@ -260,7 +268,7 @@ describe('ingest', () => {
 
   test('a failed entry is reclaimed, a live one is not', async () => {
     const { store } = setup();
-    const entry = { workflow: 'welcome', userId: 'u1', hash: 'h' };
+    const entry = { workflow: 'welcome', subject: 'u1', hash: 'h' };
     expect(
       await store.enterJourney({
         occurrence: 'test',
@@ -299,14 +307,14 @@ describe('ingest', () => {
     const { store } = setup();
     await store.insertEvent({
       id: 'e1',
-      userId: 'u1',
+      subject: 'u1',
       event: 'purchase',
       ts: 1_000,
       payload: { value: 5 },
     });
     await store.insertEvent({
       id: 'e2',
-      userId: 'u1',
+      subject: 'u1',
       event: 'purchase',
       ts: 5_000,
       payload: { value: 50 },
@@ -316,7 +324,7 @@ describe('ingest', () => {
     // Stored as a jsonb object, not a JSON string — drivers that serialize jsonb parameters
     // themselves (postgres.js) would otherwise double-encode; the ::text::jsonb cast prevents it.
     const typed = await pg.query<{ t: string }>(
-      "SELECT jsonb_typeof(payload) AS t FROM workflow.event WHERE user_id = 'u1' LIMIT 1"
+      "SELECT jsonb_typeof(payload) AS t FROM workflow.event WHERE subject_id = 'u1' LIMIT 1"
     );
     expect(typed.rows).toEqual([{ t: 'object' }]);
     expect(await store.countEvents('u1', 'purchase', { sinceMs: 2_000 })).toBe(1);
@@ -327,7 +335,7 @@ describe('ingest', () => {
     for (let i = 0; i < 5; i++) {
       await store.insertEvent({
         id: `e${i}`,
-        userId: 'u1',
+        subject: 'u1',
         event: 'login',
         ts: 1_000 + i,
         payload: {},
@@ -374,7 +382,7 @@ describe('subscriptions and entries', () => {
 
     // Waking goes through the runtime; an unknown handle is dropped, a known one is woken.
     journey.known.add('inst-2');
-    const result = await ingestEvent(env, { userId: 'u1', event: 'purchase' }, store);
+    const result = await ingestEvent(env, { subject: 'u1', event: 'purchase' }, store);
     expect(result.woke).toBe(1);
     expect(await store.findWakeHandles('u1', 'purchase')).toEqual(['inst-2']);
 
@@ -388,7 +396,7 @@ describe('subscriptions and entries', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'welcome',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: 'h',
       ts: 1,
@@ -402,7 +410,7 @@ describe('subscriptions and entries', () => {
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'welcome',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'i2',
         hash: 'h',
         ts: 2,
@@ -429,14 +437,16 @@ describe('devices', () => {
     expect(await store.removeDevice('a')).toBeUndefined();
   });
 
-  test('signing out unbinds the token, kept for the next sign-in to bind again', async () => {
+  test('signing out hands the token to a new anonymous subject, for the next sign-in to bind again', async () => {
     const { env, store } = setup();
     await registerDevice(env, { userId: 'u1', token: 'a', platform: 'ios' }, store);
     expect(await unbindDevice(env, 'a', store)).toEqual({ ok: true, woke: 0 });
     expect(await store.listDevices('u1')).toEqual([]);
-    // Still registered, bound to nobody: unbinding again has no owner to report
-    expect(await store.unbindDevice('a')).toBeUndefined();
-    expect(await store.removeDevice('a')).toBeUndefined();
+    // Still registered, to someone the app names by no id: still reachable, as nobody it knows
+    const owner = await store.unbindDevice('a', Date.now());
+    expect(owner).not.toBe('u1');
+    expect(await store.userIdOf(owner ?? '')).toBeUndefined();
+    expect(await store.removeDevice('a')).not.toBe('u1');
     await registerDevice(env, { userId: 'u2', token: 'a', platform: 'ios' }, store);
     expect(await store.listDevices('u2')).toEqual([{ token: 'a', platform: 'ios' }]);
   });
@@ -445,15 +455,15 @@ describe('devices', () => {
 describe('erasure', () => {
   const erasureRows = async () =>
     (
-      await pg.query<{ user_id: string; erased: boolean }>(
-        'SELECT user_id, erased_at IS NOT NULL AS erased FROM workflow.erasure ORDER BY user_id'
+      await pg.query<{ subject_id: string; erased: boolean }>(
+        'SELECT subject_id, erased_at IS NOT NULL AS erased FROM workflow.erasure ORDER BY subject_id'
       )
     ).rows;
 
   test('erasing from the request until forgetUser, which keeps the tombstone and takes the suppressions', async () => {
     const { env, store } = setup();
     await registerDevice(env, { userId: 'u1', token: 'a', platform: 'ios' }, store);
-    await store.insertEvent({ id: 'e', userId: 'u1', event: 'x', ts: 1, payload: {} });
+    await store.insertEvent({ id: 'e', subject: 'u1', event: 'x', ts: 1, payload: {} });
     await store.mergeProfile('u1', { plan: 'pro' });
     await store.subscribe('i1', 'u1', ['x'], 1);
     await addMember('s', 'u1', 1, 'w');
@@ -461,7 +471,7 @@ describe('erasure', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: 'h',
       ts: 1,
@@ -480,7 +490,7 @@ describe('erasure', () => {
     await store.forgetUser('u1', 7);
     expect(await store.erasureState('u1')).toBe('erased');
     expect(await store.pendingErasures()).toEqual([]);
-    expect(await erasureRows()).toEqual([{ user_id: 'u1', erased: true }]);
+    expect(await erasureRows()).toEqual([{ subject_id: 'u1', erased: true }]);
     expect(await store.getProfile('u1')).toBeUndefined();
     expect(await store.countEvents('u1', 'x')).toBe(0);
     expect(await store.listDevices('u1')).toEqual([]);
@@ -500,7 +510,7 @@ describe('erasure', () => {
     await store.forgetUser('u1', 9);
     const [row] = (
       await pg.query<{ at: string }>(
-        "SELECT (extract(epoch FROM erased_at) * 1000)::bigint::text AS at FROM workflow.erasure WHERE user_id = 'u1'"
+        "SELECT (extract(epoch FROM erased_at) * 1000)::bigint::text AS at FROM workflow.erasure WHERE subject_id = 'u1'"
       )
     ).rows;
     expect(row.at).toBe('7');
@@ -516,7 +526,7 @@ describe('erasure', () => {
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'w',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'i0',
         hash: 'h',
         ts: 1,
@@ -528,20 +538,20 @@ describe('erasure', () => {
       const entriesBefore = (await pg.query('SELECT 1 FROM workflow.entry')).rows.length;
 
       await expect(
-        store.insertEvent({ id: 'e1', userId: 'u1', event: 'x', ts: 7, payload: {} })
+        store.insertEvent({ id: 'e1', subject: 'u1', event: 'x', ts: 7, payload: {} })
       ).rejects.toBeInstanceOf(UserErasedError);
       await expect(store.mergeProfile('u1', { plan: 'pro' })).rejects.toBeInstanceOf(
         UserErasedError
       );
       await expect(
-        store.upsertDevice({ userId: 'u1', token: 't', platform: 'ios', at: 7 })
+        store.upsertDevice({ subject: 'u1', token: 't', platform: 'ios', at: 7 })
       ).rejects.toBeInstanceOf(UserErasedError);
       await expect(
         store.enterJourney({
           occurrence: 'test',
           reentry: { mode: 'never' },
           workflow: 'w',
-          userId: 'u1',
+          subject: 'u1',
           instanceId: 'i1',
           hash: 'h',
           ts: 7,
@@ -552,7 +562,7 @@ describe('erasure', () => {
           occurrence: 'test',
           reentry: { mode: 'never' },
           workflow: 'w2',
-          userId: 'u1',
+          subject: 'u1',
           instanceId: 'i2',
           hash: 'h',
           ts: 7,
@@ -563,7 +573,7 @@ describe('erasure', () => {
           occurrence: 'test',
           reentry: { mode: 'never' },
           workflow: 'w3',
-          userId: 'u1',
+          subject: 'u1',
           instanceId: 'i3',
           hash: 'h',
           ts: 7,
@@ -584,7 +594,7 @@ describe('erasure', () => {
       expect(await store.getProfile('u2')).toEqual({ plan: 'free' });
       await store.mergeProfile('u2', { plan: 'pro' });
       expect(
-        await store.insertEvent({ id: 'e1', userId: 'u2', event: 'x', ts: 7, payload: {} })
+        await store.insertEvent({ id: 'e1', subject: 'u2', event: 'x', ts: 7, payload: {} })
       ).toBe(true);
     }
   );
@@ -592,8 +602,13 @@ describe('erasure', () => {
   test('forgetUser twice is idempotent: the data is gone at once, the first time kept', async () => {
     const { store } = setup();
     await store.mergeProfile('u1', { plan: 'pro' });
-    await store.insertEvent({ id: 'e', userId: 'u1', event: 'x', ts: 1, payload: {} });
-    await store.reporting.instanceStarted({ workflow: 'w', instanceId: 'i1', userId: 'u1', at: 1 });
+    await store.insertEvent({ id: 'e', subject: 'u1', event: 'x', ts: 1, payload: {} });
+    await store.reporting.instanceStarted({
+      workflow: 'w',
+      instanceId: 'i1',
+      subject: 'u1',
+      at: 1,
+    });
     await store.requestErasure('u1', 5);
     await store.forgetUser('u1', 7);
     // Every write ran under the user's lock, so nothing of theirs can land after this
@@ -607,7 +622,7 @@ describe('erasure', () => {
     expect(await store.erasureState('u1')).toBe('erased');
     const [row] = (
       await pg.query<{ at: string }>(
-        "SELECT (extract(epoch FROM erased_at) * 1000)::bigint::text AS at FROM workflow.erasure WHERE user_id = 'u1'"
+        "SELECT (extract(epoch FROM erased_at) * 1000)::bigint::text AS at FROM workflow.erasure WHERE subject_id = 'u1'"
       )
     ).rows;
     expect(row.at).toBe('7');
@@ -615,12 +630,12 @@ describe('erasure', () => {
 
   test('a duplicate event and a taken entry stay plain no-ops without a tombstone', async () => {
     const { store } = setup();
-    const row = { id: 'e1', userId: 'u1', event: 'x', ts: 1, payload: {} };
+    const row = { id: 'e1', subject: 'u1', event: 'x', ts: 1, payload: {} };
     expect(await store.insertEvent(row)).toBe(true);
     expect(await store.insertEvent(row)).toBe(false);
     const entry = {
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: 'h',
       ts: 1,
@@ -643,7 +658,7 @@ describe('erasure', () => {
     const { store } = setup();
     await store.insertEvent({
       id: 'e1',
-      userId: 'u1',
+      subject: 'u1',
       event: 'login',
       ts: 1234,
       payload: { a: 1 },
@@ -673,7 +688,7 @@ describe('admitInstance', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: 'h',
       ts: 1,
@@ -699,7 +714,7 @@ describe('admitInstance', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: 'h',
       ts: 1,
@@ -715,7 +730,7 @@ describe('admitInstance', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u2',
+      subject: 'u2',
       instanceId: 'i2',
       hash: 'h',
       ts: 1,
@@ -727,7 +742,7 @@ describe('admitInstance', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u4',
+      subject: 'u4',
       instanceId: 'i4',
       hash: 'h',
       ts: 1,
@@ -745,7 +760,7 @@ describe('admitInstance', () => {
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'w',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'i1',
         hash: 'h',
         ts: 1,
@@ -771,7 +786,7 @@ describe('admitInstance', () => {
     'a reclaim by %s instance id resets the admission: the new attempt admits itself',
     async (_, next) => {
       const { store } = setup();
-      const entry = { workflow: 'w', userId: 'u1', hash: 'h' };
+      const entry = { workflow: 'w', subject: 'u1', hash: 'h' };
       await store.enterJourney({
         occurrence: 'test',
         reentry: { mode: 'never' },
@@ -810,7 +825,7 @@ describe('admitted entries', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId,
+      subject: userId,
       instanceId,
       hash: 'h',
       ts: 1,
@@ -837,7 +852,7 @@ describe('admitted entries', () => {
     expect(await store.admittedEntries(after, 10)).toContainEqual({
       instanceId: 'i1',
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
     });
     // Admitted after the bound: too young
     expect(await store.admittedEntries(before, 10)).toEqual([]);
@@ -873,7 +888,7 @@ describe('admitted entries', () => {
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'w',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'i9',
         hash: 'h',
         ts: 2,
@@ -953,7 +968,7 @@ describe('suppressions', () => {
   test('a row from before topics existed (topic null) still means all email', async () => {
     const { store } = setup();
     await pg.query(
-      "INSERT INTO workflow.suppression (user_id, channel, topic, ts) VALUES ('u1', 'email', NULL, now())"
+      "INSERT INTO workflow.suppression (subject_id, channel, topic, ts) VALUES ('u1', 'email', NULL, now())"
     );
     expect(await store.isSuppressed('u1', 'email')).toBe(true);
     expect(await store.isSuppressed('u1', 'email', 'anything')).toBe(true);
@@ -978,7 +993,7 @@ describe('checkSchema', () => {
       db = await PGlite.create();
       const before = schemaSql.replace(
         /CREATE TABLE IF NOT EXISTS "workflow"\."suppression" \([^;]*\);/,
-        `CREATE TABLE "workflow"."suppression" ("user_id" text NOT NULL, "channel" text NOT NULL, "ts" timestamptz NOT NULL, PRIMARY KEY ("user_id", "channel"));`
+        `CREATE TABLE "workflow"."suppression" ("subject_id" text NOT NULL, "channel" text NOT NULL, "ts" timestamptz NOT NULL, PRIMARY KEY ("subject_id", "channel"));`
       );
       if (before === schemaSql) throw new Error('the DDL no longer declares suppression');
       await db.exec(before);
@@ -992,7 +1007,7 @@ describe('checkSchema', () => {
       const store = new PostgresJourneyStore(pgliteClient(db));
       expect(await store.checkSchema()).toEqual([
         'column "workflow"."suppression"."topic" is missing',
-        'missing unique constraint "workflow"."suppression_user_id_channel_topic_unique"',
+        'missing unique constraint "workflow"."suppression_subject_id_channel_topic_unique"',
       ]);
     });
   });
@@ -1003,7 +1018,7 @@ describe('checkSchema', () => {
     beforeAll(async () => {
       db = await PGlite.create();
       await db.exec(`CREATE SCHEMA app;
-        CREATE TABLE app.profile (user_id text NOT NULL, props text);`);
+        CREATE TABLE app.profile (subject_id text NOT NULL, props text);`);
     }, 30_000);
 
     afterAll(async () => {
@@ -1073,7 +1088,7 @@ describe('checkSchema', () => {
 
   describe('a database missing a unique index', () => {
     let db: PGlite;
-    const index = 'event_user_id_event_id_index';
+    const index = 'event_subject_id_event_id_index';
 
     beforeAll(async () => {
       db = await PGlite.create();
@@ -1117,7 +1132,7 @@ describe('renderDrizzleSchema', () => {
       "export const workflowIr = workflowSchema.table('ir', {\n  contentHash: text('content_hash').primaryKey().notNull(),"
     );
     expect(file).toContain(
-      '  (table) => [index().on(table.userId), index().on(table.updatedAt)]\n);'
+      '  (table) => [uniqueIndex().on(table.deviceId), index().on(table.subjectId)]\n);'
     );
     expect(file).toContain(
       "  versionCreatedAt: timestamp('version_created_at', {\n    mode: 'string',\n    withTimezone: true,\n  }).notNull(),"

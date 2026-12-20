@@ -165,18 +165,20 @@ async function resolveEntry(
   store: JourneyStore,
   entry: SubscriptionEntry
 ): Promise<
-  { userId: string; channel: SubscriptionChannel; topic: string | null } | 'unknown_message'
+  { subject: string; channel: SubscriptionChannel; topic: string | null } | 'unknown_message'
 > {
   if ('messageId' in entry) {
     const owner = await resolveMessageOwner(store, entry.messageId);
     if (owner === undefined) return 'unknown_message';
     return {
-      userId: owner.userId,
+      subject: owner.subject,
       channel: owner.message.channel,
       topic: entry.all === true ? null : owner.message.topic,
     };
   }
-  return { userId: entry.userId, channel: entry.channel, topic: entry.topic ?? null };
+  // An opt-out imported for a user not seen yet still holds when they arrive
+  const { subject } = await store.resolveSubject({ userId: entry.userId }, Date.now());
+  return { subject, channel: entry.channel, topic: entry.topic ?? null };
 }
 
 /**
@@ -218,14 +220,14 @@ function changesFor(
 async function wakeReachability(
   env: JourneyEnv,
   store: JourneyStore,
-  userId: string,
+  subject: string,
   channel: SubscriptionChannel
 ): Promise<void> {
   const wake =
     channel === 'push'
       ? DEVICES_UPDATED_EVENT
       : profileUpdatedEvent(RECIPIENT_PROPERTY.email ?? 'email');
-  await wakeSubscribers(env, store, userId, [wake]);
+  await wakeSubscribers(env, store, subject, [wake]);
 }
 
 /**
@@ -249,8 +251,8 @@ export async function changeSubscriptions(
       result.skipped.push({ index, reason: 'unknown_message' });
       continue;
     }
-    const { userId, channel, topic } = target;
-    if ((await store.erasureState(userId)) !== 'none') {
+    const { subject, channel, topic } = target;
+    if ((await store.erasureState(subject)) !== 'none') {
       result.skipped.push({ index, reason: 'erased' });
       continue;
     }
@@ -259,7 +261,7 @@ export async function changeSubscriptions(
       // Read and written under the user's lock: two subscribes to different topics under a
       // channel-wide opt-out each see the other's rows, and neither undoes the other
       current = await store.updateSuppressions(
-        userId,
+        subject,
         channel,
         (rows) => changesFor(direction, topic, rows, topics),
         entry.at ?? now
@@ -275,7 +277,7 @@ export async function changeSubscriptions(
     result.applied++;
     const wasAll = current.includes(null);
     const isAll = direction === 'unsubscribe' ? wasAll || topic === null : false;
-    if (wasAll !== isAll) await wakeReachability(env, store, userId, channel);
+    if (wasAll !== isAll) await wakeReachability(env, store, subject, channel);
   }
   return result;
 }

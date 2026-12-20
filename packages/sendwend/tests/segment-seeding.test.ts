@@ -41,11 +41,11 @@ const withTrigger = (...segments: (typeof pro)[]) =>
 
 const members = async (id = 'pro') =>
   (
-    await database.client.query<{ user_id: string }>(
-      'SELECT user_id FROM workflow.segment_member WHERE segment = $1 ORDER BY user_id',
+    await database.client.query<{ subject_id: string }>(
+      'SELECT subject_id FROM workflow.segment_member WHERE segment = $1 ORDER BY subject_id',
       [id]
     )
-  ).map((row) => row.user_id);
+  ).map((row) => row.subject_id);
 const owed = async () =>
   (await database.client.query('SELECT 1 FROM workflow.segment_start')).length;
 const seedingRows = () =>
@@ -95,7 +95,7 @@ describe('the people already in a segment do not enter it', () => {
     await store.mergeProfile('old1', { subscription_plan: 'pro' });
     await deployBundle(env, withTrigger(pro), store);
 
-    const seen = await ingestEvent(env, { userId: 'old1', event: 'login' }, store);
+    const seen = await ingestEvent(env, { subject: 'old1', event: 'login' }, store);
     expect(seen.started).toEqual([]);
     expect(await members()).toEqual(['old1']);
     expect(await owed()).toBe(0);

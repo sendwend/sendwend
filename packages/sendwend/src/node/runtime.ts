@@ -109,7 +109,7 @@ class TurnStep implements EngineStep {
     private readonly records: Map<string, StepRecord>,
     private readonly runs: RunStore,
     private readonly store: JourneyStore,
-    private readonly userId: string,
+    private readonly subject: string,
     private readonly now: () => number,
     private readonly retry: StepRetryPolicy,
     private readonly stop: (how: Suspension | 'abandoned') => void
@@ -270,7 +270,7 @@ class TurnStep implements EngineStep {
     this.baseline = await this.do(name, async () => {
       const signals = await this.runs.signals(this.run.instanceId);
       // The instance may have changed hands (a visitor who signed in): its wakes follow the owner
-      const owner = await instanceOwner(this.store, this.run.instanceId, this.userId);
+      const owner = await instanceOwner(this.store, this.run.instanceId, this.subject);
       await this.store.subscribe(this.run.instanceId, owner, events, this.now());
       return signals;
     });
@@ -392,7 +392,7 @@ export class NodeRuntime {
         run.steps,
         this.runs,
         parts.store,
-        run.params.userId,
+        run.params.subject,
         this.now,
         this.retry,
         stop

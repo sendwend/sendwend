@@ -10,7 +10,6 @@ import {
   type JourneyStore,
   SchemaMismatchError,
   UserErasedError,
-  visitorSubject,
 } from '../store/index';
 import { TemplateValidationError } from '../templates';
 import { isPushServiceEndpoint, subscriptionEndpoint } from '../webpush';
@@ -154,6 +153,11 @@ function safeDecodeSegment(raw: string): string | undefined {
   }
 }
 
+/** The subject of a user the request names, made on first use: an opt-out set before they arrive holds. */
+async function userSubject(store: JourneyStore, userId: string): Promise<string> {
+  return (await store.resolveSubject({ userId }, Date.now())).subject;
+}
+
 const SUBSCRIPTIONS = /^\/subscriptions\/[^/]+$/;
 const subscriptionsUser = (url: URL) =>
   safeDecodeSegment(url.pathname.slice('/subscriptions/'.length));
@@ -265,7 +269,9 @@ const routes: readonly Route[] = [
       const { userId, messageId } = await readBody(request);
       if (!isNonEmptyString(userId)) return json({ error: 'userId required' }, 400);
       if (!isNonEmptyString(messageId)) return json({ error: 'messageId required' }, 400);
-      const recorded = await recordPushOpen(store.reporting, userId, messageId);
+      const subject = await store.findSubject({ userId });
+      const recorded =
+        subject !== undefined && (await recordPushOpen(store.reporting, subject, messageId));
       return json({ ok: true, recorded });
     },
   },
@@ -277,7 +283,8 @@ const routes: readonly Route[] = [
       const userId = subscriptionsUser(ctx.url);
       if (userId === undefined) return json({ error: 'invalid userId encoding' }, 400);
       if (userId === '') return json({ error: 'userId required' }, 400);
-      return json(await getSubscriptions(ctx.store, userId, declaredTopics(ctx)));
+      const subject = await userSubject(ctx.store, userId);
+      return json(await getSubscriptions(ctx.store, subject, declaredTopics(ctx)));
     },
   },
   {
@@ -291,7 +298,8 @@ const routes: readonly Route[] = [
       const topics = declaredTopics(ctx);
       const parsed = parseSubscriptionsPatch(await readJson(ctx.request), topics);
       if (!parsed.ok) return json({ error: 'subscriptions refused', issues: parsed.issues }, 400);
-      return json(await setSubscriptions(ctx.env, ctx.store, userId, parsed.patch, topics));
+      const subject = await userSubject(ctx.store, userId);
+      return json(await setSubscriptions(ctx.env, ctx.store, subject, parsed.patch, topics));
     },
   },
   {
@@ -347,11 +355,15 @@ const routes: readonly Route[] = [
       if (hasUser && hasVisitor) {
         return json({ error: 'pass either userId or visitorId, not both' }, 400);
       }
-      if (hasVisitor) {
-        return json(await forgetUser(env, visitorSubject(visitorId), store));
+      if (!hasUser && !hasVisitor) return json({ error: 'userId or visitorId required' }, 400);
+      // Made if unknown: the tombstone refuses the id from here on, seen or not
+      const ids = hasUser ? { userId } : { visitorId: visitorId as string };
+      const { subject, anonymous } = await store.resolveSubject(ids, Date.now());
+      // A visitor who signed in is that user now: erasing them goes by the user id, on purpose
+      if (hasVisitor && !anonymous) {
+        return json({ error: 'this visitor signed in: forget the user by userId' }, 409);
       }
-      if (!hasUser) return json({ error: 'userId or visitorId required' }, 400);
-      return json(await forgetUser(env, userId, store));
+      return json(await forgetUser(env, subject, store));
     },
   },
   {

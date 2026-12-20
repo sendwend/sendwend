@@ -62,7 +62,7 @@ const message = (channel: 'discord' | 'slack', template: string): OutboundMessag
   channel,
   template,
   props: { name: 'Ada', plan: 'Pro' },
-  userId: 'u1',
+  subject: 'u1',
   idempotencyKey: 'i1:n1',
 });
 

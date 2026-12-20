@@ -7,14 +7,14 @@ import { payloadScalar } from '../src/engine/condition';
 import { runJourney } from '../src/engine/interpreter';
 import { authorized, bearerMatches } from '../src/host/auth';
 import { handleRequest, serve } from '../src/host/http';
-import { deployBundle, forgetUser, linkVisitor } from '../src/host/ingest';
-import { UserErasedError, visitorSubject } from '../src/store/index';
+import { deployBundle, forgetUser, resolveSubject } from '../src/host/ingest';
+import { UserErasedError } from '../src/store/index';
 import { TABLES, renderPostgresDdl } from '../src/store/tables';
 import { createSimulator } from '../src/testing';
 import { VapidSigner, WebPushSender, generateVapidKeys } from '../src/webpush';
 import { FakeJourney } from './fake-cloudflare';
 import { MemoryFacts } from './memory-facts';
-import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, truncateAll } from './pglite';
 
 let database: PgliteDatabase;
 beforeAll(async () => {
@@ -98,7 +98,7 @@ describe('B1: security fixes', () => {
         channel: 'push',
         template: 't',
         props: {},
-        userId: 'u1',
+        subject: 'u1',
         recipient: token,
         device: { token, platform: 'web' },
         idempotencyKey: 'i1:n1',
@@ -151,7 +151,7 @@ describe('B1: security fixes', () => {
       channel: 'push',
       template: 't',
       props: {},
-      userId: 'u1',
+      subject: 'u1',
       recipient: '../evil?foo=1#bar',
       device: { token: '../evil?foo=1#bar', platform: 'ios' },
       idempotencyKey: 'i1:n1',
@@ -189,39 +189,31 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
     expect(await res.json()).toEqual({ error: 'pass either userId or visitorId, not both' });
   });
 
-  test('B2d: unlinked visitor erasure deletes visitor row, blocks touchVisitor and linkVisitor', async () => {
+  test('B2d: an erased visitor stays erased: a later report or a sign-in with it is refused', async () => {
     const env = { JOURNEY: new FakeJourney(), ENVIRONMENT: 'development' };
-    await database.store.touchVisitor('v1', 100);
-    await forgetUser(env, visitorSubject('v1'), database.store);
+    const { subject } = await database.store.resolveSubject({ visitorId: 'v1' }, 100);
+    await forgetUser(env, subject, database.store);
 
-    const remaining = await database.pg.query(
-      `SELECT visitor_id FROM workflow.visitor WHERE visitor_id = 'v1'`
-    );
-    expect(remaining.rows).toHaveLength(0);
-
-    // touchVisitor must not re-insert the erased visitor row
-    expect(await database.store.touchVisitor('v1', 200)).toBe('visitor:v1');
-    const afterTouch = await database.pg.query(
-      `SELECT visitor_id FROM workflow.visitor WHERE visitor_id = 'v1'`
-    );
-    expect(afterTouch.rows).toHaveLength(0);
-
-    // linkVisitor refuses linking an erased visitor to a signed-in user
-    await expect(database.store.linkVisitor('v1', 'u1', 300)).rejects.toBeInstanceOf(
-      UserErasedError
-    );
+    // The id still names the erased subject, so nothing new is made for it
+    expect(await database.store.findSubject({ visitorId: 'v1' })).toBe(subject);
+    await expect(
+      resolveSubject(env, database.store, { visitorId: 'v1' }, 200)
+    ).rejects.toBeInstanceOf(UserErasedError);
+    await expect(
+      resolveSubject(env, database.store, { userId: 'u1', visitorId: 'v1' }, 300)
+    ).rejects.toBeInstanceOf(UserErasedError);
   });
 
-  test('B2d: linkVisitor marks dropped visitor instance exited, clears run rows, and keeps execution for stopInstance', async () => {
+  test('B2d: a sign-in merge marks the dropped visitor instance exited, clears run rows, and keeps execution for stopInstance', async () => {
     const journey = new FakeJourney();
     const env = { JOURNEY: journey, ENVIRONMENT: 'development' };
-    const subject = visitorSubject('v1');
-    await database.store.touchVisitor('v1', 1);
+    await seedUsers(database.client, ['u1']);
+    const { subject } = await database.store.resolveSubject({ visitorId: 'v1' }, 1);
 
     // Both visitor and signed-in user have a running entry for workflow 'w'
     await database.store.enterJourney({
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'inst-user',
       occurrence: 'occ-u',
       reentry: { mode: 'never' },
@@ -230,7 +222,7 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
     });
     await database.store.enterJourney({
       workflow: 'w',
-      userId: subject,
+      subject,
       instanceId: 'inst-visitor',
       occurrence: 'occ-v',
       reentry: { mode: 'never' },
@@ -241,7 +233,7 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
     await database.store.reporting.instanceStarted({
       workflow: 'w',
       instanceId: 'inst-visitor',
-      userId: subject,
+      subject,
       at: 20,
     });
     await database.pg.query(
@@ -249,7 +241,7 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
        VALUES ('inst-visitor', '{}', now(), 'waiting', 0, 0, now())`
     );
 
-    await linkVisitor(env, 'v1', 'u1', database.store, 500);
+    await resolveSubject(env, database.store, { userId: 'u1', visitorId: 'v1' }, 500);
 
     // Instance row was marked exited (not left running under u1)
     const inst = await database.pg.query<{ status: string; finished_at: unknown }>(
@@ -265,28 +257,27 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
     expect(runs.rows).toHaveLength(0);
 
     // Execution row stayed intact (moved to u1) so AWS stopInstance can look up its ARN
-    const exec = await database.pg.query<{ user_id: string }>(
-      `SELECT user_id FROM workflow.execution WHERE instance_id = 'inst-visitor'`
+    const exec = await database.pg.query<{ subject_id: string }>(
+      `SELECT subject_id FROM workflow.execution WHERE instance_id = 'inst-visitor'`
     );
-    expect(exec.rows[0]?.user_id).toBe('u1');
+    expect(exec.rows[0]?.subject_id).toBe('u1');
   });
 
   test('B2a: reporting lockMessage and recordUnsubscribe retry once when owner changes mid-transaction', async () => {
-    const subject = visitorSubject('v1');
-    await database.store.touchVisitor('v1', 1);
+    const { subject } = await database.store.resolveSubject({ visitorId: 'v1' }, 1);
     const id = await database.store.reporting.recordMessage({
       workflow: 'w',
       instanceId: 'i1',
       nodeId: 'n1',
       template: 'welcome',
       channel: 'email',
-      userId: subject,
+      subject,
       topic: 'marketing',
       idempotencyKey: 'i1:n1',
       sentAt: 100,
     });
 
-    // Simulate a concurrent linkVisitor moving the message right between the unlocked owner read
+    // Simulate a concurrent sign-in merge moving the message right between the unlocked owner read
     // and the locked re-read inside lockMessage / recordUnsubscribe. Because PGlite is single-
     // connection, we mutate inside tx to trigger rollback, then persist the move after rollback so
     // the retry transaction sees the committed new owner.
@@ -309,7 +300,7 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
                   if (!raced && text.includes('pg_advisory_xact_lock')) {
                     raced = true;
                     triggeredRace = true;
-                    await tx.query(`UPDATE workflow.message SET user_id = $1 WHERE id = $2`, [
+                    await tx.query(`UPDATE workflow.message SET subject_id = $1 WHERE id = $2`, [
                       nextOwner,
                       id,
                     ]);
@@ -320,7 +311,7 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
             );
           } catch (error) {
             if (triggeredRace) {
-              await baseClient.query(`UPDATE workflow.message SET user_id = $1 WHERE id = $2`, [
+              await baseClient.query(`UPDATE workflow.message SET subject_id = $1 WHERE id = $2`, [
                 nextOwner,
                 id,
               ]);
@@ -334,7 +325,7 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
 
     const openRace = await makeRacingStore('u1');
     const opened = await openRace.racingStore.reporting.recordOpen(id, (msg) => {
-      expect(msg.userId).toBe('u1');
+      expect(msg.subject).toBe('u1');
       return {
         at: 300,
         machine: false,
@@ -350,7 +341,7 @@ describe('B2: concurrency, locking & GDPR erasure fixes', () => {
 
     const unsubRace = await makeRacingStore('u2');
     const unsub = await unsubRace.racingStore.reporting.recordUnsubscribe(id, 400, 'topic');
-    expect(unsub).toEqual({ userId: 'u2', topic: 'marketing' });
+    expect(unsub).toEqual({ subject: 'u2', topic: 'marketing' });
     expect(unsubRace.getTxCount()).toBe(2);
     expect(await database.store.isSuppressed('u2', 'email', 'marketing')).toBe(true);
   });
@@ -360,7 +351,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
   test('B3a: reentry after_exit without cooldown allows re-entry even when prior entry has future-skewed ts', async () => {
     const first = await database.store.enterJourney({
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       occurrence: 'occ-1',
       reentry: { mode: 'after_exit' },
@@ -372,7 +363,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
 
     const second = await database.store.enterJourney({
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i2',
       occurrence: 'occ-2',
       reentry: { mode: 'after_exit' },
@@ -383,8 +374,9 @@ describe('B3: engine, SQL & schema index fixes', () => {
   });
 
   test('B3b: listDateCandidates includes device-only users; swapRoutes cleans orphaned segment_start', async () => {
+    await seedUsers(database.client, ['device-only-user']);
     await database.store.upsertDevice({
-      userId: 'device-only-user',
+      subject: 'device-only-user',
       token: 'tok-1',
       platform: 'ios',
       at: 100,
@@ -395,7 +387,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
       now: 200,
       limit: 10,
     });
-    expect(dateCandidates).toEqual([{ userId: 'device-only-user' }]);
+    expect(dateCandidates).toEqual([{ subject: 'device-only-user' }]);
 
     // Orphaned segment_start rows are cleaned on swapRoutes when segment trigger is removed
     const e = event<{ x: Record<string, never> }>();
@@ -404,7 +396,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
     const env = { JOURNEY: new FakeJourney(), ENVIRONMENT: 'development' };
     await deployBundle(env, compileBundle({ workflows: [w], segments: [s] }), database.store);
     await database.pg.query(
-      `INSERT INTO workflow.segment_start (occurrence, workflow, segment, user_id, ts, next_attempt_at, attempts)
+      `INSERT INTO workflow.segment_start (occurrence, workflow, segment, subject_id, ts, next_attempt_at, attempts)
        VALUES ('o1', 'w_seg', 'seg1', 'u1', now(), now(), 0)`
     );
     const owed = async () =>
@@ -496,7 +488,7 @@ describe('B3: engine, SQL & schema index fixes', () => {
     const facts = new MemoryFacts('u1');
     const now = Date.now();
     const outcome = await runJourney(ir, {
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       enteredAtMs: now - 1_000,
       step: {

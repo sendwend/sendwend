@@ -9,7 +9,6 @@ import { dateTimeMs } from '../date-time';
 import type { PushDevice } from '../engine/ports';
 import { type BundleIR, ConditionIR, ReentryIR, WorkflowIR } from '../ir';
 import { type ErasureState, UserErasedError } from './erasure';
-import { visitorIdOf, visitorSubject } from './identity';
 import type {
   AdmittedEntry,
   BundleVersion,
@@ -27,13 +26,15 @@ import type {
   JourneyReporting,
   JourneyStore,
   ProfileProps,
+  ResolvedSubject,
   RunningInstance,
   RunningPin,
   SegmentTriggerRoute,
+  SubjectIds,
+  SubjectMerge,
   SuppressionChanges,
   TriggerRoute,
   UnadmittedEntry,
-  VisitorMerge,
 } from './index';
 import { PostgresReporting } from './postgres-reporting';
 import { SegmentEngine } from './segments';
@@ -49,12 +50,6 @@ import {
   uniqueConstraintName,
 } from './tables';
 import { beginReadCommitted, lockUser, lockUserTransaction } from './user-lock';
-
-/** Who a device row belongs to: its user, or before sign-in its visitor. */
-function deviceOwner(row: { user_id: string | null; visitor_id: string | null }) {
-  if (row.user_id !== null) return row.user_id;
-  return row.visitor_id === null ? undefined : visitorSubject(row.visitor_id);
-}
 
 export { DEFAULT_SCHEMA } from './tables';
 export { type SqlClientLike, uuidv7 } from './sql';
@@ -210,15 +205,15 @@ export class PostgresJourneyStore implements JourneyStore {
     // what makes a second delivery a no-op. ON CONFLICT DO NOTHING + RETURNING
     // reports which of the two happened without a second round trip.
     return this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, input.userId);
+      await this.lockUser(tx, input.subject);
       const rows = await tx.query(
-        `INSERT INTO ${this.t.event} (id, event_id, user_id, name, ts, payload)
+        `INSERT INTO ${this.t.event} (id, event_id, subject_id, name, ts, payload)
          SELECT $1::uuid, $2, $3, $4, ${TS('$5')}, $6::text::jsonb ${this.notErased('$3')}
-         ON CONFLICT (user_id, event_id) DO NOTHING RETURNING id`,
+         ON CONFLICT (subject_id, event_id) DO NOTHING RETURNING id`,
         [
           uuidv7(input.ts),
           input.id,
-          input.userId,
+          input.subject,
           input.event,
           input.ts,
           JSON.stringify(input.payload),
@@ -226,13 +221,13 @@ export class PostgresJourneyStore implements JourneyStore {
       );
       if (rows.length > 0) return true;
       // Nothing written: a duplicate, unless the tombstone refused it
-      await this.refuseIfErased(tx, input.userId);
+      await this.refuseIfErased(tx, input.subject);
       return false;
     });
   }
 
   async storedEvent(
-    userId: string,
+    subject: string,
     id: string
   ): Promise<{ event: string; ts: number; payload: Record<string, unknown> } | undefined> {
     // In a transaction, so Hyperdrive answers from the database: the caller asks right after
@@ -240,8 +235,8 @@ export class PostgresJourneyStore implements JourneyStore {
     const rows = await this.sql.transaction((tx) =>
       tx.query<{ name: string; ts: number | string; payload: unknown }>(
         `SELECT name, (extract(epoch from ts) * 1000)::double precision AS ts, payload
-         FROM ${this.t.event} WHERE user_id = $1 AND event_id = $2`,
-        [userId, id]
+         FROM ${this.t.event} WHERE subject_id = $1 AND event_id = $2`,
+        [subject, id]
       )
     );
     const row = rows.at(0);
@@ -255,18 +250,18 @@ export class PostgresJourneyStore implements JourneyStore {
 
   /** The condition every write about a user carries: no erasure tombstone for `$user`. */
   private notErased(user: string): string {
-    return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE user_id = ${user})`;
+    return `WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = ${user})`;
   }
 
   /**
    * A conditional write wrote nothing: on that path only, read why. Throws when the tombstone
    * refused it; returns when the statement had another reason (a duplicate, an entry taken).
    */
-  private async refuseIfErased(sql: SqlClientLike, userId: string): Promise<void> {
-    const rows = await sql.query(`SELECT 1 AS x FROM ${this.t.erasure} WHERE user_id = $1`, [
-      userId,
+  private async refuseIfErased(sql: SqlClientLike, subject: string): Promise<void> {
+    const rows = await sql.query(`SELECT 1 AS x FROM ${this.t.erasure} WHERE subject_id = $1`, [
+      subject,
     ]);
-    if (rows.length > 0) throw new UserErasedError(userId);
+    if (rows.length > 0) throw new UserErasedError(subject);
   }
 
   /**
@@ -274,14 +269,14 @@ export class PostgresJourneyStore implements JourneyStore {
    * READ COMMITTED, then the user's advisory lock, held until the transaction ends. Any read
    * about the user comes after, on a snapshot taken once the lock is held.
    */
-  private lockUser(tx: SqlClientLike, userId: string): Promise<void> {
-    return lockUserTransaction(tx, this.schema, userId);
+  private lockUser(tx: SqlClientLike, subject: string): Promise<void> {
+    return lockUserTransaction(tx, this.schema, subject);
   }
 
   /** The event rows of one user and name, within the window's bounds (both inclusive). */
-  private eventWindow(userId: string, event: string, window?: EventWindow) {
-    const params: unknown[] = [userId, event];
-    let where = 'user_id = $1 AND name = $2';
+  private eventWindow(subject: string, event: string, window?: EventWindow) {
+    const params: unknown[] = [subject, event];
+    let where = 'subject_id = $1 AND name = $2';
     if (window?.sinceMs !== undefined) {
       params.push(window.sinceMs);
       where += ` AND ts >= ${TS(`$${params.length}`)}`;
@@ -294,13 +289,13 @@ export class PostgresJourneyStore implements JourneyStore {
   }
 
   async countEvents(
-    userId: string,
+    subject: string,
     event: string,
     window?: EventWindow,
     atLeast?: number
   ): Promise<number> {
-    const { where, params } = this.eventWindow(userId, event, window);
-    // A LIMITed inner scan stops on the (user_id, name, ts) index once enough rows are seen
+    const { where, params } = this.eventWindow(subject, event, window);
+    // A LIMITed inner scan stops on the (subject_id, name, ts) index once enough rows are seen
     const capped = atLeast !== undefined && Number.isInteger(atLeast) && atLeast > 0;
     if (capped) params.push(atLeast);
     const rows = await this.sql.query<{ c: number | string }>(
@@ -312,17 +307,17 @@ export class PostgresJourneyStore implements JourneyStore {
     return Number(rows.at(0)?.c ?? 0);
   }
 
-  async getProfile(userId: string): Promise<ProfileProps | undefined> {
+  async getProfile(subject: string): Promise<ProfileProps | undefined> {
     const rows = await this.sql.query<{ props: unknown }>(
-      `SELECT props FROM ${this.t.profile} WHERE user_id = $1`,
-      [userId]
+      `SELECT props FROM ${this.t.profile} WHERE subject_id = $1`,
+      [subject]
     );
     const row = rows.at(0);
     return row === undefined ? undefined : asJson<ProfileProps>(row.props);
   }
 
   async mergeProfile(
-    userId: string,
+    subject: string,
     props: ProfileProps,
     at: number = Date.now()
   ): Promise<ProfileProps> {
@@ -331,10 +326,10 @@ export class PostgresJourneyStore implements JourneyStore {
     // so two concurrent identifies cannot lose each other's keys; a key written later than `at`
     // keeps its value, cleared ones included (their time stays in props_at).
     return this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, userId);
+      await this.lockUser(tx, subject);
       const existing = await tx.query<{ props_at: unknown }>(
-        `SELECT props_at FROM ${this.t.profile} WHERE user_id = $1`,
-        [userId]
+        `SELECT props_at FROM ${this.t.profile} WHERE subject_id = $1`,
+        [subject]
       );
       const times = asJson<Record<string, number> | null>(existing[0]?.props_at ?? null) ?? {};
       const patch = Object.fromEntries(
@@ -342,17 +337,17 @@ export class PostgresJourneyStore implements JourneyStore {
       );
       const stamped = { ...times, ...Object.fromEntries(Object.keys(patch).map((k) => [k, at])) };
       const rows = await tx.query<{ props: unknown }>(
-        `INSERT INTO ${this.t.profile} (user_id, props, props_at)
+        `INSERT INTO ${this.t.profile} (subject_id, props, props_at)
          SELECT $1, jsonb_strip_nulls($2::text::jsonb), $4::text::jsonb ${this.notErased('$1')}
-         ON CONFLICT (user_id) DO UPDATE SET
+         ON CONFLICT (subject_id) DO UPDATE SET
            props = jsonb_strip_nulls(${this.t.profile}.props || $3::text::jsonb),
            props_at = $4::text::jsonb
          RETURNING props`,
         // EXCLUDED.props would be the stripped insert value, so the update merges the raw patch again
-        [userId, JSON.stringify(patch), JSON.stringify(patch), JSON.stringify(stamped)]
+        [subject, JSON.stringify(patch), JSON.stringify(patch), JSON.stringify(stamped)]
       );
       // The upsert always yields its row — unless the tombstone refused it
-      if (rows.length === 0) throw new UserErasedError(userId);
+      if (rows.length === 0) throw new UserErasedError(subject);
       return asJson<ProfileProps>(rows[0].props);
     });
   }
@@ -366,8 +361,6 @@ export class PostgresJourneyStore implements JourneyStore {
     if (page.limit <= 0) return [];
     const segments = mentionsSegment(page.filter) ? await this.segments.definitions() : NO_SEGMENTS;
     const windowSize = Math.max(page.limit * 10, 5_000);
-    const visitorPrefix = `${visitorSubject('')}%`;
-    const notVisitor = `user_id NOT LIKE '${visitorPrefix}'`;
     const results: DateCandidate[] = [];
     let cursor = page.after;
 
@@ -383,8 +376,8 @@ export class PostgresJourneyStore implements JourneyStore {
           ? 'TRUE'
           : compileCondition(page.filter, {
               tables: this.t,
-              subjectColumn: 'user_id',
-              subject: 'u.user_id',
+              subjectColumn: 'subject_id',
+              subject: 'u.subject_id',
               userId: 'u.user_id',
               props: 'p.props',
               now: 'c.now',
@@ -392,7 +385,7 @@ export class PostgresJourneyStore implements JourneyStore {
               bind,
             }).predicate;
       const boundWindow = bind(windowSize);
-      const cursorFilter = cursor === undefined ? '' : ` AND user_id > ${bind(cursor)}::text`;
+      const cursorFilter = cursor === undefined ? '' : ` AND s.id > ${bind(cursor)}::text`;
       const remaining = bind(page.limit - results.length);
       const rows = await this.sql.query<{
         scanned: number | string;
@@ -400,34 +393,28 @@ export class PostgresJourneyStore implements JourneyStore {
         rows: unknown;
       }>(
         `WITH u AS MATERIALIZED (
-           SELECT user_id FROM (
-             (SELECT user_id FROM ${this.t.profile}
-               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
-             UNION
-             (SELECT DISTINCT user_id FROM ${this.t.event}
-               WHERE ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
-             UNION
-             (SELECT DISTINCT user_id FROM ${this.t.device}
-               WHERE user_id IS NOT NULL AND ${notVisitor}${cursorFilter} ORDER BY user_id LIMIT ${boundWindow}::int)
-           ) known
-           -- A date trigger is about users: a visitor is not one until they sign in
-           ORDER BY user_id
+           -- A date trigger is about users: an anonymous subject is not one until they sign in
+           SELECT s.id AS subject_id, i.value AS user_id
+           FROM ${this.t.subject} s
+           JOIN ${this.t.identity} i ON i.subject_id = s.id AND i.kind = 'user'
+           WHERE s.kind = 'user'${cursorFilter}
+           ORDER BY s.id
            LIMIT ${boundWindow}::int
          ),
          matched AS (
-           SELECT u.user_id
+           SELECT u.subject_id
            FROM u
            CROSS JOIN (SELECT to_timestamp(${clock}::double precision / 1000) AS now) c
-           LEFT JOIN ${this.t.profile} p ON p.user_id = u.user_id
+           LEFT JOIN ${this.t.profile} p ON p.subject_id = u.subject_id
            WHERE ${matches}
-           ORDER BY u.user_id
+           ORDER BY u.subject_id
            LIMIT ${remaining}::int
          )
          SELECT
            (SELECT count(*)::int FROM u) AS scanned,
-           (SELECT user_id FROM u ORDER BY user_id DESC LIMIT 1) AS last_scanned,
+           (SELECT subject_id FROM u ORDER BY subject_id DESC LIMIT 1) AS last_scanned,
            coalesce(
-             (SELECT json_agg(json_build_object('userId', user_id) ORDER BY user_id) FROM matched),
+             (SELECT json_agg(json_build_object('subject', subject_id) ORDER BY subject_id) FROM matched),
              '[]'::json
            ) AS rows`,
         params
@@ -451,103 +438,216 @@ export class PostgresJourneyStore implements JourneyStore {
   }
 
   listDevices(subject: string): Promise<PushDevice[]> {
-    const visitorId = visitorIdOf(subject);
     return this.sql.query<PushDevice>(
-      visitorId === undefined
-        ? `SELECT token, platform FROM ${this.t.device} WHERE user_id = $1 ORDER BY updated_at DESC`
-        : // A device a user has taken over is theirs, whichever visitor it still names
-          `SELECT token, platform FROM ${this.t.device} WHERE visitor_id = $1 AND user_id IS NULL ORDER BY updated_at DESC`,
-      [visitorId ?? subject]
+      `SELECT token, platform FROM ${this.t.device} WHERE subject_id = $1 ORDER BY updated_at DESC`,
+      [subject]
     );
   }
 
   async upsertDevice(device: DeviceInput): Promise<string[]> {
-    const { deviceId = null, userId, visitorId = null, token, platform, at } = device;
-    const subject = userId ?? visitorSubject(visitorId ?? '');
+    const { deviceId = null, subject, token, platform, at } = device;
     return this.sql.transaction(async (tx) => {
       await this.lockUser(tx, subject);
       // Who held this token, or this device under an older token: their device waits must wake
-      const previous = await tx.query<{
-        token: string;
-        user_id: string | null;
-        visitor_id: string | null;
-      }>(
-        `SELECT token, user_id, visitor_id FROM ${this.t.device} WHERE token = $1 OR device_id = $2 FOR UPDATE`,
+      const previous = await tx.query<{ token: string; subject_id: string; signed_out: boolean }>(
+        `SELECT d.token, d.subject_id,
+                NOT EXISTS (SELECT 1 FROM ${this.t.identity} i WHERE i.subject_id = d.subject_id) AS signed_out
+         FROM ${this.t.device} d WHERE d.token = $1 OR d.device_id = $2 FOR UPDATE OF d`,
         [token, deviceId]
       );
-      // A device id is only the client's word. A new token replaces the old one for the same owner
-      // or for nobody; someone else's token keeps working, it only stops naming this device.
+      // A device id is only the client's word. A new token replaces the old one for the same
+      // owner, or one signed out of (held by nobody the app names); someone else's token keeps
+      // working, it only stops naming this device.
       for (const row of previous) {
         if (row.token === token) continue;
-        const owner = deviceOwner(row);
         await tx.query(
-          owner === undefined || owner === subject
+          row.subject_id === subject || row.signed_out
             ? `DELETE FROM ${this.t.device} WHERE token = $1`
             : `UPDATE ${this.t.device} SET device_id = NULL WHERE token = $1`,
           [row.token]
         );
       }
       const rows = await tx.query(
-        `INSERT INTO ${this.t.device} (device_id, user_id, visitor_id, token, platform, created_at, updated_at)
-         SELECT $1, $2, $3, $4, $5, ${TS('$6')}, ${TS('$6')} ${this.notErased('$7')}
+        `INSERT INTO ${this.t.device} (device_id, subject_id, token, platform, created_at, updated_at)
+         SELECT $1, $2, $3, $4, ${TS('$5')}, ${TS('$5')} ${this.notErased('$2')}
          ON CONFLICT (token) DO UPDATE SET
            device_id = COALESCE(EXCLUDED.device_id, ${this.t.device}.device_id),
-           user_id = EXCLUDED.user_id,
-           visitor_id = COALESCE(EXCLUDED.visitor_id, ${this.t.device}.visitor_id),
+           subject_id = EXCLUDED.subject_id,
            platform = EXCLUDED.platform,
            updated_at = EXCLUDED.updated_at
          RETURNING token`,
-        [deviceId, userId, visitorId, token, platform, at, subject]
+        [deviceId, subject, token, platform, at]
       );
       if (rows.length === 0) throw new UserErasedError(subject);
-      const owners = previous.flatMap((row) => {
-        const owner = deviceOwner(row);
-        return owner === undefined || owner === subject ? [] : [owner];
-      });
+      const owners = previous.flatMap((row) =>
+        row.subject_id === subject ? [] : [row.subject_id]
+      );
       return [...new Set(owners)];
     });
   }
 
-  async linkedUser(visitorId: string): Promise<string | undefined> {
-    const rows = await this.sql.query<{ user_id: string | null }>(
-      `SELECT user_id FROM ${this.t.visitor} WHERE visitor_id = $1`,
-      [visitorId]
+  /**
+   * The subject an id names, made with it on first use, in one statement. An anonymous one is
+   * marked as heard from. Undefined only when a concurrent first use of the same id has not
+   * committed yet: the caller asks again.
+   */
+  private async subjectFor(
+    kind: 'user' | 'anonymous',
+    value: string,
+    at: number,
+    sql: SqlClientLike = this.sql
+  ): Promise<{ subject: string; kind: string } | undefined> {
+    const rows = await sql.query<{ subject: string; kind: string }>(
+      `WITH mapped AS (
+         INSERT INTO ${this.t.identity} (kind, value, subject_id, created_at)
+         VALUES ($1, $2, $3, ${TS('$4')})
+         ON CONFLICT (kind, value) DO NOTHING
+         RETURNING subject_id
+       ),
+       made AS (
+         INSERT INTO ${this.t.subject} (id, kind, created_at, seen_at)
+         SELECT subject_id, $1, ${TS('$4')}, ${TS('$4')} FROM mapped
+         RETURNING id, kind
+       ),
+       touched AS (
+         UPDATE ${this.t.subject} s SET seen_at = ${TS('$4')}
+         FROM ${this.t.identity} i
+         WHERE i.kind = $1 AND i.value = $2 AND s.id = i.subject_id AND s.kind = 'anonymous'
+           AND NOT EXISTS (SELECT 1 FROM mapped)
+         RETURNING s.id, s.kind
+       )
+       SELECT id AS subject, kind FROM made
+       UNION ALL SELECT id, kind FROM touched
+       UNION ALL
+       SELECT s.id, s.kind FROM ${this.t.identity} i JOIN ${this.t.subject} s ON s.id = i.subject_id
+       WHERE i.kind = $1 AND i.value = $2 AND s.kind <> 'anonymous'
+         AND NOT EXISTS (SELECT 1 FROM mapped)`,
+      [kind, value, uuidv7(at), at]
     );
-    return rows[0]?.user_id ?? undefined;
+    return rows.at(0);
   }
 
-  async touchVisitor(visitorId: string, at: number): Promise<string> {
-    const subject = visitorSubject(visitorId);
-    const rows = await this.sql.query<{ user_id: string | null }>(
-      `INSERT INTO ${this.t.visitor} (visitor_id, user_id, created_at, updated_at)
-       SELECT $1, NULL, ${TS('$2')}, ${TS('$2')} ${this.notErased('$3')}
-       ON CONFLICT (visitor_id) DO UPDATE SET updated_at = EXCLUDED.updated_at
-       RETURNING user_id`,
-      [visitorId, at, subject]
-    );
-    return rows[0]?.user_id ?? subject;
+  private async subjectOf(
+    kind: 'user' | 'anonymous',
+    value: string,
+    at: number,
+    sql: SqlClientLike = this.sql
+  ) {
+    // A second try sees the concurrent first use committed
+    const found =
+      (await this.subjectFor(kind, value, at, sql)) ??
+      (await this.subjectFor(kind, value, at, sql));
+    if (found === undefined) throw new Error(`no subject for the ${kind} id ${value}`);
+    return found;
   }
 
-  async pruneVisitors(before: number, limit: number): Promise<number> {
-    const idle = `user_id IS NULL AND updated_at < ${TS('$1')} AND NOT EXISTS (
-      SELECT 1 FROM ${this.t.entry} e
-      WHERE e.user_id = '${visitorSubject('')}' || visitor_id AND e.status = 'running')`;
-    const candidates = await this.sql.query<{ visitor_id: string }>(
-      `SELECT visitor_id FROM ${this.t.visitor} WHERE ${idle} ORDER BY updated_at LIMIT $2`,
+  async resolveSubject(ids: SubjectIds, at: number): Promise<ResolvedSubject> {
+    const { userId, visitorId } = ids;
+    if (userId === undefined) {
+      if (visitorId === undefined) throw new Error('resolveSubject: a user id or a visitor id');
+      const { subject, kind } = await this.subjectOf('anonymous', visitorId, at);
+      return { subject, anonymous: kind === 'anonymous' };
+    }
+    if (visitorId === undefined) {
+      return { subject: (await this.subjectOf('user', userId, at)).subject, anonymous: false };
+    }
+    // The common case, every signed-in batch: both ids already name the same subject
+    const known = await this.sql.query<{ kind: string; subject_id: string }>(
+      `SELECT kind, subject_id FROM ${this.t.identity}
+       WHERE (kind = 'user' AND value = $1) OR (kind = 'anonymous' AND value = $2)`,
+      [userId, visitorId]
+    );
+    const user = known.find((row) => row.kind === 'user')?.subject_id;
+    const anonymous = known.find((row) => row.kind === 'anonymous')?.subject_id;
+    if (user !== undefined && user === anonymous) return { subject: user, anonymous: false };
+    const install = anonymous ?? (await this.subjectOf('anonymous', visitorId, at)).subject;
+    return this.sql.transaction(async (tx) => {
+      await beginReadCommitted(tx);
+      const owner = await tx.query<{ subject_id: string }>(
+        `SELECT subject_id FROM ${this.t.identity} WHERE kind = 'user' AND value = $1`,
+        [userId]
+      );
+      const target = owner.at(0)?.subject_id;
+      // In one order, so two sign-ins cannot deadlock
+      for (const key of [install, ...(target === undefined ? [] : [target])].sort()) {
+        await lockUser(tx, this.schema, key);
+      }
+      const state = await tx.query<{ kind: string; erased: boolean }>(
+        `SELECT s.kind, EXISTS (SELECT 1 FROM ${this.t.erasure} e WHERE e.subject_id = ANY($2::text[])) AS erased
+         FROM ${this.t.subject} s WHERE s.id = $1`,
+        [install, [install, ...(target === undefined ? [] : [target])]]
+      );
+      if (state.at(0)?.erased === true) throw new UserErasedError(target ?? install);
+      if (state.at(0)?.kind !== 'anonymous') {
+        // Signed in before, as someone: it stays theirs
+        if (target === undefined) {
+          return {
+            subject: (await this.subjectOf('user', userId, at, tx)).subject,
+            anonymous: false,
+          };
+        }
+        if (target !== install) {
+          console.warn(`[workflow] visitor ${visitorId} stays with its first user, not ${userId}`);
+        }
+        return { subject: target, anonymous: false };
+      }
+      if (target === undefined) {
+        // A new user: the anonymous subject becomes them, and nothing moves
+        const claimed = await tx.query(
+          `INSERT INTO ${this.t.identity} (kind, value, subject_id, created_at)
+           VALUES ('user', $1, $2, ${TS('$3')}) ON CONFLICT (kind, value) DO NOTHING RETURNING subject_id`,
+          [userId, install, at]
+        );
+        if (claimed.length === 0) throw new Error(`user ${userId} signed in concurrently; retry`);
+        await tx.query(
+          `UPDATE ${this.t.subject} SET kind = 'user', seen_at = ${TS('$2')} WHERE id = $1`,
+          [install, at]
+        );
+        return { subject: install, anonymous: false };
+      }
+      const merge = await this.mergeSubject(tx, install, target, at);
+      return { subject: target, anonymous: false, merge };
+    });
+  }
+
+  async findSubject(ids: SubjectIds): Promise<string | undefined> {
+    const rows = await this.sql.query<{ subject_id: string; kind: string }>(
+      `SELECT subject_id, kind FROM ${this.t.identity}
+       WHERE (kind = 'user' AND value = $1) OR (kind = 'anonymous' AND value = $2)`,
+      [ids.userId ?? null, ids.visitorId ?? null]
+    );
+    return (rows.find((row) => row.kind === 'user') ?? rows.at(0))?.subject_id;
+  }
+
+  async userIdOf(subject: string): Promise<string | undefined> {
+    const rows = await this.sql.query<{ value: string }>(
+      `SELECT value FROM ${this.t.identity} WHERE subject_id = $1 AND kind = 'user'`,
+      [subject]
+    );
+    return rows.at(0)?.value;
+  }
+
+  async pruneAnonymous(before: number, limit: number): Promise<number> {
+    const idle = `s.kind = 'anonymous' AND s.seen_at < ${TS('$1')}
+      AND NOT EXISTS (SELECT 1 FROM ${this.t.device} d WHERE d.subject_id = s.id)
+      AND NOT EXISTS (SELECT 1 FROM ${this.t.entry} e WHERE e.subject_id = s.id AND e.status = 'running')
+      AND NOT EXISTS (SELECT 1 FROM ${this.t.erasure} x WHERE x.subject_id = s.id)`;
+    const candidates = await this.sql.query<{ id: string }>(
+      `SELECT s.id FROM ${this.t.subject} s WHERE ${idle} ORDER BY s.seen_at LIMIT $2`,
       [before, limit]
     );
     let pruned = 0;
-    for (const { visitor_id: visitorId } of candidates) {
-      const subject = visitorSubject(visitorId);
+    for (const { id } of candidates) {
       await this.sql.transaction(async (tx) => {
-        await this.lockUser(tx, subject);
+        await this.lockUser(tx, id);
         // Asked again under the lock: they may have come back, or signed in, since the list
         const gone = await tx.query(
-          `DELETE FROM ${this.t.visitor} WHERE visitor_id = $2 AND ${idle} RETURNING visitor_id`,
-          [before, visitorId]
+          `DELETE FROM ${this.t.subject} s WHERE s.id = $2 AND ${idle} RETURNING s.id`,
+          [before, id]
         );
         if (gone.length === 0) return;
-        await this.deleteSubjectRows(tx, subject);
+        await tx.query(`DELETE FROM ${this.t.identity} WHERE subject_id = $1`, [id]);
+        await this.deleteSubjectRows(tx, id);
         pruned += 1;
       });
     }
@@ -555,103 +655,93 @@ export class PostgresJourneyStore implements JourneyStore {
   }
 
   async entryOwner(instanceId: string): Promise<string | undefined> {
-    const rows = await this.sql.query<{ user_id: string }>(
-      `SELECT user_id FROM ${this.t.entry} WHERE instance_id = $1`,
+    const rows = await this.sql.query<{ subject_id: string }>(
+      `SELECT subject_id FROM ${this.t.entry} WHERE instance_id = $1`,
       [instanceId]
     );
-    return rows[0]?.user_id;
+    return rows[0]?.subject_id;
   }
 
-  async linkVisitor(visitorId: string, userId: string, at: number): Promise<VisitorMerge | null> {
-    const subject = visitorSubject(visitorId);
-    // The common case, every signed-in batch: no lock taken
-    if ((await this.linkedUser(visitorId)) !== undefined) return null;
-    return this.sql.transaction(async (tx) => {
-      await beginReadCommitted(tx);
-      // In one order, so two merges cannot deadlock
-      for (const key of [subject, userId].sort()) {
-        await lockUser(tx, this.schema, key);
-      }
-      const linked = await tx.query(
-        `INSERT INTO ${this.t.visitor} (visitor_id, user_id, created_at, updated_at)
-         SELECT $1, $2, ${TS('$3')}, ${TS('$3')}
-         WHERE NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE user_id = ANY($4::text[]))
-         ON CONFLICT (visitor_id) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = EXCLUDED.updated_at
-           WHERE ${this.t.visitor}.user_id IS NULL
-         RETURNING visitor_id`,
-        [visitorId, userId, at, [userId, subject]]
-      );
-      if (linked.length === 0) {
-        const erased = await tx.query<{ user_id: string }>(
-          `SELECT user_id FROM ${this.t.erasure} WHERE user_id = ANY($1::text[])`,
-          [[userId, subject]]
-        );
-        if (erased.length > 0) throw new UserErasedError(erased[0].user_id);
-        return null;
-      }
-      // The user's own entry wins: the visitor's copy of that journey stops
-      const dropped = await tx.query<{ instance_id: string }>(
-        `DELETE FROM ${this.t.entry} v USING ${this.t.entry} u
-         WHERE v.user_id = $1 AND u.user_id = $2 AND u.workflow = v.workflow
-         RETURNING v.instance_id`,
-        [subject, userId]
-      );
-      const droppedIds = dropped.map((row) => row.instance_id);
-      if (droppedIds.length > 0) {
-        // Gone with its entry: nothing should wake it; Node runs are cleared; reporting marks the
-        // dropped instance exited instead of migrating it as running. Keep `execution` intact so
-        // `stopInstance` on AWS can still find its ARN and stop the durable execution.
-        await tx.query(`DELETE FROM ${this.t.subscription} WHERE wake_handle = ANY($1::text[])`, [
-          droppedIds,
-        ]);
-        await tx.query(`DELETE FROM ${this.t.runStep} WHERE instance_id = ANY($1::text[])`, [
-          droppedIds,
-        ]);
-        await tx.query(`DELETE FROM ${this.t.run} WHERE instance_id = ANY($1::text[])`, [
-          droppedIds,
-        ]);
-        await tx.query(
-          `UPDATE ${this.t.instance} SET status = 'exited', finished_at = coalesce(finished_at, ${TS('$2')})
-           WHERE instance_id = ANY($1::text[]) AND status = 'running'`,
-          [droppedIds, at]
-        );
-      }
-      // One occurrence per id: a repeat the user already has is not moved
+  /**
+   * The anonymous subject signed in as an existing user, under both locks: its rows move to the
+   * user, once, and its ids map to the user from here on. The subject itself goes.
+   */
+  private async mergeSubject(
+    tx: SqlClientLike,
+    from: string,
+    into: string,
+    at: number
+  ): Promise<SubjectMerge> {
+    // The user's own entry wins: the anonymous copy of that journey stops
+    const dropped = await tx.query<{ instance_id: string }>(
+      `DELETE FROM ${this.t.entry} v USING ${this.t.entry} u
+       WHERE v.subject_id = $1 AND u.subject_id = $2 AND u.workflow = v.workflow
+       RETURNING v.instance_id`,
+      [from, into]
+    );
+    const droppedIds = dropped.map((row) => row.instance_id);
+    if (droppedIds.length > 0) {
+      // Gone with its entry: nothing should wake it; Node runs are cleared; reporting marks the
+      // dropped instance exited instead of migrating it as running. Keep `execution` intact so
+      // `stopInstance` on AWS can still find its ARN and stop the durable execution.
+      await tx.query(`DELETE FROM ${this.t.subscription} WHERE wake_handle = ANY($1::text[])`, [
+        droppedIds,
+      ]);
+      await tx.query(`DELETE FROM ${this.t.runStep} WHERE instance_id = ANY($1::text[])`, [
+        droppedIds,
+      ]);
+      await tx.query(`DELETE FROM ${this.t.run} WHERE instance_id = ANY($1::text[])`, [droppedIds]);
       await tx.query(
-        `DELETE FROM ${this.t.event} v USING ${this.t.event} u
-         WHERE v.user_id = $1 AND u.user_id = $2 AND u.event_id = v.event_id`,
-        [subject, userId]
+        `UPDATE ${this.t.instance} SET status = 'exited', finished_at = coalesce(finished_at, ${TS('$2')})
+         WHERE instance_id = ANY($1::text[]) AND status = 'running'`,
+        [droppedIds, at]
       );
-      const events = await tx.query<{ name: string }>(
-        `SELECT DISTINCT name FROM ${this.t.event} WHERE user_id = $1`,
-        [subject]
-      );
-      // An opt-out made before sign-in still holds
-      await tx.query(
-        `INSERT INTO ${this.t.suppression} (user_id, channel, topic, ts)
-         SELECT $2, channel, topic, ts FROM ${this.t.suppression} WHERE user_id = $1
-         ON CONFLICT (user_id, channel, topic) DO NOTHING`,
-        [subject, userId]
-      );
-      await tx.query(`DELETE FROM ${this.t.suppression} WHERE user_id = $1`, [subject]);
-      const props = await this.mergeProfileInto(tx, subject, userId);
-      for (const table of [
-        this.t.event,
-        this.t.entry,
-        this.t.execution,
-        this.t.subscription,
-        this.t.instance,
-        this.t.message,
-      ]) {
-        await tx.query(`UPDATE ${table} SET user_id = $2 WHERE user_id = $1`, [subject, userId]);
-      }
-      await tx.query(
-        `UPDATE ${this.t.device} SET user_id = $2, updated_at = ${TS('$3')}
-         WHERE visitor_id = $1 AND user_id IS NULL`,
-        [visitorId, userId, at]
-      );
-      return { dropped: droppedIds, events: events.map((row) => row.name), props };
-    });
+    }
+    // One occurrence per id: a repeat the user already has is not moved
+    await tx.query(
+      `DELETE FROM ${this.t.event} v USING ${this.t.event} u
+       WHERE v.subject_id = $1 AND u.subject_id = $2 AND u.event_id = v.event_id`,
+      [from, into]
+    );
+    const events = await tx.query<{ name: string }>(
+      `SELECT DISTINCT name FROM ${this.t.event} WHERE subject_id = $1`,
+      [from]
+    );
+    // An opt-out made before sign-in still holds
+    await tx.query(
+      `INSERT INTO ${this.t.suppression} (subject_id, channel, topic, ts)
+       SELECT $2, channel, topic, ts FROM ${this.t.suppression} WHERE subject_id = $1
+       ON CONFLICT (subject_id, channel, topic) DO NOTHING`,
+      [from, into]
+    );
+    await tx.query(`DELETE FROM ${this.t.suppression} WHERE subject_id = $1`, [from]);
+    const props = await this.mergeProfileInto(tx, from, into);
+    for (const table of [
+      this.t.event,
+      this.t.entry,
+      this.t.execution,
+      this.t.subscription,
+      this.t.instance,
+      this.t.message,
+      this.t.identity,
+    ]) {
+      await tx.query(`UPDATE ${table} SET subject_id = $2 WHERE subject_id = $1`, [from, into]);
+    }
+    await tx.query(
+      `UPDATE ${this.t.device} SET subject_id = $2, updated_at = ${TS('$3')} WHERE subject_id = $1`,
+      [from, into, at]
+    );
+    // What it was in, it is not any more: the user's own membership is refreshed after
+    for (const table of [
+      this.t.segmentMember,
+      this.t.segmentStart,
+      this.t.segmentState,
+      this.t.segmentSubject,
+    ]) {
+      await tx.query(`DELETE FROM ${table} WHERE subject_id = $1`, [from]);
+    }
+    await tx.query(`DELETE FROM ${this.t.subject} WHERE id = $1`, [from]);
+    return { from, dropped: droppedIds, events: events.map((row) => row.name), props };
   }
 
   /**
@@ -659,22 +749,18 @@ export class PostgresJourneyStore implements JourneyStore {
    * write, one a row older than the times going to the user if they hold it. The visitor's row
    * goes. Answers the keys that moved.
    */
-  private async mergeProfileInto(
-    tx: SqlClientLike,
-    subject: string,
-    userId: string
-  ): Promise<string[]> {
-    const rows = await tx.query<{ user_id: string; props: unknown; props_at: unknown }>(
-      `SELECT user_id, props, props_at FROM ${this.t.profile} WHERE user_id = ANY($1::text[])`,
-      [[subject, userId]]
+  private async mergeProfileInto(tx: SqlClientLike, from: string, into: string): Promise<string[]> {
+    const rows = await tx.query<{ subject_id: string; props: unknown; props_at: unknown }>(
+      `SELECT subject_id, props, props_at FROM ${this.t.profile} WHERE subject_id = ANY($1::text[])`,
+      [[from, into]]
     );
-    const from = rows.find((row) => row.user_id === subject);
-    if (from === undefined) return [];
-    const to = rows.find((row) => row.user_id === userId);
-    const fromTimes = asJson<Record<string, number> | null>(from.props_at ?? null) ?? {};
+    const source = rows.find((row) => row.subject_id === from);
+    if (source === undefined) return [];
+    const to = rows.find((row) => row.subject_id === into);
+    const fromTimes = asJson<Record<string, number> | null>(source.props_at ?? null) ?? {};
     const toTimes = asJson<Record<string, number> | null>(to?.props_at ?? null) ?? {};
     const toProps = to === undefined ? {} : asJson<ProfileProps>(to.props);
-    const moved = Object.entries(asJson<ProfileProps>(from.props)).filter(([key]) => {
+    const moved = Object.entries(asJson<ProfileProps>(source.props)).filter(([key]) => {
       const written = toTimes[key];
       return written === undefined ? !Object.hasOwn(toProps, key) : (fromTimes[key] ?? 0) > written;
     });
@@ -684,99 +770,99 @@ export class PostgresJourneyStore implements JourneyStore {
       ...Object.fromEntries(moved.map(([key]) => [key, fromTimes[key] ?? 0])),
     };
     await tx.query(
-      `INSERT INTO ${this.t.profile} (user_id, props, props_at) VALUES ($1, $2::text::jsonb, $3::text::jsonb)
-       ON CONFLICT (user_id) DO UPDATE SET props = EXCLUDED.props, props_at = EXCLUDED.props_at`,
-      [userId, JSON.stringify(props), JSON.stringify(times)]
+      `INSERT INTO ${this.t.profile} (subject_id, props, props_at) VALUES ($1, $2::text::jsonb, $3::text::jsonb)
+       ON CONFLICT (subject_id) DO UPDATE SET props = EXCLUDED.props, props_at = EXCLUDED.props_at`,
+      [into, JSON.stringify(props), JSON.stringify(times)]
     );
-    await tx.query(`DELETE FROM ${this.t.profile} WHERE user_id = $1`, [subject]);
+    await tx.query(`DELETE FROM ${this.t.profile} WHERE subject_id = $1`, [from]);
     return moved.map(([key]) => key);
   }
 
-  async requestErasure(userId: string, at: number): Promise<void> {
+  async requestErasure(subject: string, at: number): Promise<void> {
     // Under the user's lock: a write in flight commits before the tombstone (and is found by
     // the erase) or reads it after (and is refused)
     await this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, userId);
+      await this.lockUser(tx, subject);
       await tx.query(
-        `INSERT INTO ${this.t.erasure} (user_id, requested_at) VALUES ($1, ${TS('$2')})
+        `INSERT INTO ${this.t.erasure} (subject_id, requested_at) VALUES ($1, ${TS('$2')})
          ON CONFLICT DO NOTHING`,
-        [userId, at]
+        [subject, at]
       );
     });
   }
 
   async pendingErasures(): Promise<string[]> {
-    const rows = await this.sql.query<{ user_id: string }>(
-      `SELECT user_id FROM ${this.t.erasure} WHERE erased_at IS NULL ORDER BY requested_at`
+    const rows = await this.sql.query<{ subject_id: string }>(
+      `SELECT subject_id FROM ${this.t.erasure} WHERE erased_at IS NULL ORDER BY requested_at`
     );
-    return rows.map((row) => row.user_id);
+    return rows.map((row) => row.subject_id);
   }
 
-  async erasureState(userId: string): Promise<ErasureState> {
+  async erasureState(subject: string): Promise<ErasureState> {
     const rows = await this.sql.query<{ erased: boolean }>(
-      `SELECT erased_at IS NOT NULL AS erased FROM ${this.t.erasure} WHERE user_id = $1`,
-      [userId]
+      `SELECT erased_at IS NOT NULL AS erased FROM ${this.t.erasure} WHERE subject_id = $1`,
+      [subject]
     );
     const row = rows.at(0);
     if (row === undefined) return 'none';
     return row.erased ? 'erased' : 'erasing';
   }
 
-  async runningInstances(userId: string): Promise<RunningInstance[]> {
+  async runningInstances(subject: string): Promise<RunningInstance[]> {
     const rows = await this.sql.query<{ instance_id: string; admitted: boolean }>(
       `SELECT instance_id, admitted_at IS NOT NULL AS admitted
-       FROM ${this.t.entry} WHERE user_id = $1 AND status = 'running'`,
-      [userId]
+       FROM ${this.t.entry} WHERE subject_id = $1 AND status = 'running'`,
+      [subject]
     );
     return rows.map((row) => ({ instanceId: row.instance_id, admitted: row.admitted }));
   }
 
-  async admitInstance(instanceId: string, userId: string): Promise<boolean> {
+  async admitInstance(instanceId: string, subject: string): Promise<boolean> {
     return this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, userId);
+      await this.lockUser(tx, subject);
       // A first admission needs a running entry; an instance once admitted may replay its
       // finalisation after the entry reached a terminal status, under its own instance id (a
       // reclaim resets `admitted_at`, so a superseded attempt cannot). The first admission's
       // time is kept, the status never touched, and the tombstone refuses both.
       const rows = await tx.query(
         `UPDATE ${this.t.entry} SET admitted_at = COALESCE(admitted_at, ${TS('$3')})
-         WHERE instance_id = $1 AND user_id = $2
+         WHERE instance_id = $1 AND subject_id = $2
            AND (status = 'running' OR admitted_at IS NOT NULL)
-           AND NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE user_id = $2)
+           AND NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = $2)
          RETURNING instance_id`,
-        [instanceId, userId, Date.now()]
+        [instanceId, subject, Date.now()]
       );
       return rows.length > 0;
     });
   }
 
-  async forgetUser(userId: string, at: number): Promise<void> {
+  async forgetUser(subject: string, at: number): Promise<void> {
     await this.sql.transaction(async (tx) => {
       // Under the user's lock, every row committed before the tombstone is visible from here,
       // and no write about the user can commit until this transaction ends
-      await this.lockUser(tx, userId);
-      await this.deleteSubjectRows(tx, userId);
+      await this.lockUser(tx, subject);
+      await this.deleteSubjectRows(tx, subject);
       // The tombstone stays, now marked erased; the first erase's time is kept by a repeat
       await tx.query(
-        `UPDATE ${this.t.erasure} SET erased_at = COALESCE(erased_at, ${TS('$2')}) WHERE user_id = $1`,
-        [userId, at]
+        `UPDATE ${this.t.erasure} SET erased_at = COALESCE(erased_at, ${TS('$2')}) WHERE subject_id = $1`,
+        [subject, at]
       );
     });
   }
 
-  /** Everything kept about a user or visitor, on a transaction holding their lock. */
+  /** Everything kept about a subject but its ids, on a transaction holding their lock. */
   private async deleteSubjectRows(tx: SqlClientLike, subject: string): Promise<void> {
     // Children before the copies they belong to
     for (const child of [this.t.messageOpen, this.t.messageClick, this.t.messageLink]) {
       await tx.query(
-        `DELETE FROM ${child} WHERE message_id IN (SELECT id FROM ${this.t.message} WHERE user_id = $1)`,
+        `DELETE FROM ${child} WHERE message_id IN (SELECT id FROM ${this.t.message} WHERE subject_id = $1)`,
         [subject]
       );
     }
     // The self-hosted runtime's own record of the user's instances, found through their entries
     for (const table of [this.t.runStep, this.t.run]) {
       await tx.query(
-        `DELETE FROM ${table} WHERE instance_id IN (SELECT instance_id FROM ${this.t.entry} WHERE user_id = $1)`,
+        `DELETE FROM ${table} WHERE instance_id IN (SELECT instance_id FROM ${this.t.entry} WHERE subject_id = $1)`,
         [subject]
       );
     }
@@ -796,57 +882,46 @@ export class PostgresJourneyStore implements JourneyStore {
       this.t.event,
       this.t.profile,
     ]) {
-      await tx.query(`DELETE FROM ${table} WHERE user_id = $1`, [subject]);
-    }
-    const visitorId = visitorIdOf(subject);
-    if (visitorId !== undefined) {
-      await tx.query(`DELETE FROM ${this.t.device} WHERE visitor_id = $1 AND user_id IS NULL`, [
-        visitorId,
-      ]);
-      // Unlinked visitor erasure removes the visitor row itself (a signed-in user's linked visitor
-      // row is kept so late visitor events still resolve to the user's erasure tombstone)
-      await tx.query(`DELETE FROM ${this.t.visitor} WHERE visitor_id = $1 AND user_id IS NULL`, [
-        visitorId,
-      ]);
+      await tx.query(`DELETE FROM ${table} WHERE subject_id = $1`, [subject]);
     }
   }
 
-  async isSuppressed(userId: string, channel: string, topic?: string): Promise<boolean> {
+  async isSuppressed(subject: string, channel: string, topic?: string): Promise<boolean> {
     // The channel-wide row (topic null) covers every topic; a topic's row covers that topic
     const rows = await this.sql.query(
       `SELECT 1 AS x FROM ${this.t.suppression}
-       WHERE user_id = $1 AND channel = $2 AND (topic IS NULL OR topic = $3::text)`,
-      [userId, channel, topic ?? null]
+       WHERE subject_id = $1 AND channel = $2 AND (topic IS NULL OR topic = $3::text)`,
+      [subject, channel, topic ?? null]
     );
     return rows.length > 0;
   }
 
-  async listSuppressions(userId: string, channel: string): Promise<(string | null)[]> {
+  async listSuppressions(subject: string, channel: string): Promise<(string | null)[]> {
     const rows = await this.sql.query<{ topic: string | null }>(
-      `SELECT topic FROM ${this.t.suppression} WHERE user_id = $1 AND channel = $2
+      `SELECT topic FROM ${this.t.suppression} WHERE subject_id = $1 AND channel = $2
        ORDER BY topic NULLS FIRST`,
-      [userId, channel]
+      [subject, channel]
     );
     return rows.map((row) => row.topic);
   }
 
   async updateSuppressions(
-    userId: string,
+    subject: string,
     channel: string,
     changes: SuppressionChanges,
     at: number
   ): Promise<(string | null)[]> {
     if (Array.isArray(changes) && changes.length === 0) return [];
     return this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, userId);
-      await this.refuseIfErased(tx, userId);
+      await this.lockUser(tx, subject);
+      await this.refuseIfErased(tx, subject);
       // The rows as they stand under the user's lock: a change computed from them cannot be
       // overtaken by another request's between the read and the write
       const before = (
         await tx.query<{ topic: string | null }>(
-          `SELECT topic FROM ${this.t.suppression} WHERE user_id = $1 AND channel = $2
+          `SELECT topic FROM ${this.t.suppression} WHERE subject_id = $1 AND channel = $2
            ORDER BY topic NULLS FIRST`,
-          [userId, channel]
+          [subject, channel]
         )
       ).map((row) => row.topic);
       const list = typeof changes === 'function' ? changes(before) : changes;
@@ -855,16 +930,16 @@ export class PostgresJourneyStore implements JourneyStore {
           // The earliest opt-out sets the time: a repeat keeps it, and an imported opt-out
           // dated before the one on record moves it back to when the user first opted out
           await tx.query(
-            `INSERT INTO ${this.t.suppression} AS s (user_id, channel, topic, ts)
+            `INSERT INTO ${this.t.suppression} AS s (subject_id, channel, topic, ts)
              VALUES ($1, $2, $3::text, ${TS('$4')})
-             ON CONFLICT (user_id, channel, topic) DO UPDATE SET ts = LEAST(s.ts, EXCLUDED.ts)`,
-            [userId, channel, topic, at]
+             ON CONFLICT (subject_id, channel, topic) DO UPDATE SET ts = LEAST(s.ts, EXCLUDED.ts)`,
+            [subject, channel, topic, at]
           );
         } else {
           await tx.query(
             `DELETE FROM ${this.t.suppression}
-             WHERE user_id = $1 AND channel = $2 AND topic IS NOT DISTINCT FROM $3::text`,
-            [userId, channel, topic]
+             WHERE subject_id = $1 AND channel = $2 AND topic IS NOT DISTINCT FROM $3::text`,
+            [subject, channel, topic]
           );
         }
       }
@@ -873,22 +948,28 @@ export class PostgresJourneyStore implements JourneyStore {
   }
 
   async removeDevice(token: string): Promise<string | undefined> {
-    const rows = await this.sql.query<{ user_id: string | null; visitor_id: string | null }>(
-      `DELETE FROM ${this.t.device} WHERE token = $1 RETURNING user_id, visitor_id`,
+    const rows = await this.sql.query<{ subject_id: string }>(
+      `DELETE FROM ${this.t.device} WHERE token = $1 RETURNING subject_id`,
       [token]
     );
-    return rows[0] === undefined ? undefined : deviceOwner(rows[0]);
+    return rows.at(0)?.subject_id;
   }
 
-  async unbindDevice(token: string): Promise<string | undefined> {
-    // The owner as it was before the update: RETURNING alone would only show the nulls
-    const rows = await this.sql.query<{ user_id: string | null; visitor_id: string | null }>(
-      `WITH old AS (SELECT token, user_id, visitor_id FROM ${this.t.device} WHERE token = $1 FOR UPDATE)
-       UPDATE ${this.t.device} d SET user_id = NULL, visitor_id = NULL, updated_at = ${TS('$2')} FROM old WHERE d.token = old.token
-       RETURNING old.user_id, old.visitor_id`,
-      [token, Date.now()]
+  async unbindDevice(token: string, at: number): Promise<string | undefined> {
+    // The signed-out install is someone new: an anonymous subject of its own, made with the move.
+    // The owner as it was before the update: RETURNING alone would only show the new one
+    const rows = await this.sql.query<{ subject_id: string }>(
+      `WITH old AS (SELECT token, subject_id FROM ${this.t.device} WHERE token = $1 FOR UPDATE),
+       made AS (
+         INSERT INTO ${this.t.subject} (id, kind, created_at, seen_at)
+         SELECT $2, 'anonymous', ${TS('$3')}, ${TS('$3')} FROM old
+       )
+       UPDATE ${this.t.device} d SET subject_id = $2, updated_at = ${TS('$3')} FROM old
+       WHERE d.token = old.token
+       RETURNING old.subject_id`,
+      [token, uuidv7(at), at]
     );
-    return rows[0] === undefined ? undefined : deviceOwner(rows[0]);
+    return rows.at(0)?.subject_id;
   }
 
   async conditionHolds(question: HoldsQuestion): Promise<boolean> {
@@ -1216,7 +1297,7 @@ export class PostgresJourneyStore implements JourneyStore {
     // together — a crash between them would leave a running entry no retry could ever start —
     // and before or after an erasure of the user, never astride it
     return this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, entry.userId);
+      await this.lockUser(tx, entry.subject);
       const outcome = await this.claimEntry(tx, entry);
       if ((outcome === 'entered' || outcome === 'reclaimed') && execution !== undefined) {
         await this.recordStart(tx, entry, execution);
@@ -1230,14 +1311,14 @@ export class PostgresJourneyStore implements JourneyStore {
     // decided on rows no concurrent attempt can change: two racing attempts are admitted exactly
     // as they would be one after the other.
     const claimedAt = Date.now();
-    const { workflow, userId, occurrence, reentry } = entry;
+    const { workflow, subject, occurrence, reentry } = entry;
 
     // The same occurrence again (a redelivered event, a retried segment start): never a second
     // entry, in any mode. Its row is taken over only when it records an instance that died.
     const same = await sql.query<{ instance_id: string; status: string }>(
       `SELECT instance_id, status FROM ${this.t.entry}
-       WHERE workflow = $1 AND user_id = $2 AND occurrence = $3`,
-      [workflow, userId, occurrence]
+       WHERE workflow = $1 AND subject_id = $2 AND occurrence = $3`,
+      [workflow, subject, occurrence]
     );
     const previous = same.at(0);
     if (previous !== undefined) {
@@ -1257,8 +1338,8 @@ export class PostgresJourneyStore implements JourneyStore {
          count(*) FILTER (WHERE status = 'running')::int AS running,
          count(*) FILTER (WHERE status <> 'failed'
            AND ts > ${TS('$3')} - $4::double precision * interval '1 millisecond')::int AS cooling
-       FROM ${this.t.entry} WHERE workflow = $1 AND user_id = $2`,
-      [workflow, userId, entry.ts, cooldownMs]
+       FROM ${this.t.entry} WHERE workflow = $1 AND subject_id = $2`,
+      [workflow, subject, entry.ts, cooldownMs]
     );
     const refused =
       reentry.mode === 'never'
@@ -1266,18 +1347,18 @@ export class PostgresJourneyStore implements JourneyStore {
         : (reentry.mode === 'after_exit' && running > 0) || (cooldownMs > 0 && cooling > 0);
     if (refused) {
       // A tombstone outranks the policy: the caller must learn the user is erased
-      await this.refuseIfErased(sql, userId);
+      await this.refuseIfErased(sql, subject);
       return 'refused';
     }
 
     const inserted = await sql.query(
-      `INSERT INTO ${this.t.entry} (workflow, user_id, instance_id, occurrence, hash, status, ts, claimed_at)
+      `INSERT INTO ${this.t.entry} (workflow, subject_id, instance_id, occurrence, hash, status, ts, claimed_at)
        SELECT $1, $2, $3, $4, $5, 'running', ${TS('$6')}, ${TS('$7')} ${this.notErased('$2')}
        RETURNING instance_id`,
-      [workflow, userId, entry.instanceId, occurrence, entry.hash, entry.ts, claimedAt]
+      [workflow, subject, entry.instanceId, occurrence, entry.hash, entry.ts, claimedAt]
     );
     if (inserted.length > 0) return 'entered';
-    throw new UserErasedError(userId);
+    throw new UserErasedError(subject);
   }
 
   /**
@@ -1299,7 +1380,7 @@ export class PostgresJourneyStore implements JourneyStore {
       `UPDATE ${this.t.entry} SET instance_id = $1, occurrence = $2, hash = $3, status = 'running',
          ts = ${TS('$4')}, admitted_at = NULL, claimed_at = ${TS('$5')}
        WHERE instance_id = $6 AND status = 'failed'
-         AND NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE user_id = $7)
+         AND NOT EXISTS (SELECT 1 FROM ${this.t.erasure} WHERE subject_id = $7)
        RETURNING instance_id`,
       [
         entry.instanceId,
@@ -1308,11 +1389,11 @@ export class PostgresJourneyStore implements JourneyStore {
         entry.ts,
         claimedAt,
         instanceId,
-        entry.userId,
+        entry.subject,
       ]
     );
     if (claimed.length > 0) return 'reclaimed';
-    throw new UserErasedError(entry.userId);
+    throw new UserErasedError(entry.subject);
   }
 
   /**
@@ -1326,7 +1407,7 @@ export class PostgresJourneyStore implements JourneyStore {
     execution: ExecutionStart
   ): Promise<void> {
     const rows = await tx.query(
-      `INSERT INTO ${this.t.execution} (instance_id, workflow, user_id, name, target, input, created_at, generation)
+      `INSERT INTO ${this.t.execution} (instance_id, workflow, subject_id, name, target, input, created_at, generation)
        SELECT $1, $2, $3, $4, $5, $6, ${TS('$7')}, 0 ${this.notErased('$3')}
        ON CONFLICT (instance_id) DO UPDATE SET
          name = EXCLUDED.name, target = EXCLUDED.target, input = EXCLUDED.input,
@@ -1337,7 +1418,7 @@ export class PostgresJourneyStore implements JourneyStore {
       [
         entry.instanceId,
         entry.workflow,
-        entry.userId,
+        entry.subject,
         execution.name,
         execution.target,
         execution.input,
@@ -1346,7 +1427,7 @@ export class PostgresJourneyStore implements JourneyStore {
       ]
     );
     // Refused between the claim and this: the throw rolls the claimed entry back with it
-    if (rows.length === 0) throw new UserErasedError(entry.userId);
+    if (rows.length === 0) throw new UserErasedError(entry.subject);
   }
 
   async removeEntry(instanceId: string): Promise<void> {
@@ -1355,7 +1436,7 @@ export class PostgresJourneyStore implements JourneyStore {
 
   async getEntry(
     workflow: string,
-    userId: string,
+    subject: string,
     occurrence: string
   ): Promise<EntryState | undefined> {
     // In a transaction, so Hyperdrive answers from the database: the caller decides whether a
@@ -1363,8 +1444,8 @@ export class PostgresJourneyStore implements JourneyStore {
     const rows = await this.sql.transaction((tx) =>
       tx.query<{ instance_id: string; status: string; admitted: boolean }>(
         `SELECT instance_id, status, admitted_at IS NOT NULL AS admitted
-         FROM ${this.t.entry} WHERE workflow = $1 AND user_id = $2 AND occurrence = $3`,
-        [workflow, userId, occurrence]
+         FROM ${this.t.entry} WHERE workflow = $1 AND subject_id = $2 AND occurrence = $3`,
+        [workflow, subject, occurrence]
       )
     );
     const row = rows.at(0);
@@ -1376,8 +1457,12 @@ export class PostgresJourneyStore implements JourneyStore {
   async unadmittedEntries(claimedBefore: number, limit: number): Promise<UnadmittedEntry[]> {
     // Rows from before claimed_at existed fall back to ts: older than any real claim, they are
     // exactly the entries a crash may have stranded
-    const rows = await this.sql.query<{ instance_id: string; workflow: string; user_id: string }>(
-      `SELECT instance_id, workflow, user_id FROM ${this.t.entry}
+    const rows = await this.sql.query<{
+      instance_id: string;
+      workflow: string;
+      subject_id: string;
+    }>(
+      `SELECT instance_id, workflow, subject_id FROM ${this.t.entry}
        WHERE admitted_at IS NULL AND status = 'running'
          AND COALESCE(claimed_at, ts) < ${TS('$1')}
        ORDER BY COALESCE(claimed_at, ts) LIMIT $2`,
@@ -1386,7 +1471,7 @@ export class PostgresJourneyStore implements JourneyStore {
     return rows.map((row) => ({
       instanceId: row.instance_id,
       workflow: row.workflow,
-      userId: row.user_id,
+      subject: row.subject_id,
     }));
   }
 
@@ -1404,8 +1489,12 @@ export class PostgresJourneyStore implements JourneyStore {
 
   async admittedEntries(admittedBefore: number, limit: number): Promise<AdmittedEntry[]> {
     // random(): a sample, not the oldest — see the interface
-    const rows = await this.sql.query<{ instance_id: string; workflow: string; user_id: string }>(
-      `SELECT instance_id, workflow, user_id FROM ${this.t.entry}
+    const rows = await this.sql.query<{
+      instance_id: string;
+      workflow: string;
+      subject_id: string;
+    }>(
+      `SELECT instance_id, workflow, subject_id FROM ${this.t.entry}
        WHERE status = 'running' AND admitted_at < ${TS('$1')}
        ORDER BY random() LIMIT $2`,
       [admittedBefore, limit]
@@ -1413,7 +1502,7 @@ export class PostgresJourneyStore implements JourneyStore {
     return rows.map((row) => ({
       instanceId: row.instance_id,
       workflow: row.workflow,
-      userId: row.user_id,
+      subject: row.subject_id,
     }));
   }
 
@@ -1436,35 +1525,35 @@ export class PostgresJourneyStore implements JourneyStore {
     ]);
   }
 
-  async findWakeHandles(userId: string, event: string): Promise<string[]> {
+  async findWakeHandles(subject: string, event: string): Promise<string[]> {
     const rows = await this.sql.query<{ handle: string }>(
-      `SELECT DISTINCT wake_handle AS handle FROM ${this.t.subscription} WHERE user_id = $1 AND event = $2`,
-      [userId, event]
+      `SELECT DISTINCT wake_handle AS handle FROM ${this.t.subscription} WHERE subject_id = $1 AND event = $2`,
+      [subject, event]
     );
     return rows.map((row) => row.handle);
   }
 
   async subscribe(
     handle: string,
-    userId: string,
+    subject: string,
     events: readonly string[],
     ts: number
   ): Promise<void> {
     // One locked transaction for the call's registrations: all of them, or none
     await this.sql.transaction(async (tx) => {
-      await this.lockUser(tx, userId);
+      await this.lockUser(tx, subject);
       let skipped = false;
       for (const event of events) {
         const rows = await tx.query(
-          `INSERT INTO ${this.t.subscription} (user_id, event, wake_handle, ts)
+          `INSERT INTO ${this.t.subscription} (subject_id, event, wake_handle, ts)
            SELECT $1, $2, $3, ${TS('$4')} ${this.notErased('$1')}
            ON CONFLICT DO NOTHING RETURNING event`,
-          [userId, event, handle, ts]
+          [subject, event, handle, ts]
         );
         if (rows.length === 0) skipped = true;
       }
       // A registration already there, or refused: one read tells which
-      if (skipped) await this.refuseIfErased(tx, userId);
+      if (skipped) await this.refuseIfErased(tx, subject);
     });
   }
 
@@ -1476,7 +1565,7 @@ export class PostgresJourneyStore implements JourneyStore {
 interface ExecutionRow {
   instance_id: string;
   workflow: string;
-  user_id: string;
+  subject_id: string;
   name: string;
   target: string;
   input: string;
@@ -1492,7 +1581,7 @@ interface ExecutionRow {
   stopped_at: number | string | null;
 }
 
-const PLAIN_COLUMNS = ['instance_id', 'workflow', 'user_id', 'name', 'target', 'input', 'arn'];
+const PLAIN_COLUMNS = ['instance_id', 'workflow', 'subject_id', 'name', 'target', 'input', 'arn'];
 const MORE_PLAIN = ['callback_id', 'generation'];
 const TIME_COLUMNS = [
   'created_at',
@@ -1522,7 +1611,7 @@ function toRecord(row: ExecutionRow): ExecutionRecord {
   return {
     instanceId: row.instance_id,
     workflow: row.workflow,
-    userId: row.user_id,
+    subject: row.subject_id,
     name: row.name,
     target: row.target,
     input: row.input,
@@ -1556,7 +1645,7 @@ class PostgresExecutions implements ExecutionRegistry {
 
   async pendingStarts(filter: {
     workflow?: string;
-    userId?: string;
+    subject?: string;
     createdBefore?: number;
     limit: number;
   }): Promise<ExecutionRecord[]> {
@@ -1566,9 +1655,9 @@ class PostgresExecutions implements ExecutionRegistry {
       params.push(filter.workflow);
       where.push(`x.workflow = $${params.length}`);
     }
-    if (filter.userId !== undefined) {
-      params.push(filter.userId);
-      where.push(`x.user_id = $${params.length}`);
+    if (filter.subject !== undefined) {
+      params.push(filter.subject);
+      where.push(`x.subject_id = $${params.length}`);
     }
     if (filter.createdBefore !== undefined) {
       params.push(filter.createdBefore);

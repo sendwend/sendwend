@@ -87,7 +87,7 @@ describe('S2b: webhook escaping and Discord allowed_mentions default', () => {
       channel: 'discord' as const,
       template: 't',
       props: {},
-      userId: 'u1',
+      subject: 'u1',
       idempotencyKey: 'i1:n1',
     };
 

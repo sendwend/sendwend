@@ -43,7 +43,7 @@ export class AwsEngineStep implements EngineStep {
     private readonly store: JourneyStore,
     private readonly executions: ExecutionRegistry,
     private readonly lambda: LambdaApi,
-    private readonly userId: string,
+    private readonly subject: string,
     private readonly instanceId: string
   ) {}
 
@@ -85,7 +85,7 @@ export class AwsEngineStep implements EngineStep {
       async () => {
         // Rows first, then the callback: a wake that lands in between finds the rows and the
         // callback of the last wait — its completion is refused, and this wait checks the facts
-        const owner = await instanceOwner(this.store, this.instanceId, this.userId);
+        const owner = await instanceOwner(this.store, this.instanceId, this.subject);
         await this.store.subscribe(this.instanceId, owner, events, Date.now());
         await this.executions.armCallback(this.instanceId, {
           id: callbackId,

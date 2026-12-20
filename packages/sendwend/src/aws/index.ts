@@ -233,7 +233,7 @@ export function journeyLambda<Env extends JourneyLambdaEnv = JourneyLambdaEnv>(
         instanceId,
         params,
         enteredAtMs: input.enteredAtMs,
-        step: new AwsEngineStep(context, store, executions, lambda, params.userId, instanceId),
+        step: new AwsEngineStep(context, store, executions, lambda, params.subject, instanceId),
       },
       host.runParts(env, store, params)
     );

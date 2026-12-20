@@ -86,7 +86,7 @@ const config = defineConfig({
 });
 
 const params = (userId: string): JourneyParams =>
-  ({ userId, trigger: { event: 'sign_up', ts: Date.now() } }) as unknown as JourneyParams;
+  ({ subject: userId, trigger: { event: 'sign_up', ts: Date.now() } }) as unknown as JourneyParams;
 
 const table = (name: keyof typeof TABLES) => `"${schema}"."${TABLES[name].name}"`;
 const statuses = async () => {
@@ -138,11 +138,11 @@ async function loginOnceWaiting(
   const deadline = Date.now() + 90_000;
   while (sent.size < users) {
     if (Date.now() > deadline) throw new Error(`only ${sent.size} of ${users} runs began to wait`);
-    const rows = await admin.query<{ user_id: string; status: string }>(
-      `SELECT r.params->>'userId' AS user_id, r.status FROM ${table('runStep')} s
+    const rows = await admin.query<{ subject_id: string; status: string }>(
+      `SELECT r.params->>'userId' AS subject_id, r.status FROM ${table('runStep')} s
        JOIN ${table('run')} r USING (instance_id) WHERE s.key = '1:deadline'`
     );
-    for (const { user_id: userId, status } of rows) {
+    for (const { subject_id: userId, status } of rows) {
       if (sent.has(userId)) continue;
       sent.add(userId);
       found[status] = (found[status] ?? 0) + 1;

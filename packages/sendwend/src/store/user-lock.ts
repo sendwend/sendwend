@@ -29,16 +29,16 @@ export async function beginReadCommitted(tx: SqlClientLike): Promise<void> {
 }
 
 /** Step 2: the user's transaction-scoped advisory lock, held until commit or rollback. */
-export async function lockUser(tx: SqlClientLike, schema: string, userId: string): Promise<void> {
-  await tx.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [schema, userId]);
+export async function lockUser(tx: SqlClientLike, schema: string, subject: string): Promise<void> {
+  await tx.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [schema, subject]);
 }
 
 /** Steps 1 and 2 for a transaction that knows the user from the start. */
 export async function lockUserTransaction(
   tx: SqlClientLike,
   schema: string,
-  userId: string
+  subject: string
 ): Promise<void> {
   await beginReadCommitted(tx);
-  await lockUser(tx, schema, userId);
+  await lockUser(tx, schema, subject);
 }

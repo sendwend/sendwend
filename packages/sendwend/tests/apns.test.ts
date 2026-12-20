@@ -128,7 +128,7 @@ const message = {
   channel: 'push' as const,
   template: 'comeback',
   props: { name: 'Ada' },
-  userId: 'u1',
+  subject: 'u1',
   recipient: 'a1b2c3',
   idempotencyKey: 'inst:3',
 };

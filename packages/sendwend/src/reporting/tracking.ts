@@ -35,7 +35,7 @@ export interface TrackingOptions {
   quickMs?: number | undefined;
   /** A browser reported a push tapped (`/t/p`): the host records it as an event too (`webPush.openedEvent`). */
   pushOpened?:
-    | ((open: { messageId: string; userId: string; at: number }) => Promise<void>)
+    | ((open: { messageId: string; subject: string; at: number }) => Promise<void>)
     | undefined;
   /**
    * An unsubscribe was recorded (`POST /t/u`): from the email's `topic`, or with `all` from every
@@ -46,7 +46,7 @@ export interface TrackingOptions {
   onUnsubscribed?:
     | ((unsubscribe: {
         messageId: string;
-        userId: string;
+        subject: string;
         at: number;
         topic: string;
         all: boolean;
@@ -129,17 +129,17 @@ export async function handleTracking(
     // logged by proxies), and taking it here would let anyone holding one forge a human open and
     // have the host ingest an event as the recipient
     const at = Date.now();
-    let userId: string | undefined;
+    let subject: string | undefined;
     const known = await reporting.recordOpen(id, (message) => {
       // A push copy is recorded per platform (`push_ios`, `push_web`, ...)
       if (!message.channel.startsWith('push')) return undefined;
-      userId = message.userId;
+      subject = message.subject;
       return { at, machine: false, reason: null, ...network(who) };
     });
-    if (known && userId === undefined) return new Response(null, { status: 404 });
-    if (known && userId !== undefined && options.pushOpened !== undefined) {
+    if (known && subject === undefined) return new Response(null, { status: 404 });
+    if (known && subject !== undefined && options.pushOpened !== undefined) {
       try {
-        await options.pushOpened({ messageId: id, userId, at });
+        await options.pushOpened({ messageId: id, subject, at });
       } catch (error) {
         // The open is recorded; the event is the host's extra, never a reason to fail the beacon
         console.error(`[workflow] recording push open ${id} as an event failed`, error);
@@ -161,7 +161,7 @@ export async function handleTracking(
       try {
         await options.onUnsubscribed({
           messageId: id,
-          userId: unsubscribed.userId,
+          subject: unsubscribed.subject,
           at,
           topic: unsubscribed.topic,
           all,
@@ -218,14 +218,14 @@ async function confirmUnsubscribe(
  */
 export async function recordPushOpen(
   reporting: JourneyReporting,
-  userId: string,
+  subject: string,
   messageId: string,
   at = Date.now()
 ): Promise<boolean> {
   if (!UUID.test(messageId)) return false;
   let recorded = false;
   await reporting.recordOpen(messageId, (message) => {
-    if (message.userId !== userId) return undefined;
+    if (message.subject !== subject) return undefined;
     recorded = true;
     return {
       at,

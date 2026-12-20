@@ -41,7 +41,7 @@ import {
   reengagement,
   u,
 } from './fixtures';
-import { type PgliteDatabase, pgliteDatabase, seeded, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, seeded, truncateAll } from './pglite';
 import { FakeCfStep } from './stubs/cf-step';
 
 /**
@@ -60,6 +60,7 @@ afterAll(async () => {
 // Every test starts from an empty engine: the tables are emptied, the database kept
 beforeEach(async () => {
   await truncateAll(database.pg);
+  await seedUsers(database.client);
 });
 
 /** How many rows the table holds, those matching `where` (SQL, no parameters) when given. */
@@ -83,7 +84,7 @@ const entries = () =>
   );
 /** Whether the user is a member of the segment. */
 const isMember = async (segment: string, userId: string) =>
-  (await rows('segment_member', `segment = '${segment}' AND user_id = '${userId}'`)) > 0;
+  (await rows('segment_member', `segment = '${segment}' AND subject_id = '${userId}'`)) > 0;
 
 /** The engine's env and store, as the tests below take them. */
 function setup(): ReturnType<typeof makeEnv> & { store: JourneyStore } {
@@ -209,7 +210,7 @@ describe('event triggers', () => {
     }).email(firstTimeRecovery);
     await deployBundle(env, compileBundle({ workflows: [dotted], segments: [] }), store);
 
-    const result = await ingestEvent(env, { userId: 'u1', event: 'begin_checkout' }, store);
+    const result = await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
 
     // Cloudflare answers `instance.invalid_id` to a `.` or a `/` (the fake does too): the id
     // is sanitized, and the ledger still names the workflow as its author did
@@ -223,7 +224,7 @@ describe('event triggers', () => {
     await deployBundle(env, bundle(), store);
     await seeded(store);
 
-    const first = await ingestEvent(env, { userId: 'u1', event: 'begin_checkout' }, store);
+    const first = await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
     // begin_checkout starts checkout_recovery; the user also has no login
     // history, so the inactive_30d segment trigger fires reengagement
     expect(first.started).toHaveLength(2);
@@ -233,7 +234,7 @@ describe('event triggers', () => {
       'reengagement',
     ]);
 
-    const second = await ingestEvent(env, { userId: 'u1', event: 'begin_checkout' }, store);
+    const second = await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
     expect(second.started).toEqual([]);
     expect(await rows('entry')).toBe(2);
   });
@@ -249,14 +250,14 @@ describe('event triggers', () => {
 
     const rejected = await ingestEvent(
       env,
-      { userId: 'u1', event: 'sign_up', payload: { method: 'email' } },
+      { subject: 'u1', event: 'sign_up', payload: { method: 'email' } },
       store
     );
     expect(rejected.started).toEqual([]);
 
     const accepted = await ingestEvent(
       env,
-      { userId: 'u1', event: 'sign_up', payload: { method: 'google' } },
+      { subject: 'u1', event: 'sign_up', payload: { method: 'google' } },
       store
     );
     expect(accepted.started).toHaveLength(1);
@@ -271,18 +272,18 @@ describe('event triggers', () => {
     }).email(firstTimeRecovery);
     await deployBundle(env, compileBundle({ workflows: [activeOnly] }), store);
 
-    const before = await ingestEvent(env, { userId: 'u1', event: 'sign_up' }, store);
+    const before = await ingestEvent(env, { subject: 'u1', event: 'sign_up' }, store);
     expect(before.started).toEqual([]);
 
     await store.mergeProfile('u1', { subscription_status: 'active' });
-    const after = await ingestEvent(env, { userId: 'u1', event: 'sign_up' }, store);
+    const after = await ingestEvent(env, { subject: 'u1', event: 'sign_up' }, store);
     expect(after.started).toHaveLength(1);
   });
 
   test('reserved $ event names are rejected', async () => {
     const { env, store } = setup();
     await expect(
-      ingestEvent(env, { userId: 'u1', event: '$profile_updated' }, store)
+      ingestEvent(env, { subject: 'u1', event: '$profile_updated' }, store)
     ).rejects.toThrow(/reserved/);
   });
 });
@@ -300,12 +301,12 @@ describe('the sender decides what counts as the same event', () => {
 
     const first = await ingestEvent(
       env,
-      { userId: 'u1', event: 'purchase', id: 'inst-1:7' },
+      { subject: 'u1', event: 'purchase', id: 'inst-1:7' },
       store
     );
     const retry = await ingestEvent(
       env,
-      { userId: 'u1', event: 'purchase', id: 'inst-1:7' },
+      { subject: 'u1', event: 'purchase', id: 'inst-1:7' },
       store
     );
 
@@ -317,16 +318,16 @@ describe('the sender decides what counts as the same event', () => {
 
   test('an id is per-occurrence, not per-event-name', async () => {
     const { env, store } = setup();
-    await ingestEvent(env, { userId: 'u1', event: 'purchase', id: 'inst-1:7' }, store);
-    await ingestEvent(env, { userId: 'u1', event: 'purchase', id: 'inst-1:9' }, store);
+    await ingestEvent(env, { subject: 'u1', event: 'purchase', id: 'inst-1:7' }, store);
+    await ingestEvent(env, { subject: 'u1', event: 'purchase', id: 'inst-1:9' }, store);
     expect(await rows('event')).toBe(2);
   });
 
   test('two identical events a moment apart stay two events', async () => {
     // Nothing tells them apart but the sender's silence, which says they are distinct
     const { env, store } = setup();
-    const first = await ingestEvent(env, { userId: 'u1', event: 'purchase' }, store);
-    const second = await ingestEvent(env, { userId: 'u1', event: 'purchase' }, store);
+    const first = await ingestEvent(env, { subject: 'u1', event: 'purchase' }, store);
+    const second = await ingestEvent(env, { subject: 'u1', event: 'purchase' }, store);
 
     expect(first.id).not.toBe(second.id);
     expect(await rows('event')).toBe(2);
@@ -334,7 +335,7 @@ describe('the sender decides what counts as the same event', () => {
 
   test('an event sent without an id still gets one, and the caller is told which', async () => {
     const { env, store } = setup();
-    const result = await ingestEvent(env, { userId: 'u1', event: 'purchase' }, store);
+    const result = await ingestEvent(env, { subject: 'u1', event: 'purchase' }, store);
 
     expect(result.id).toEqual(expect.any(String));
     expect(await database.client.query('SELECT event_id FROM workflow.event')).toEqual([
@@ -347,13 +348,13 @@ describe('the sender decides what counts as the same event', () => {
     await deployBundle(env, bundle(), store);
 
     // The first attempt writes the row and then, as far as the caller knows, fails
-    await ingestEvent(env, { userId: 'u1', event: 'begin_checkout', id: 'evt-1' }, store);
+    await ingestEvent(env, { subject: 'u1', event: 'begin_checkout', id: 'evt-1' }, store);
     await database.pg.exec('DELETE FROM workflow.entry');
     journey.created.length = 0;
 
     const retry = await ingestEvent(
       env,
-      { userId: 'u1', event: 'begin_checkout', id: 'evt-1' },
+      { subject: 'u1', event: 'begin_checkout', id: 'evt-1' },
       store
     );
 
@@ -377,7 +378,7 @@ describe('an entry that never ran does not bar the user forever', () => {
       compileBundle({ workflows: [checkoutRecovery], segments: allSegments }),
       store
     );
-    await ingestEvent(env, { userId: 'u1', event: 'begin_checkout' }, store);
+    await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
     const [entry] = await entries();
     expect(await rows('entry')).toBe(1);
     return { env, store, journey, instanceId: entry.instance_id };
@@ -389,7 +390,7 @@ describe('an entry that never ran does not bar the user forever', () => {
 
     const again = await ingestEvent(
       env,
-      { userId: 'u1', event: 'begin_checkout', ts: Date.now() + 1 },
+      { subject: 'u1', event: 'begin_checkout', ts: Date.now() + 1 },
       store
     );
 
@@ -408,7 +409,7 @@ describe('an entry that never ran does not bar the user forever', () => {
 
   test('a running entry still blocks, which is the whole point of the ledger', async () => {
     const { env, store } = await enter();
-    const again = await ingestEvent(env, { userId: 'u1', event: 'begin_checkout' }, store);
+    const again = await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
     expect(again.started).toEqual([]);
     expect((await entries())[0].status).toBe('running');
   });
@@ -416,7 +417,7 @@ describe('an entry that never ran does not bar the user forever', () => {
   test('a completed entry blocks too: the user did receive that journey', async () => {
     const { env, store, instanceId } = await enter();
     await store.setEntryStatus(instanceId, 'completed');
-    const again = await ingestEvent(env, { userId: 'u1', event: 'begin_checkout' }, store);
+    const again = await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
     expect(again.started).toEqual([]);
     expect((await entries())[0].status).toBe('completed');
   });
@@ -429,7 +430,7 @@ describe('a start lost between the entry and the create', () => {
    * Cloudflare records no start to retry (unlike AWS), and the once-policy used to bar the user
    * from the workflow for good: every later trigger saw a live entry and did nothing.
    */
-  const event = { id: 'evt-1', userId: 'u1', event: 'begin_checkout', ts: 1_700_000_000_000 };
+  const event = { id: 'evt-1', subject: 'u1', event: 'begin_checkout', ts: 1_700_000_000_000 };
 
   /** Deploy, then strand one entry: its create fails and so does the rollback. */
   const strand = async () => {
@@ -470,7 +471,7 @@ describe('a start lost between the entry and the create', () => {
 
     const retry = await ingestEvent(
       env,
-      { id: event.id, userId: event.userId, event: event.event, payload: { late: true } },
+      { id: event.id, subject: event.subject, event: event.event, payload: { late: true } },
       store
     );
 
@@ -614,7 +615,7 @@ describe('a start lost between the entry and the create', () => {
       .mockRejectedValueOnce(new Error('database unavailable'));
     try {
       // The membership and the start it owes are committed: the failure is the outbox's to retry
-      await ingestEvent(env, { userId: 'u2', event: 'begin_checkout', ts: event.ts }, store);
+      await ingestEvent(env, { subject: 'u2', event: 'begin_checkout', ts: event.ts }, store);
     } finally {
       rollback.mockRestore();
     }
@@ -636,7 +637,7 @@ describe('an instance that ended on the platform without finalizing its entry', 
    * stay `running` forever: the once-policy barred the user from the workflow, and every later
    * event of theirs poked the dead instance through its wake subscriptions.
    */
-  const event = { id: 'evt-1', userId: 'u1', event: 'begin_checkout', ts: 1_700_000_000_000 };
+  const event = { id: 'evt-1', subject: 'u1', event: 'begin_checkout', ts: 1_700_000_000_000 };
   /** Old enough for maintenance to sample the entry. */
   const later = () => Date.now() + LOST_INSTANCE_AFTER_MS + 1;
   /** The reporting's row for the instance, if any. */
@@ -778,7 +779,7 @@ describe('segment-entry triggers', () => {
     // it is "within 30 days"; today it is not, and the user is no recent buyer
     const late = await ingestEvent(
       env,
-      { userId: 'u9', event: 'purchase', ts: Date.now() - 40 * DAY },
+      { subject: 'u9', event: 'purchase', ts: Date.now() - 40 * DAY },
       store
     );
     expect(late.started).toEqual([]);
@@ -788,7 +789,7 @@ describe('segment-entry triggers', () => {
     const before = Date.now();
     const recent = await ingestEvent(
       env,
-      { userId: 'u9', event: 'purchase', ts: Date.now() - DAY },
+      { subject: 'u9', event: 'purchase', ts: Date.now() - DAY },
       store
     );
     expect(recent.started).toHaveLength(1);
@@ -804,12 +805,12 @@ describe('segment-entry triggers', () => {
     await seeded(store);
 
     // First activity: no login history → inactive_30d matches → enter
-    const first = await ingestEvent(env, { userId: 'u2', event: 'begin_checkout' }, store);
+    const first = await ingestEvent(env, { subject: 'u2', event: 'begin_checkout' }, store);
     expect(first.started.some((id) => id.startsWith('reengagement-'))).toBe(true);
     expect(await isMember('inactive_30d', 'u2')).toBe(true);
 
     // A login makes the user active again → membership drops (no journey started)
-    const login = await ingestEvent(env, { userId: 'u2', event: 'login' }, store);
+    const login = await ingestEvent(env, { subject: 'u2', event: 'login' }, store);
     expect(login.started).toEqual([]);
     expect(await isMember('inactive_30d', 'u2')).toBe(false);
 
@@ -829,7 +830,7 @@ describe('segment-entry triggers', () => {
     };
 
     // The entry is recorded and its start owed; the event itself went through
-    await ingestEvent(env, { userId: 'u2', event: 'begin_checkout' }, store);
+    await ingestEvent(env, { subject: 'u2', event: 'begin_checkout' }, store);
     expect(await isMember('inactive_30d', 'u2')).toBe(true);
     expect(await rows('segment_start', "workflow = 'reengagement'")).toBe(1);
 
@@ -923,8 +924,8 @@ const hi = emailTemplate({
 
 function lateCreateHost() {
   const actions: string[] = [];
-  const record = action('record', async (_args, { userId }) => {
-    actions.push(userId);
+  const record = action('record', async (_args, { subject }) => {
+    actions.push(subject);
   });
   const flow = workflow({ id: 'w', reentry: { mode: 'never' }, trigger: trigger.event(te.login) })
     .run(record)
@@ -963,7 +964,7 @@ function lateCreateHost() {
       { payload: created.params, instanceId: created.id, timestamp: new Date() },
       step as never
     );
-  const userRows = (table: string, userId: string) => rows(table, `user_id = '${userId}'`);
+  const userRows = (table: string, userId: string) => rows(table, `subject_id = '${userId}'`);
   return { worker, env, journey, store, post, run, rows: userRows, actions, sent };
 }
 
@@ -1148,7 +1149,7 @@ describe('deployBundle keeps the journeys still running', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'reengagement',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'inst-1',
       hash: pinnedHash,
       ts: Date.now(),

@@ -7,6 +7,7 @@ import { PostgresJourneyStore } from '../../src/store/postgres';
 import { TABLES, renderPostgresDdl } from '../../src/store/tables';
 import { makeEnv } from '../fake-cloudflare';
 import { e, firstTimeRecovery } from '../fixtures';
+import { knownOnFirstFact } from '../pglite';
 
 /**
  * Segment membership against a real Postgres, over separate connections: writers on two
@@ -41,6 +42,7 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
   beforeAll(async () => {
     admin = postgres(url as string, { max: 1, onnotice: () => {} });
     await admin.unsafe(renderPostgresDdl(schema));
+    await admin.unsafe(knownOnFirstFact(schema));
     a = open();
     b = open();
   });
@@ -70,17 +72,17 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
 
   const members = async (segmentId = 'target') =>
     (
-      await admin.unsafe<{ user_id: string }[]>(
-        `SELECT user_id FROM "${schema}".segment_member WHERE segment = $1 ORDER BY user_id`,
+      await admin.unsafe<{ subject_id: string }[]>(
+        `SELECT subject_id FROM "${schema}".segment_member WHERE segment = $1 ORDER BY subject_id`,
         [segmentId]
       )
-    ).map((row) => row.user_id);
+    ).map((row) => row.subject_id);
 
   test('two writers crossing a threshold at once start the journey once', async () => {
     const { env, journey } = await deploy(performed(e.purchase, { count: 3 }));
     const users = Array.from({ length: 12 }, (_, i) => `u${i}`);
     const purchase = (userId: string, id: string) => ({
-      userId,
+      subject: userId,
       event: 'purchase',
       id,
       payload: { value: 1, currency: 'USD' },
@@ -99,7 +101,7 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
     expect(await members()).toEqual([...users].sort());
     const startsPerUser = new Map<string, number>();
     for (const { params } of journey.created) {
-      const userId = (params as { userId: string }).userId;
+      const userId = (params as { subject: string }).subject;
       startsPerUser.set(userId, (startsPerUser.get(userId) ?? 0) + 1);
     }
     expect([...startsPerUser.values()]).toEqual(users.map(() => 1));
@@ -108,7 +110,7 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
   test('an event delivered twice at once is stored and counted once', async () => {
     const { env, journey } = await deploy(performed(e.purchase, { count: 2 }));
     const twice = {
-      userId: 'u1',
+      subject: 'u1',
       event: 'purchase',
       id: 'p-1',
       payload: { value: 1, currency: 'USD' },
@@ -132,7 +134,7 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
     journey.failingCreates = 1;
     await ingestEvent(
       env,
-      { userId: 'u1', event: 'purchase', payload: { value: 1, currency: 'USD' } },
+      { subject: 'u1', event: 'purchase', payload: { value: 1, currency: 'USD' } },
       a
     );
     expect(journey.created).toEqual([]);
@@ -150,12 +152,12 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
     const { env, journey } = await deploy(not(performed(e.login, { within: '7 days' })));
     journey.failingCreates = 1;
     const now = Date.now();
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: now - 8 * DAY }, a);
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: now - 8 * DAY }, a);
     await sweepSegments(env, a, now);
     expect(await members()).toEqual(['u1']);
     expect(journey.created).toEqual([]);
     // Back before the retry: no win-back for a user who is active again
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: now }, a);
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: now }, a);
     await sweepSegments(env, b, now + 1000);
     expect(await members()).toEqual([]);
     expect(journey.created).toEqual([]);
@@ -164,7 +166,7 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
   test('a rolling window holds through its last millisecond, and not after', async () => {
     const { env } = await deploy(performed(e.login, { within: '7 days' }));
     const t0 = Date.now() - DAY;
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: t0 }, a);
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: t0 }, a);
     expect(await members()).toEqual(['u1']);
     await sweepSegments(env, b, t0 + 7 * DAY);
     expect(await members()).toEqual(['u1']);
@@ -175,10 +177,10 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
   test('a sweep that comes late does not start what the user already undid', async () => {
     const { env, journey } = await deploy(not(performed(e.login, { within: '7 days' })));
     const now = Date.now();
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: now - 6 * DAY }, a);
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: now - 6 * DAY }, a);
     expect(await members()).toEqual([]);
     // Due to turn dormant tomorrow; active again on the other connection before any sweep
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: now }, b);
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: now }, b);
     await sweepSegments(env, a, now + DAY + 60_000);
     expect(await members()).toEqual([]);
     expect(journey.created).toEqual([]);
@@ -192,7 +194,7 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
       for (let n = 0; n < (i % 2 === 0 ? 2 : 1); n++) {
         await a.insertEvent({
           id: `${userId}-h${n}`,
-          userId,
+          subject: userId,
           event: 'purchase',
           ts: Date.now() - DAY,
           payload: {},
@@ -215,7 +217,7 @@ describe.skipIf(url === undefined || url === '')('segment membership on Postgres
         if (i % 2 === 1) {
           await ingestEvent(
             seeded,
-            { userId, event: 'purchase', id: `${userId}-live`, payload: {} },
+            { subject: userId, event: 'purchase', id: `${userId}-live`, payload: {} },
             b
           );
         }

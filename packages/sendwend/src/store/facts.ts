@@ -1,9 +1,7 @@
+import { USER_ID_PROPERTY } from '../condition/compile';
 import type { FactSource, PushDevice } from '../engine/ports';
 import type { ScalarIR } from '../ir';
 import type { JourneyStore } from './index';
-
-/** The profile path that reads the user's own id (`u.userId`). */
-export const USER_ID_PROPERTY = 'userId';
 
 /**
  * A journey's facts, read from the store: whoever owns the journey now (`owner`, which can change
@@ -38,12 +36,13 @@ export function storeFacts(store: JourneyStore, owner: () => Promise<string>): F
  */
 async function profileScalar(
   store: JourneyStore,
-  userId: string,
+  subject: string,
   path: string
 ): Promise<ScalarIR | undefined> {
-  // The system field: the request's identity, never stored in the profile (contract.user.userId)
-  if (path === USER_ID_PROPERTY) return userId;
-  const props: Record<string, unknown> | undefined = await store.getProfile(userId);
+  // The system field: the user's own id, never stored in the profile (contract.user.userId);
+  // absent for a visitor nobody has signed in as
+  if (path === USER_ID_PROPERTY) return store.userIdOf(subject);
+  const props: Record<string, unknown> | undefined = await store.getProfile(subject);
   if (props === undefined || !Object.hasOwn(props, path)) return undefined;
   const value = props[path];
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {

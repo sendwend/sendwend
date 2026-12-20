@@ -1278,7 +1278,7 @@ Three ids, with different jobs:
 
 `visitorId` is any stable id for one client, as long as it changes when a user signs
 out; `visitorId()` from `@shware/analytics` already does. Journeys and events belong
-to a user or a visitor, never to a device: one device can pass between people.
+to a person, never to a device: one device can pass between people.
 
 ```ts
 await journeys.ingest({ visitorId, events }); // not signed in
@@ -1286,10 +1286,17 @@ await journeys.ingest({ userId, visitorId, profile, events }); // signed in
 await journeys.devices.register({ deviceId, visitorId, token, platform });
 ```
 
-Naming both ids says this visitor is this user. Their events, profile, devices and
-opt-outs move to the user, once, and a later report of that visitor reaches the user.
-A visitor already linked stays with its first user. Their running journeys carry on
-as the user's, except one the user is already in, which stops.
+Inside the engine a person is a subject: a UUID the engine gives out the first time it
+hears of them, signed in or not. Every event, profile, device, opt-out and journey hangs
+on the subject, and the app's ids map to it (the `identity` table). An action gets the
+app's `userId` (undefined for a visitor who never signed in) and the `subject`.
+
+Naming both ids says this visitor is this user. A visitor signing in as a new user
+becomes that user in place: nothing moves. Signing in as a user the engine already
+knows moves the visitor's events, profile, devices and opt-outs to the user, once, and
+from then on the visitor id names the user, so a late report of that visitor reaches
+them. A visitor already linked stays with its first user. Their running journeys carry
+on as the user's, except one the user is already in, which stops.
 
 A visitor enters a workflow only if its trigger asks for them. They have no address,
 so such a journey reaches them by push, and an entry made as a visitor counts as the
@@ -1303,14 +1310,16 @@ workflow({
 });
 ```
 
-Segments are about users: visitors are not swept and do not enter segment triggers.
+Segments and date triggers are about users: visitors are not swept and do not enter
+segment triggers.
 
 A visitor who never signs in is deleted 90 days after they were last heard from, unless
-a journey of theirs is still running. A link to a user is kept, so late reports still
-reach the user and, once the user is erased, are refused.
+a device or a running journey is still theirs. Once a visitor has signed in their id
+names the user, so after the user is erased a late report of it is refused, and
+forgetting that visitor id is refused too (409): forget the user by `userId`.
 
-A device table row holds only the current owner, so after a sign-out the previous user
-can no longer be reached there. `devices.unbind` clears it at sign-out; the client then
+A device is always held by someone. `devices.unbind` at sign-out hands it to a new
+anonymous subject, so the previous user can no longer be reached there; the client then
 registers again with its new `visitorId`.
 
 ### `JourneyQueue`
@@ -1661,7 +1670,7 @@ status (`running` until the run finalizes it), its anchor `ts` and the
 triggering `occurrence` — the event id, or `$segment:<segment>:<since>` for a
 segment qualification. The re-entry decision reads the user's rows of the
 workflow under the user's lock, so concurrent ingests are admitted exactly as
-they would be one after another, and the unique key `(workflow, user_id,
+they would be one after another, and the unique key `(workflow, subject_id,
 occurrence)` keeps a redelivered trigger from entering twice. The deploy guard
 counts `running` rows (one per running instance), and an erasure deletes every
 row of the user. Each route (`trigger`, `segment_trigger`) carries the workflow's
@@ -2008,6 +2017,16 @@ to run until they match. Without drizzle,
 alters them at runtime: `POST /bundle/deploy` checks the live database first
 and answers 503 with every missing table or column.
 
+**Upgrading to 16.0 (identity).** A breaking change with no migration path for
+old data. The engine keys every table by `subject_id`, an internal UUID per person,
+instead of `user_id`; the new `identity` table maps the app's `userId` and
+`visitorId` to it and the new `subject` table says whether it is a user or anonymous.
+The `visitor` table and the device's `user_id` / `visitor_id` columns are gone.
+Regenerate the drizzle file, let drizzle-kit write the migration, empty the engine's
+tables and redeploy. In code, the store and engine interfaces say `subject` where
+they said `userId` for the person a row is about; an action's context has
+`userId: string | undefined` and `subject`.
+
 **Upgrading to 15.0 (segment engine).** A breaking change with no migration
 path for old segment data. `sweep_pass` is gone; `segment_state` (when each
 user's timed conditions next can turn) and `segment_subject` (the users the
@@ -2183,7 +2202,7 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
   `{ profile?, events }`, each event's result naming the id it was recorded under.
   The whole batch is checked first, one bad part refuses all of it; then a visitor
   merges, the profile is merged and the events recorded in order. Event names
-  beginning with `$` are reserved, and a `userId` cannot begin with `visitor:`.
+  beginning with `$` are reserved.
   `ts` is epoch milliseconds: a non-negative integer no later than five minutes
   ahead of the host's clock (400 otherwise). Profile values are scalars (string,
   number, boolean); a property set to `null` is removed, which is the only way to
@@ -2256,7 +2275,7 @@ you can reproduce and the retry costs nothing.
 
 Use something that identifies the occurrence, not the event name: a row id from
 your own system, an upstream webhook's delivery id, or a message id from your
-queue. The id is scoped to the user (the unique key is `(user_id, event_id)`),
+queue. The id is scoped to the user (the unique key is `(subject_id, event_id)`),
 so two users may reuse one id without one of them losing their event. Workflows emitting events through `.sendEvent()` already do this, passing
 the node's identity within the running instance.
 

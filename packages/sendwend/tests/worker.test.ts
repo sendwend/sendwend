@@ -15,7 +15,7 @@ import {
   workflow,
 } from '../src/index';
 import { FakeJourney } from './fake-cloudflare';
-import { type PgliteDatabase, pgliteDatabase, seeded, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, seeded, truncateAll } from './pglite';
 
 /** An email transport that accepts every email: these hosts are not about delivery. */
 const quietTransport = { send: async () => ({}) };
@@ -38,6 +38,7 @@ afterAll(async () => {
 // Every test starts from an empty engine: the tables are emptied, the database kept
 beforeEach(async () => {
   await truncateAll(database.pg);
+  await seedUsers(database.client);
 });
 
 const e = event<{ login: { method: string } }>();
@@ -185,7 +186,7 @@ describe('sweep', () => {
   const loggedIn = (userId: string) =>
     database.store.insertEvent({
       id: `login-${userId}`,
-      userId,
+      subject: userId,
       event: 'login',
       ts: t0,
       payload: { method: 'x' },
@@ -323,7 +324,7 @@ describe('a version applies its own bundle', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'welcome',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'inst-1',
       hash: pinnedHash,
       ts: Date.now(),

@@ -21,7 +21,7 @@ export type ProfileProps = Record<string, ScalarIR | null | undefined>;
 export interface EventInput {
   /** The occurrence's identity, chosen by the sender; a second insert with the same id is a no-op. */
   id: string;
-  userId: string;
+  subject: string;
   event: string;
   ts: number;
   payload: Record<string, unknown>;
@@ -79,7 +79,7 @@ export interface RunningPin {
 
 export interface EntryInput {
   workflow: string;
-  userId: string;
+  subject: string;
   instanceId: string;
   hash: string;
   /** The entry's anchor: the triggering event's time, or when the segment membership began. */
@@ -113,7 +113,7 @@ export interface ExecutionStart {
 export interface ExecutionRecord extends ExecutionStart {
   instanceId: string;
   workflow: string;
-  userId: string;
+  subject: string;
   createdAt: number;
   submittedAt?: number | undefined;
   arn?: string | undefined;
@@ -139,7 +139,7 @@ export interface ExecutionRegistry {
    */
   pendingStarts(filter: {
     workflow?: string;
-    userId?: string;
+    subject?: string;
     createdBefore?: number;
     limit: number;
   }): Promise<ExecutionRecord[]>;
@@ -172,22 +172,38 @@ export type EntryOutcome = 'entered' | 'reclaimed' | 'duplicate' | 'refused';
 /** A device registered for pushes: its provider token belongs to the user who registered it last. */
 export interface DeviceInput {
   deviceId?: string | undefined;
-  /** Null until the device's visitor signs in. */
-  userId: string | null;
-  visitorId?: string | undefined;
+  /** The subject the device belongs to now. */
+  subject: string;
   token: string;
   /** `ios` (APNs) or `android` (FCM): which provider the token belongs to. */
   platform: string;
   at: number;
 }
 
-/** What linking a visitor to a user did; null when it was already linked, or to another user. */
-export interface VisitorMerge {
+/** What signing an anonymous subject in as an existing user moved, from it to the user. */
+export interface SubjectMerge {
+  /** The anonymous subject, gone now: its rows are the user's. */
+  from: string;
   /** Instances dropped because the user is already in the same workflow: to stop. */
   dropped: string[];
   /** The event names and profile properties the user gained: their waits must wake. */
   events: string[];
   props: string[];
+}
+
+/** The app's ids for someone: a signed-in `userId`, the install's `visitorId`, or both. */
+export interface SubjectIds {
+  userId?: string | undefined;
+  visitorId?: string | undefined;
+}
+
+/** Who the ids name. */
+export interface ResolvedSubject {
+  subject: string;
+  /** No user id maps to them yet. */
+  anonymous: boolean;
+  /** With both ids, the anonymous subject turned out to be an existing user: what moved. */
+  merge?: SubjectMerge | undefined;
 }
 
 /** An instance of a user still in the ledger, and whether its runner was admitted (see `admitInstance`). */
@@ -210,14 +226,14 @@ export interface EntryState {
 export interface UnadmittedEntry {
   instanceId: string;
   workflow: string;
-  userId: string;
+  subject: string;
 }
 
 /** A running entry whose runner admitted itself (`admittedEntries`). */
 export interface AdmittedEntry {
   instanceId: string;
   workflow: string;
-  userId: string;
+  subject: string;
 }
 
 /** A store plus how to release what opening it acquired (a connection, say). */
@@ -231,7 +247,7 @@ import type { ErasureState } from './erasure';
 import type { OwedStart, SegmentChanges, TransitionResult } from './segments';
 
 export { type ErasureState, UserErasedError } from './erasure';
-export { instanceOwner, isVisitorSubject, visitorIdOf, visitorSubject } from './identity';
+export { instanceOwner } from './identity';
 
 /**
  * The live database lacks tables or columns the engine reads (an SDK upgrade added them, or the
@@ -256,7 +272,7 @@ export interface MessageRecord {
   template: string;
   /** Where the copy lands: `email`, `push_ios`, `push_android`. */
   channel: string;
-  userId: string;
+  subject: string;
   /** An email's subscription topic; null for a transactional email and for every other channel. */
   topic: string | null;
   sentAt: number;
@@ -264,7 +280,7 @@ export interface MessageRecord {
 
 /** What is known of a copy without its engagement: whose it is, where it went, its topic. */
 export interface MessageSummary {
-  userId: string;
+  subject: string;
   channel: string;
   topic: string | null;
 }
@@ -324,20 +340,20 @@ export interface JourneyReporting {
   instanceStarted(input: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     at: number;
   }): Promise<void>;
   nodeReached(input: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     nodeId: string;
     at: number;
   }): Promise<void>;
   instanceFinished(input: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     status: string;
     at: number;
     convertedAt?: number;
@@ -379,7 +395,7 @@ export interface JourneyReporting {
   recordOpen(
     messageId: string,
     judge: (message: {
-      userId: string;
+      subject: string;
       deliveredAt: number;
       channel: string;
     }) => Engagement | undefined
@@ -411,7 +427,7 @@ export interface JourneyReporting {
     messageId: string,
     at: number,
     scope?: 'topic' | 'all'
-  ): Promise<{ userId: string; topic: string | null } | undefined>;
+  ): Promise<{ subject: string; topic: string | null } | undefined>;
   /** The copy's owner, channel and topic; undefined for an unknown copy. */
   lookupMessage(messageId: string): Promise<MessageSummary | undefined>;
   /** A push copy the device reported it received. False for an unknown copy, or one of another channel. */
@@ -440,7 +456,7 @@ export interface DueDateTrigger {
 
 /** A user a date trigger's fan-out starts: known, not a visitor, and the filter holds. */
 export interface DateCandidate {
-  userId: string;
+  subject: string;
 }
 
 /**
@@ -450,7 +466,7 @@ export interface DateCandidate {
  */
 export interface SegmentStore {
   /** After a write about the user: the segments it can move, and every one if they are new. */
-  refresh(userId: string, changes: SegmentChanges, now: number): Promise<TransitionResult>;
+  refresh(subject: string, changes: SegmentChanges, now: number): Promise<TransitionResult>;
   /** The (segment, user) pairs whose time to be looked at again has come, a batch. */
   sweepDue(now: number, limit?: number): Promise<TransitionResult & { users: number }>;
   /** One batch of a segment's seeding; undefined when none is being seeded. */
@@ -484,7 +500,7 @@ export interface JourneyStore {
    * stopped or erased, so an entry that got in before it is found by the erasure and none gets
    * in after it. Idempotent: a second request, or one for a user already erased, changes nothing.
    */
-  requestErasure(userId: string, at: number): Promise<void>;
+  requestErasure(subject: string, at: number): Promise<void>;
   /** Users whose erasure was requested and not carried out yet (`'erasing'`), oldest first. */
   pendingErasures(): Promise<string[]>;
   /**
@@ -493,9 +509,9 @@ export interface JourneyStore {
    * tombstone states refuse every write about the user; the entry points read this for a fast
    * answer, and the store's conditional writes are the gate itself.
    */
-  erasureState(userId: string): Promise<ErasureState>;
+  erasureState(subject: string): Promise<ErasureState>;
   /** The user's journey instances still running, by the entry ledger. */
-  runningInstances(userId: string): Promise<RunningInstance[]>;
+  runningInstances(subject: string): Promise<RunningInstance[]>;
   /**
    * The runner's admission, before its first observable effect: records that the instance runs
    * (`admitted_at`, kept on replay) — unless the user has an erasure tombstone, in which case
@@ -512,7 +528,7 @@ export interface JourneyStore {
    * instance whose entry was reclaimed since (`enterJourney` resets the admission with the
    * instance id, so a superseded attempt cannot pass under the id it lost).
    */
-  admitInstance(instanceId: string, userId: string): Promise<boolean>;
+  admitInstance(instanceId: string, subject: string): Promise<boolean>;
   /**
    * Erase everything kept about the user — profile, devices, events, wake subscriptions, segment
    * memberships, entries and reporting — and mark the tombstone erased (`erased_at`), which
@@ -523,16 +539,16 @@ export interface JourneyStore {
    * exclusive with every write about the user (the user's advisory lock), so the data is gone
    * when this returns — nothing of theirs lands afterwards.
    */
-  forgetUser(userId: string, at: number): Promise<void>;
+  forgetUser(subject: string, at: number): Promise<void>;
 
   /**
    * The user opted out of the channel (recorded by an unsubscribe, or set through
    * `/subscriptions`): with a `topic`, an opt-out of that topic or of the whole channel; without
    * one, only the whole channel.
    */
-  isSuppressed(userId: string, channel: string, topic?: string): Promise<boolean>;
+  isSuppressed(subject: string, channel: string, topic?: string): Promise<boolean>;
   /** Every opt-out of the user on the channel: the topics, and `null` for the whole channel. */
-  listSuppressions(userId: string, channel: string): Promise<(string | null)[]>;
+  listSuppressions(subject: string, channel: string): Promise<(string | null)[]>;
   /**
    * Set or clear opt-outs, all in one transaction: a suppressed change inserts the row (keeping
    * the earlier of its time and the one already there), an unsuppressed one deletes it. Written whatever the user's
@@ -542,7 +558,7 @@ export interface JourneyStore {
    * rows as they were before.
    */
   updateSuppressions(
-    userId: string,
+    subject: string,
     channel: string,
     changes: SuppressionChanges,
     at: number
@@ -566,7 +582,7 @@ export interface JourneyStore {
    * the first time, not on what this delivery happens to carry.
    */
   storedEvent(
-    userId: string,
+    subject: string,
     id: string
   ): Promise<{ event: string; ts: number; payload: Record<string, unknown> } | undefined>;
   /**
@@ -576,42 +592,43 @@ export interface JourneyStore {
    * whole history.
    */
   countEvents(
-    userId: string,
+    subject: string,
     event: string,
     window?: EventWindow,
     atLeast?: number
   ): Promise<number>;
-  /* -------------------------------- visitors --------------------------------- */
-  /** The user a visitor became, if they did. */
-  linkedUser(visitorId: string): Promise<string | undefined>;
-  /** The visitor was heard from: who they are now, the user they became or their own subject. */
-  touchVisitor(visitorId: string, at: number): Promise<string>;
+  /* --------------------------------- subjects -------------------------------- */
   /**
-   * Forget visitors who never signed in and were last heard from before `before`, with no journey
-   * running: up to `limit` of them, leaving no tombstone. Answers how many.
+   * The subject the ids name, made on first use. With both ids the anonymous subject signs in:
+   * it becomes the user in place when the user id is new, and is merged into the user (its rows
+   * move, once) when the user id already has a subject. An anonymous id stays with its first
+   * user: naming it with another one resolves to that other user and moves nothing.
    */
-  pruneVisitors(before: number, limit: number): Promise<number>;
+  resolveSubject(ids: SubjectIds, at: number): Promise<ResolvedSubject>;
+  /** The subject the ids name, if there is one: nothing is made. A user id wins over a visitor id. */
+  findSubject(ids: SubjectIds): Promise<string | undefined>;
+  /** The user id that maps to a subject; undefined while it is anonymous. */
+  userIdOf(subject: string): Promise<string | undefined>;
   /**
-   * The visitor became the user: their events, profile, devices, opt-outs and journeys move to the
-   * user, once. A visitor already linked keeps its first user. Where the user already has an entry
-   * in a workflow, theirs win over the visitor's, whose instances there are dropped.
+   * Forget anonymous subjects last heard from before `before`, with no device and no journey
+   * running: up to `limit` of them, with their ids. Answers how many.
    */
-  linkVisitor(visitorId: string, userId: string, at: number): Promise<VisitorMerge | null>;
+  pruneAnonymous(before: number, limit: number): Promise<number>;
   /** Who an instance's entry belongs to now. */
   entryOwner(instanceId: string): Promise<string | undefined>;
 
   /* --------------------------------- profiles -------------------------------- */
-  getProfile(userId: string): Promise<ProfileProps | undefined>;
+  getProfile(subject: string): Promise<ProfileProps | undefined>;
   /**
    * Merge-patch `props` into the stored profile (a null removes the property) and return the
    * result, atomically: two concurrent identifies cannot lose each other's keys. `at` is when the
    * values were read (now by default): a property written with a later `at` keeps its value, so
    * a redelivered patch cannot undo a newer one.
    */
-  mergeProfile(userId: string, props: ProfileProps, at?: number): Promise<ProfileProps>;
+  mergeProfile(subject: string, props: ProfileProps, at?: number): Promise<ProfileProps>;
 
   /* ---------------------------------- devices --------------------------------- */
-  /** The push devices a user or visitor holds now, most recently registered first. */
+  /** The push devices a subject holds now, most recently registered first. */
   listDevices(subject: string): Promise<PushDevice[]>;
   /**
    * Register a device: one row per token and per device, holding only its current owner. A token
@@ -620,13 +637,14 @@ export interface JourneyStore {
    * owners, whose device waits must wake.
    */
   upsertDevice(device: DeviceInput): Promise<string[]>;
-  /** Forget a token (reported dead by APNs / FCM); the user or visitor it belonged to, if any. */
+  /** Forget a token (reported dead by APNs / FCM); the subject it belonged to, if any. */
   removeDevice(token: string): Promise<string | undefined>;
   /**
-   * The user signed out on the device: the token is kept, bound to nobody, until the next
-   * registration binds it again. Who it belonged to, if anyone.
+   * The user signed out on the device: it moves to a new anonymous subject, so it can still be
+   * notified as a signed-out install, until the next registration names its owner. Who it
+   * belonged to, if anyone.
    */
-  unbindDevice(token: string): Promise<string | undefined>;
+  unbindDevice(token: string, at: number): Promise<string | undefined>;
 
   /* --------------------------------- conditions ------------------------------- */
   /**
@@ -719,7 +737,7 @@ export interface JourneyStore {
    * The entry the occurrence made in the workflow, as it stands, read from the database itself;
    * undefined if it made none.
    */
-  getEntry(workflow: string, userId: string, occurrence: string): Promise<EntryState | undefined>;
+  getEntry(workflow: string, subject: string, occurrence: string): Promise<EntryState | undefined>;
   /**
    * Running entries no runner has admitted, claimed before `claimedBefore` (epoch ms), oldest
    * first: candidates for a start that was lost between the claim and the platform's create.
@@ -750,9 +768,9 @@ export interface JourneyStore {
 
   /* ------------------------------ wake subscriptions --------------------------- */
   /** Distinct wake handles registered for (user, event). */
-  findWakeHandles(userId: string, event: string): Promise<string[]>;
+  findWakeHandles(subject: string, event: string): Promise<string[]>;
   /** Register the handle for each event; repeated registrations are idempotent. */
-  subscribe(handle: string, userId: string, events: readonly string[], ts: number): Promise<void>;
+  subscribe(handle: string, subject: string, events: readonly string[], ts: number): Promise<void>;
   /** Drop every registration the handle holds. */
   unsubscribe(handle: string): Promise<void>;
 }

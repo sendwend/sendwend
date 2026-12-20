@@ -146,7 +146,7 @@ describe('scaleSegmentWindows', () => {
       const now = Date.now();
       await database.store.insertEvent({
         id: 'e1',
-        userId: 'u1',
+        subject: 'u1',
         event: 'login',
         ts: now - 600_000,
         payload: {},

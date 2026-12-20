@@ -56,7 +56,7 @@ function logging(sender: MessageSender): MessageSender {
   return {
     async send(message) {
       console.log(
-        `[journey] ${message.channel} ${message.template} → ${message.recipient ?? message.userId} ${JSON.stringify(message.props)}`
+        `[journey] ${message.channel} ${message.template} → ${message.recipient ?? message.subject} ${JSON.stringify(message.props)}`
       );
       return sender.send(message);
     },
@@ -68,17 +68,17 @@ export async function executeJourney(
   parts: JourneyRunParts
 ): Promise<JourneyOutcome> {
   const { instanceId, params, step } = input;
-  const { workflowId, contentHash, userId } = params;
+  const { workflowId, contentHash, subject } = params;
   const { store, env, observer, contract } = parts;
 
   const runtime = resolveRuntime({ current: parts.runtime }, 'current');
-  const owner = () => instanceOwner(store, instanceId, userId);
+  const owner = () => instanceOwner(store, instanceId, subject);
 
   const finished = async (status: JourneyOutcome['status'] | 'failed', convertedAt?: number) =>
     observer?.finished?.({
       workflow: workflowId,
       instanceId,
-      userId: await owner(),
+      subject: await owner(),
       status,
       at: Date.now(),
       ...(convertedAt === undefined ? {} : { convertedAt }),
@@ -98,7 +98,7 @@ export async function executeJourney(
         if (!verdict.ok) throw new ContractValidationError(name, verdict.issues);
         accepted = verdict.data;
       }
-      await ingestEvent(env, { id, userId: await owner(), event: name, payload: accepted }, store);
+      await ingestEvent(env, { id, subject: await owner(), event: name, payload: accepted }, store);
     },
   };
 
@@ -130,7 +130,7 @@ export async function executeJourney(
      * deletes, a `finished` the reporting records as a new row of an erased user. The
      * subscriptions, if any, go with the user's data.
      */
-    console.warn(`[workflow] instance ${instanceId} of ${userId} refused admission: not running`);
+    console.warn(`[workflow] instance ${instanceId} of ${subject} refused admission: not running`);
     return { status: 'exited', reason: 'erased' };
   }
 
@@ -152,9 +152,9 @@ export async function executeJourney(
     // Development runs the journey in fast-forward; the pinned hash still names the version.
     const ir = scaleDurations(stored, runtime.timeScale);
     outcome = await runJourney(ir, {
-      userId,
+      subject,
       instanceId,
-      currentUserId: owner,
+      currentSubject: owner,
       // A delivery that arrives late still enters when the trigger happened: a purchase made
       // while the begin_checkout was being retried is the goal, not history from before entry
       enteredAtMs: Math.min(input.enteredAtMs, input.params.trigger.ts ?? input.enteredAtMs),

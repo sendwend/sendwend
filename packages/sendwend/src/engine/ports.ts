@@ -121,7 +121,8 @@ export interface OutboundMessage {
   template: string;
   /** Already resolved: user_property references have been replaced by actual values. */
   props: Record<string, ScalarIR | undefined>;
-  userId: string;
+  /** Who the copy is for: the engine's subject (see JourneyContext.subject). */
+  subject: string;
   /**
    * The channel's recipient address, resolved by the engine — so senders never
    * read the database: a profile property for most channels, the device token
@@ -221,14 +222,14 @@ export interface JourneyObserver {
   started?(event: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     at: number;
   }): Promise<void>;
   /** The instance reached a node: it sits there until the next one (a delay, a wait), or passes through. */
   nodeReached?(event: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     nodeId: string;
     at: number;
   }): Promise<void>;
@@ -262,7 +263,7 @@ export interface JourneyObserver {
   finished?(event: {
     workflow: string;
     instanceId: string;
-    userId: string;
+    subject: string;
     status: JourneyOutcome['status'] | 'failed';
     at: number;
     /** When it converted, if it did — set whatever the status (see JourneyOutcome). */
@@ -318,7 +319,9 @@ export interface ActionInvocation {
   action: string;
   /** Already resolved: user_property references have been replaced by actual values (same contract as message props). */
   args: Record<string, ScalarIR | undefined>;
-  userId: string;
+  subject: string;
+  /** The app's id for the user, read when the action runs; undefined for a visitor who never signed in. */
+  userId: string | undefined;
   /** `${instanceId}:${nodeId}` — handlers with external side effects de-duplicate on it, like senders do. */
   idempotencyKey: string;
 }
@@ -333,7 +336,11 @@ export interface ActionInvoker {
 }
 
 export interface JourneyContext {
-  userId: string;
+  /**
+   * The engine's id for the person the instance runs for, a UUID the store gives out: a device
+   * nobody signed in on is a subject too. The app's user id is a fact about it (`u.userId`).
+   */
+  subject: string;
   /** Instance identity: feeds the idempotency key and the logs. */
   instanceId: string;
   /**
@@ -354,8 +361,8 @@ export interface JourneyContext {
    * instance's own params, never a fresh read of the event log.
    */
   triggerPayload?: Record<string, unknown> | undefined;
-  /** Who the instance belongs to now, for one that can change hands; `userId` otherwise. */
-  currentUserId?: (() => Promise<string>) | undefined;
+  /** Who the instance belongs to now, for one that can change hands; `subject` otherwise. */
+  currentSubject?: (() => Promise<string>) | undefined;
   step: EngineStep;
   facts: FactSource;
   messages: MessageSender;

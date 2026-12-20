@@ -297,7 +297,7 @@ function harness() {
     sent.push(message);
   };
   const ctx: JourneyContext = {
-    userId: 'u_1',
+    subject: 'u_1',
     instanceId: 'inst_1',
     enteredAtMs: Date.now(),
     step,

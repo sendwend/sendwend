@@ -1,5 +1,4 @@
 import type { ConditionIR } from '../ir';
-import { visitorSubject } from '../store/identity';
 import { type JourneyBounds, compileCondition, compileWhere } from './compile';
 
 /**
@@ -9,7 +8,7 @@ import { type JourneyBounds, compileCondition, compileWhere } from './compile';
  * it on Postgres and the simulator (`sendwend/testing`) on PGlite: the same SQL either way.
  */
 export interface HoldsQuestion extends JourneyBounds {
-  /** The subject: a user id, or a visitor's subject (`visitor:<id>`). */
+  /** The subject (`subject.id`), signed in or anonymous. */
   subject: string;
   /** The condition over the subject's facts. Omitted: only `where` is asked. */
   condition?: ConditionIR | undefined;
@@ -23,12 +22,11 @@ export interface HoldsQuestion extends JourneyBounds {
 
 export interface HoldsTables {
   event: string;
+  identity: string;
   profile: string;
   suppression: string;
   device: string;
 }
-
-const VISITOR = visitorSubject('');
 
 /** The statement and its parameters; its one row's `holds` is the answer. */
 export function holdsStatement(
@@ -45,7 +43,8 @@ export function holdsStatement(
   const columns = [
     '$1::text AS subject',
     `to_timestamp($2::double precision / 1000) AS now`,
-    `(SELECT p.props FROM ${tables.profile} p WHERE p.user_id = $1::text) AS props`,
+    `(SELECT p.props FROM ${tables.profile} p WHERE p.subject_id = $1::text) AS props`,
+    `(SELECT i.value FROM ${tables.identity} i WHERE i.subject_id = $1::text AND i.kind = 'user') AS user_id`,
   ];
   const parts: string[] = [];
   if (question.where !== undefined) {
@@ -56,16 +55,11 @@ export function holdsStatement(
     if (question.triggerPayload !== undefined) {
       columns.push(`${bind(JSON.stringify(question.triggerPayload))}::text::jsonb AS trigger`);
     }
-    // A visitor's devices name them by visitor id, before anyone signs in on them
-    const device = question.subject.startsWith(VISITOR)
-      ? `(SELECT $1::text AS user_id FROM ${tables.device}
-           WHERE user_id IS NULL AND visitor_id = substr($1::text, ${String(VISITOR.length + 1)}))`
-      : tables.device;
     const compiled = compileCondition(question.condition, {
-      tables: { event: tables.event, suppression: tables.suppression, device },
-      subjectColumn: 'user_id',
+      tables: { event: tables.event, suppression: tables.suppression, device: tables.device },
+      subjectColumn: 'subject_id',
       subject: 'facts.subject',
-      userId: 'facts.subject',
+      userId: 'facts.user_id',
       props: 'facts.props',
       now: 'facts.now',
       triggerPayload: question.triggerPayload === undefined ? undefined : 'facts.trigger',

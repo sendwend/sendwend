@@ -34,7 +34,7 @@ import {
 } from '../src/index';
 import type { JourneyStore } from '../src/store/index';
 import type { PostgresJourneyStore } from '../src/store/postgres';
-import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, truncateAll } from './pglite';
 
 /** An email transport that accepts every email: these hosts are not about delivery. */
 const quietTransport = { send: async () => ({}) };
@@ -62,6 +62,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await truncateAll(pg);
+  await seedUsers(database.client);
 });
 
 const e = event<{ login: Record<string, never>; purchase: { value: number } }>();
@@ -216,7 +217,7 @@ describe('journeyLambda', () => {
       request('/ingest', { userId: 'u1', events: [{ event: 'login' }] })
     );
     await pg.query(
-      `INSERT INTO workflow.profile (user_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
+      `INSERT INTO workflow.profile (subject_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
     );
     const run = JSON.parse(starts[0].payload) as RunInput;
 
@@ -263,7 +264,7 @@ describe('journeyLambda', () => {
     const { journeys, starts, completed, sent } = setup('1 day', async (message) => {
       if (message.subject !== 'Welcome aboard') return;
       await pg.query(
-        `INSERT INTO workflow.event (id, event_id, user_id, name, ts, payload) VALUES ('0190a3b8-0000-7000-8000-000000000001', 'p1', 'u1', 'purchase', now() + interval '1 minute', '{"value":1}')`
+        `INSERT INTO workflow.event (id, event_id, subject_id, name, ts, payload) VALUES ('0190a3b8-0000-7000-8000-000000000001', 'p1', 'u1', 'purchase', now() + interval '1 minute', '{"value":1}')`
       );
     });
     await call(journeys.handler, request('/bundle/deploy'));
@@ -272,7 +273,7 @@ describe('journeyLambda', () => {
       request('/ingest', { userId: 'u1', events: [{ event: 'login' }] })
     );
     await pg.query(
-      `INSERT INTO workflow.profile (user_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
+      `INSERT INTO workflow.profile (subject_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
     );
     const run = JSON.parse(starts[0].payload) as RunInput;
 
@@ -295,7 +296,7 @@ describe('journeyLambda', () => {
       request('/ingest', { userId: 'u1', events: [{ event: 'login' }] })
     );
     await pg.query(
-      `INSERT INTO workflow.profile (user_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
+      `INSERT INTO workflow.profile (subject_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
     );
     const { result } = await call(journeys.handler, JSON.parse(starts[0].payload));
     expect(result.getResult()).toMatchObject({ status: 'exited' });
@@ -329,7 +330,7 @@ describe('AwsInstances', () => {
   const params = {
     workflowId: 'w',
     contentHash: 'h',
-    userId: 'u1',
+    subject: 'u1',
     trigger: { event: 'login', payload: {} },
   };
 
@@ -352,7 +353,7 @@ describe('AwsInstances', () => {
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'w',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'i1',
         hash: 'h',
         ts,
@@ -367,19 +368,19 @@ describe('AwsInstances', () => {
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'w',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'i2',
         hash: 'h',
         ts: ts + 1,
       })
     ).toBe('duplicate');
     failing = false;
-    await port.resume({ workflow: 'w', userId: 'u1' });
+    await port.resume({ workflow: 'w', subject: 'u1' });
     expect(sentStarts).toHaveLength(2);
     expect(sentStarts[1]).toEqual(sentStarts[0]);
     expect((await store.executions.get('i1'))?.submittedAt).toBeTypeOf('number');
     // Confirmed: nothing is pending any more
-    await port.resume({ workflow: 'w', userId: 'u1' });
+    await port.resume({ workflow: 'w', subject: 'u1' });
     expect(sentStarts).toHaveLength(2);
   });
 
@@ -399,7 +400,7 @@ describe('AwsInstances', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: 'h',
       ts: 1000,
@@ -418,7 +419,7 @@ describe('AwsInstances', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: 'h',
       ts: 1000,
@@ -449,7 +450,7 @@ describe('AwsInstances', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'w',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'i1',
       hash: 'h',
       ts: 1000,
@@ -477,7 +478,7 @@ describe('AwsInstances', () => {
 const runParams = {
   workflowId: 'welcome',
   contentHash: 'h',
-  userId: 'u1',
+  subject: 'u1',
   trigger: { event: 'login', payload: {} },
 };
 
@@ -510,7 +511,7 @@ describe('the router on AwsInstances', () => {
       },
     };
     const { store, env } = await routed(lambda);
-    const login = { userId: 'u1', event: 'login', id: 'evt-1', ts: Date.now() };
+    const login = { subject: 'u1', event: 'login', id: 'evt-1', ts: Date.now() };
     await expect(ingestEvent(env, login, store)).rejects.toThrow(/socket hang up/);
     const entries = await pg.query<{ instance_id: string; status: string }>(
       `SELECT instance_id, status FROM workflow.entry`
@@ -539,7 +540,7 @@ describe('the router on AwsInstances', () => {
     };
     let clock = Date.now();
     const { store, env } = await routed(lambda, () => clock);
-    const { started } = await ingestEvent(env, { userId: 'u1', event: 'login' }, store);
+    const { started } = await ingestEvent(env, { subject: 'u1', event: 'login' }, store);
     const name = (await store.executions.get(started[0]))?.name ?? '';
     // The run admitted itself (its first act): from here on the erasure has to stop it
     expect(await store.admitInstance(started[0], 'u1')).toBe(true);
@@ -569,7 +570,7 @@ describe('the router on AwsInstances', () => {
       },
     };
     const { store, env } = await routed(lambda);
-    const { started } = await ingestEvent(env, { userId: 'u1', event: 'login' }, store);
+    const { started } = await ingestEvent(env, { subject: 'u1', event: 'login' }, store);
     // Nothing of it ran: the tombstone commits first, and the run's admission is refused (the
     // registry guard refuses it too, its start no longer recorded)
     expect(await forgetUser(env, 'u1', store)).toEqual({ ok: true, erased: true, pending: [] });
@@ -589,7 +590,7 @@ describe('the router on AwsInstances', () => {
       },
     };
     const { store, env } = await routed(lambda);
-    await ingestEvent(env, { userId: 'u1', event: 'login' }, store);
+    await ingestEvent(env, { subject: 'u1', event: 'login' }, store);
     expect(await forgetUser(env, 'u1', store)).toMatchObject({ erased: true });
     expect(stopped).toEqual([]);
   });
@@ -602,7 +603,7 @@ describe('the router on AwsInstances', () => {
       },
     };
     const { store, env } = await routed(lambda);
-    const { started } = await ingestEvent(env, { userId: 'u1', event: 'login' }, store);
+    const { started } = await ingestEvent(env, { subject: 'u1', event: 'login' }, store);
     expect(await store.admitInstance(started[0], 'u1')).toBe(true);
     const result = await forgetUser(env, 'u1', store);
     expect(result).toMatchObject({ erased: false, pending: started });
@@ -627,7 +628,7 @@ describe('the router on AwsInstances', () => {
       },
     };
     const { store, port, env } = await routed(lambda);
-    await expect(ingestEvent(env, { userId: 'u1', event: 'login' }, store)).rejects.toThrow(
+    await expect(ingestEvent(env, { subject: 'u1', event: 'login' }, store)).rejects.toThrow(
       /timeout/
     );
     const [{ instance_id: id }] = (
@@ -647,7 +648,7 @@ describe('the router on AwsInstances', () => {
     const lambda: LambdaApi = { ...fakeLambda().lambda, executionState: async () => state };
     let clock = Date.now();
     const { store, port, env } = await routed(lambda, () => clock);
-    const { started } = await ingestEvent(env, { userId: 'u1', event: 'login' }, store);
+    const { started } = await ingestEvent(env, { subject: 'u1', event: 'login' }, store);
     const instance = await port.get(started[0]);
     const statuses: string[] = [];
     for (const next of ['running', 'succeeded', 'failed', 'timed_out', undefined] as const) {
@@ -679,7 +680,7 @@ describe('the router on AwsInstances', () => {
       },
     };
     const { store, port, env } = await routed(lambda, () => clock);
-    await ingestEvent(env, { userId: 'u1', event: 'login', ts: clock }, store);
+    await ingestEvent(env, { subject: 'u1', event: 'login', ts: clock }, store);
     clock += 20 * 60_000;
     await port.maintain();
     expect(looked).toHaveLength(1);
@@ -703,7 +704,7 @@ describe('the router on AwsInstances', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'welcome',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'old',
       hash: 'h',
       ts,
@@ -716,7 +717,7 @@ describe('the router on AwsInstances', () => {
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'welcome',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'new',
         hash: 'h',
         ts: ts + 1,
@@ -725,7 +726,7 @@ describe('the router on AwsInstances', () => {
     ).toBe('reclaimed');
     const pending = await store.executions.pendingStarts({
       workflow: 'welcome',
-      userId: 'u1',
+      subject: 'u1',
       limit: 10,
     });
     expect(pending.map((record) => record.instanceId)).toEqual(['new']);
@@ -783,13 +784,14 @@ describe('every stop judgment obeys one drain', () => {
     await deployBundle(env, compileConfig(journeyConfig('1 day')), store);
     const entry = async (userId: string) =>
       (
-        await pg.query<{ status: string }>(`SELECT status FROM workflow.entry WHERE user_id = $1`, [
-          userId,
-        ])
+        await pg.query<{ status: string }>(
+          `SELECT status FROM workflow.entry WHERE subject_id = $1`,
+          [userId]
+        )
       ).rows.map((row) => row.status);
     /** An admitted start of the user: what the erasure has to stop. */
     const admitted = async (userId: string) => {
-      const { started } = await ingestEvent(env, { userId, event: 'login' }, store);
+      const { started } = await ingestEvent(env, { subject: userId, event: 'login' }, store);
       expect(await store.admitInstance(started[0], 'u1' === userId ? 'u1' : userId)).toBe(true);
       const arn = (await store.executions.get(started[0]))?.arn ?? '';
       return { id: started[0], arn };
@@ -954,7 +956,7 @@ describe('every stop judgment obeys one drain', () => {
       const u2 = await h.admitted('u2');
       control.states.set(u2.arn, 'succeeded');
       // u3: never admitted
-      const { started: u3 } = await ingestEvent(h.env, { userId: 'u3', event: 'login' }, h.store);
+      const { started: u3 } = await ingestEvent(h.env, { subject: 'u3', event: 'login' }, h.store);
       // u4: admitted, failed on its own; the sweep records it without any drain
       const u4 = await h.admitted('u4');
       control.states.set(u4.arn, 'failed');
@@ -1106,7 +1108,7 @@ describe('journeyLambda entry points', () => {
       request('/ingest', { userId: 'u1', events: [{ event: 'login' }] })
     );
     await pg.query(
-      `INSERT INTO workflow.profile (user_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
+      `INSERT INTO workflow.profile (subject_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
     );
     const startedAt = Date.now();
     const { result } = await call(journeys.handler, JSON.parse(control.starts[0].payload));
@@ -1147,7 +1149,7 @@ describe('review fixes', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'welcome',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: id,
       hash: 'h',
       ts,
@@ -1218,7 +1220,7 @@ describe('review fixes', () => {
     const env = { JOURNEY: instances };
     await deployBundle(env, compileConfig(journeyConfig('1 day')), store);
     const twoDaysAgo = Date.now() - 48 * HOUR;
-    const backfilled = { userId: 'u1', event: 'login', id: 'evt-old', ts: twoDaysAgo };
+    const backfilled = { subject: 'u1', event: 'login', id: 'evt-old', ts: twoDaysAgo };
     await expect(ingestEvent(env, backfilled, store)).rejects.toThrow(/down/);
     failing = false;
     // Redelivered: the same occurrence resumes its recorded start
@@ -1359,11 +1361,11 @@ describe('second review fixes', () => {
     const env = { JOURNEY: port };
     await deployBundle(env, compileConfig(journeyConfig('1 day')), store);
     const ts = Date.now();
-    const first = await ingestEvent(env, { id: 'e1', userId: 'u1', event: 'login', ts }, store);
+    const first = await ingestEvent(env, { id: 'e1', subject: 'u1', event: 'login', ts }, store);
     await store.setEntryStatus(first.started[0], 'failed');
 
     // The same event again, same ts: the same instance id, reclaimed
-    const again = await ingestEvent(env, { id: 'e1', userId: 'u1', event: 'login', ts }, store);
+    const again = await ingestEvent(env, { id: 'e1', subject: 'u1', event: 'login', ts }, store);
     expect(again.started).toEqual(first.started);
     expect(control.starts).toHaveLength(2);
     // A new name — the old one would only return the closed execution
@@ -1383,14 +1385,14 @@ describe('4.0: the run is bound to the registry', () => {
       request('/ingest', { userId: 'u1', events: [{ event: 'login' }] })
     );
     await pg.query(
-      `INSERT INTO workflow.profile (user_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
+      `INSERT INTO workflow.profile (subject_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
     );
     return { journeys, sent, run: JSON.parse(starts[0].payload) as RunInput };
   }
 
   test('an input that does not match a recorded start is refused, before any step', async () => {
     const { journeys, sent, run } = await recordedRun();
-    const forged: RunInput = { ...run, params: { ...run.params, userId: 'u2' } };
+    const forged: RunInput = { ...run, params: { ...run.params, subject: 'u2' } };
     const { result } = await call(journeys.handler, forged);
     expect(result.getError().errorMessage).toMatch(/not a recorded start/);
     expect(result.getOperations()).toEqual([]);
@@ -1451,10 +1453,12 @@ describe('4.0: the sweep is resumable, one durable step per round', () => {
     });
   }
 
-  /** `count` users, and a segment everyone is in, being seeded. */
-  const seedUsers = async (count: number) => {
+  /** `count` users and no others, and a segment everyone is in, being seeded. */
+  const population = async (count: number) => {
+    await pg.query('DELETE FROM workflow.identity');
+    await pg.query('DELETE FROM workflow.subject');
     await pg.query(
-      `INSERT INTO workflow.profile (user_id, props)
+      `INSERT INTO workflow.profile (subject_id, props)
        SELECT 'u' || lpad(i::text, 4, '0'), '{}' FROM generate_series(1, ${count}) i`
     );
     await pg.query(
@@ -1464,7 +1468,7 @@ describe('4.0: the sweep is resumable, one durable step per round', () => {
   };
 
   test('501 users are four seeding steps after maintenance, and the last ends it', async () => {
-    await seedUsers(501);
+    await population(501);
     const { store, batches } = seededStore();
     const { result } = await call(sweeper(store).handler, { type: SWEEP_EVENT_TYPE });
     expect(result.getResult()).toMatchObject({ evaluated: 501, started: [], finished: true });
@@ -1480,7 +1484,7 @@ describe('4.0: the sweep is resumable, one durable step per round', () => {
   });
 
   test('an invocation cut short replays its checkpointed steps instead of seeding them again', async () => {
-    await seedUsers(501);
+    await population(501);
     const { store, batches } = seededStore(300);
     const runner = new LocalDurableTestRunner({ handlerFunction: sweeper(store).handler });
     const running = runner.run({ payload: { type: SWEEP_EVENT_TYPE } });
@@ -1559,7 +1563,7 @@ describe('the registry read at the entry of a run is retried, briefly, never its
       request('/ingest', { userId: 'u1', events: [{ event: 'login' }] })
     );
     await pg.query(
-      `INSERT INTO workflow.profile (user_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
+      `INSERT INTO workflow.profile (subject_id, props) VALUES ('u1', '{"email":"ada@acme.test"}')`
     );
     h.reads.length = 0;
     return { ...h, run: JSON.parse(h.starts[0].payload) as RunInput };
@@ -1789,8 +1793,13 @@ describe('the provider clients live with the host, across invocations', () => {
   /** Enter `userId` with an iOS and an Android device, and run its instance as its own invocation. */
   async function runFor(host: ReturnType<typeof pushHost>, userId: string) {
     const store = database.store;
-    await store.upsertDevice({ userId, token: `${userId}-ios`, platform: 'ios', at: 1 });
-    await store.upsertDevice({ userId, token: `${userId}-android`, platform: 'android', at: 2 });
+    await store.upsertDevice({ subject: userId, token: `${userId}-ios`, platform: 'ios', at: 1 });
+    await store.upsertDevice({
+      subject: userId,
+      token: `${userId}-android`,
+      platform: 'android',
+      at: 2,
+    });
     const before = host.starts.length;
     await call(host.journeys.handler, request('/ingest', { userId, events: [{ event: 'login' }] }));
     const { result } = await call(
@@ -1824,7 +1833,7 @@ describe('the provider clients live with the host, across invocations', () => {
     const host = pushHost();
     await call(host.journeys.handler, request('/bundle/deploy'));
     await database.store.upsertDevice({
-      userId: 'u-order',
+      subject: 'u-order',
       token: 'u-order-ios',
       platform: 'ios',
       at: 1,

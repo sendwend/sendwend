@@ -145,7 +145,7 @@ export class FcmPushSender implements MessageSender {
       throw new Error(`FcmPushSender: unsupported channel '${message.channel}'`);
     }
     if (message.recipient === undefined) {
-      throw new Error(`FcmPushSender: no push token for user '${message.userId}'`);
+      throw new Error(`FcmPushSender: no push token for '${message.subject}'`);
     }
     const { title, body, image, url } = await this.options.render(message.template, message.props);
     const { credentials, android, apns } = this.options;
@@ -190,13 +190,13 @@ export class FcmPushSender implements MessageSender {
     if (code === 'UNREGISTERED' || (status === 404 && DEAD_TOKEN_REASONS.has(code))) {
       // A dead token is a fact about the recipient, not a transient failure:
       // report it and move on, so the step does not retry into the same wall.
-      console.warn(`[fcm] token gone for user ${message.userId}: ${code}`);
+      console.warn(`[fcm] token gone for ${message.subject}: ${code}`);
       return { delivered: false, reason: code };
     }
     if (DEVICE_CODES.has(code)) {
       // The token, its project or our payload: settled so the report says which device, nothing
       // deleted, and one device's refusal does not end the journey for the others
-      console.warn(`[fcm] refused for user ${message.userId}: ${status} ${text}`);
+      console.warn(`[fcm] refused for ${message.subject}: ${status} ${text}`);
       return { delivered: false, reason: code };
     }
     if (CONFIGURATION_CODES.has(code)) {

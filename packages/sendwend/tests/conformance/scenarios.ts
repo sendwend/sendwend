@@ -986,13 +986,18 @@ export const scenarios: Scenario[] = [
     async run(w) {
       await w.batch({ visitorId: 'v9', events: [{ event: 'start_visitor' }] });
       expect(w.actions).toEqual([
-        { action: 'first', args: {}, userId: 'visitor:v9', key: 'visitor/visitor#1:0' },
+        {
+          action: 'first',
+          args: {},
+          userId: undefined,
+          key: expect.stringMatching(/^visitor\/[0-9a-f]{24}#1:0$/),
+        },
       ]);
       // Signs in: the visitor is u9, who has an address
       await w.batch({ userId: 'u9', visitorId: 'v9', profile: reachable });
       await w.ingest('u9', 'release');
       expect(w.actions.map((call) => [call.action, call.userId])).toEqual([
-        ['first', 'visitor:v9'],
+        ['first', undefined],
         ['second', 'u9'],
       ]);
       expect(w.sent.map((copy) => [copy.template, copy.userId, copy.recipient])).toEqual([

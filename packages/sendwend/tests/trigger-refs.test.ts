@@ -114,7 +114,7 @@ function run(payload: Record<string, unknown> | undefined) {
   const sent: OutboundMessage[] = [];
   const emitted: { event: string; payload: Record<string, ScalarIR | undefined> }[] = [];
   const ctx: JourneyContext = {
-    userId: 'u1',
+    subject: 'u1',
     instanceId: 'i1',
     enteredAtMs: 1_000,
     triggerPayload: payload,

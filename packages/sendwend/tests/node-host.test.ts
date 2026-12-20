@@ -5,7 +5,7 @@ import { InstanceNotFoundError } from '../src/host/platform';
 import { action, defineConfig, event, performed, trigger, workflow } from '../src/index';
 import { DEFAULT_LEASE_MS, RunStore, journeyNode } from '../src/node/index';
 import { PostgresJourneyStore } from '../src/store/index';
-import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, truncateAll } from './pglite';
 
 /**
  * The self-hosted runtime (`sendwend/node`): journeys as rows in Postgres, a turn at a
@@ -122,6 +122,7 @@ const entryStatus = async () =>
 
 beforeEach(async () => {
   await truncateAll(database.pg);
+  await seedUsers(database.client);
   log.length = 0;
   flakyFailures = 0;
   slow = undefined;
@@ -190,7 +191,7 @@ describe('waiting for a wake', () => {
     const params = {
       workflowId: 'w',
       contentHash: 'h',
-      userId: 'u1',
+      subject: 'u1',
       trigger: { event: 'x', payload: {} },
     };
     await store.create('i1', params, START, START);
@@ -435,7 +436,7 @@ describe('the runtime port', () => {
     const params = {
       workflowId: 'w',
       contentHash: 'h',
-      userId: 'u1',
+      subject: 'u1',
       trigger: { event: 'x', payload: {} },
     };
     await binding.create({ id: 'i1', params });

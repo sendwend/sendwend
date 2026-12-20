@@ -18,7 +18,7 @@ export interface RegisteredAction {
   /** Method syntax on purpose: accepts ActionRef handlers with narrower arg types. */
   handler(
     args: Record<string, ScalarIR | undefined>,
-    ctx: { userId: string; idempotencyKey: string }
+    ctx: { userId: string | undefined; subject: string; idempotencyKey: string }
   ): Promise<void> | void;
 }
 
@@ -41,6 +41,7 @@ export class RegistryActionInvoker implements ActionInvoker {
     // handler is the only place that can collapse the duplicate side effect.
     await registered.handler(invocation.args, {
       userId: invocation.userId,
+      subject: invocation.subject,
       idempotencyKey: invocation.idempotencyKey,
     });
   }

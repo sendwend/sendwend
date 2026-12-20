@@ -22,7 +22,7 @@ import { reportingObserver } from '../src/reporting/observer';
 import { type JourneyReporting, type JourneyStore, UserErasedError } from '../src/store/index';
 import { makeEnv } from './fake-cloudflare';
 import { e, firstTimeRecovery, u } from './fixtures';
-import { type PgliteDatabase, pgliteDatabase, seeded, truncateAll } from './pglite';
+import { type PgliteDatabase, pgliteDatabase, seedUsers, seeded, truncateAll } from './pglite';
 
 /**
  * The HTTP surface over the fake Workflow binding and a Postgres store (PGlite): the bare ingest
@@ -41,6 +41,8 @@ afterAll(async () => {
 // Every test starts from an empty engine: the tables are emptied, the database kept
 beforeEach(async () => {
   await truncateAll(database.pg);
+  await seedUsers(database.client);
+  await seedUsers(database.client, ['gone', 'a/b c']);
 });
 
 /** How many rows the table holds. */
@@ -51,17 +53,17 @@ const rows = async (table: string) =>
 /** The users with an event, in the order the events arrived. */
 const eventUsers = async () =>
   (
-    await database.client.query<{ user_id: string }>(
-      'SELECT user_id FROM workflow.event ORDER BY ts, id'
+    await database.client.query<{ subject_id: string }>(
+      'SELECT subject_id FROM workflow.event ORDER BY ts, id'
     )
-  ).map((row) => row.user_id);
+  ).map((row) => row.subject_id);
 /** The user's erasure tombstone, its times as epoch ms; undefined without one. */
 const erasure = async (userId: string) =>
   (
     await database.client.query<{ ts: number; erased_at: number | null }>(
       `SELECT (extract(epoch FROM requested_at) * 1000)::int AS ts,
               (extract(epoch FROM erased_at) * 1000)::int AS erased_at
-         FROM workflow.erasure WHERE user_id = $1`,
+         FROM workflow.erasure WHERE subject_id = $1`,
       [userId]
     )
   )[0];
@@ -227,14 +229,14 @@ describe('identify', () => {
     const body = ((await response.json()) as { profile: { started: string[] } }).profile;
 
     expect(body.started).toHaveLength(1);
-    expect(await database.client.query('SELECT workflow, user_id FROM workflow.entry')).toEqual([
-      { workflow: 'vip_welcome', user_id: 'u3' },
+    expect(await database.client.query('SELECT workflow, subject_id FROM workflow.entry')).toEqual([
+      { workflow: 'vip_welcome', subject_id: 'u3' },
     ]);
     expect(
       await database.client.query(
-        "SELECT user_id FROM workflow.segment_member WHERE segment = 'vip'"
+        "SELECT subject_id FROM workflow.segment_member WHERE segment = 'vip'"
       )
-    ).toEqual([{ user_id: 'u3' }]);
+    ).toEqual([{ subject_id: 'u3' }]);
   });
 });
 
@@ -321,7 +323,7 @@ describe('a user with an erasure tombstone is refused everywhere that writes abo
     const { env } = makeEnv({ ENVIRONMENT: 'development' });
     await erasing('u1');
     await expect(
-      ingestEvent(env, { userId: 'u1', event: 'login' }, database.store)
+      ingestEvent(env, { subject: 'u1', event: 'login' }, database.store)
     ).rejects.toBeInstanceOf(UserErasedError);
     expect(await rows('event')).toBe(0);
   });
@@ -359,18 +361,18 @@ describe('a user with an erasure tombstone is refused everywhere that writes abo
     const store = database.store;
     await erasing('u1');
     await expect(
-      store.insertEvent({ id: 'e1', userId: 'u1', event: 'login', ts: 1, payload: {} })
+      store.insertEvent({ id: 'e1', subject: 'u1', event: 'login', ts: 1, payload: {} })
     ).rejects.toBeInstanceOf(UserErasedError);
     await expect(store.mergeProfile('u1', { plan: 'pro' })).rejects.toBeInstanceOf(UserErasedError);
     await expect(
-      store.upsertDevice({ userId: 'u1', token: 't1', platform: 'ios', at: 1 })
+      store.upsertDevice({ subject: 'u1', token: 't1', platform: 'ios', at: 1 })
     ).rejects.toBeInstanceOf(UserErasedError);
     await expect(
       store.enterJourney({
         occurrence: 'test',
         reentry: { mode: 'never' },
         workflow: 'w',
-        userId: 'u1',
+        subject: 'u1',
         instanceId: 'i1',
         hash: 'h',
         ts: 1,
@@ -384,8 +386,8 @@ describe('a user with an erasure tombstone is refused everywhere that writes abo
 
   test('forgetUser leaves the tombstone erased, and a repeat is idempotent', async () => {
     const { env } = makeEnv({ ENVIRONMENT: 'development' });
-    await ingestEvent(env, { userId: 'u1', event: 'login' }, database.store);
-    await ingestEvent(env, { userId: 'u2', event: 'login' }, database.store);
+    await ingestEvent(env, { subject: 'u1', event: 'login' }, database.store);
+    await ingestEvent(env, { subject: 'u2', event: 'login' }, database.store);
 
     expect(await forgetUser(env, 'u1', database.store, 7)).toEqual({
       ok: true,
@@ -737,17 +739,17 @@ describe('an unsubscribe wakes the waits reading email reachability', () => {
       recordLinks: async () => {},
       recordOpen: async (id, judge) => {
         if (id !== messageId) return false;
-        judge({ userId: 'u1', deliveredAt: 0, channel: 'email' });
+        judge({ subject: 'u1', deliveredAt: 0, channel: 'email' });
         return true;
       },
       recordClick: async () => undefined,
       recordUnsubscribe: async (id, _at, scope) => {
         if (id !== messageId) return undefined;
         unsubscribed.push(`${id}:${scope ?? 'topic'}`);
-        return { userId: 'u1', topic: 'promotions' };
+        return { subject: 'u1', topic: 'promotions' };
       },
       lookupMessage: async (id) =>
-        id === messageId ? { userId: 'u1', channel: 'email', topic: 'promotions' } : undefined,
+        id === messageId ? { subject: 'u1', channel: 'email', topic: 'promotions' } : undefined,
       recordDeviceDelivered: unknown,
       snapshotSegments: async () => [],
     };
@@ -1001,7 +1003,7 @@ describe('/subscriptions', () => {
       nodeId: 'n1',
       template: 'offer',
       channel,
-      userId,
+      subject: userId,
       topic,
       sentAt: Date.now(),
     });
@@ -1162,7 +1164,7 @@ describe('/subscriptions', () => {
         (
           await database.client.query<{ ts: number }>(
             `SELECT (extract(epoch FROM ts) * 1000)::bigint::float8 AS ts
-               FROM workflow.suppression WHERE user_id = 'u1'`
+               FROM workflow.suppression WHERE subject_id = 'u1'`
           )
         ).map((row) => row.ts);
       await send('unsubscribe', [{ userId: 'u1', channel: 'email', at: 2_000_000 }]);
@@ -1379,7 +1381,7 @@ describe('a deploy that would break running journeys', () => {
       occurrence: 'test',
       reentry: { mode: 'never' },
       workflow: 'vip_nudge',
-      userId: 'u1',
+      subject: 'u1',
       instanceId: 'inst-1',
       hash: first.workflows[0]?.contentHash ?? '',
       ts: Date.now(),
@@ -1414,7 +1416,7 @@ describe("the host's own observer joins the store's", () => {
     channel: 'email',
     template: 'bienvenue',
     props: {},
-    userId: 'u1',
+    subject: 'u1',
     recipient: 'ada@example.com',
     idempotencyKey: 'i1:n1',
     topic: null,
@@ -1422,7 +1424,7 @@ describe("the host's own observer joins the store's", () => {
   const params = {
     workflowId: 'welcome',
     contentHash: '',
-    userId: 'u1',
+    subject: 'u1',
     trigger: { event: 'sign_up', payload: {} },
   };
   const observed = (own: (store: JourneyStore) => JourneyObserver) => {
