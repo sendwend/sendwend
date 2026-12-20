@@ -4,6 +4,7 @@ import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
   type EmailSubscriptionStatus,
   type Granularity,
+  type MessageStat,
   type MetricChannel,
   type PerformanceTotals,
   type Person,
@@ -159,6 +160,46 @@ export function statsTimeScale(config: JourneyConfig, environment = 'production'
   return resolveRuntime(config.runtime, environment).timeScale;
 }
 
+/**
+ * What the engine records for a step that sent the person nothing (see `MessageStat.skipped`);
+ * the queries below spell the same two out.
+ */
+const SKIP_REASONS = ['no_device', 'opted_out'] as const;
+
+/**
+ * The skips laid on the send site's rows: on its first channel, or on a row of its own when the
+ * step sent nothing in the range (a push to people none of whom had a device: channel `push`).
+ * The skip rows themselves, all-zero copies, are dropped.
+ */
+export function withSkips(
+  copies: readonly MessageStat[],
+  skips: readonly {
+    nodeId: string;
+    template: string;
+    noDevice: number;
+    optedOut: number;
+    reached: number;
+  }[]
+): MessageStat[] {
+  const site = (row: { nodeId: string; template: string }) => `${row.nodeId}\u0000${row.template}`;
+  const bySite = new Map(skips.map((skip) => [site(skip), skip]));
+  const rows: MessageStat[] = [];
+  const placed = new Set<string>();
+  for (const row of copies) {
+    const key = site(row);
+    const skip = bySite.get(key);
+    const empty = row.sent === 0 && row.delivered === 0 && row.unsubscribed === 0;
+    // A skip-only row stands for the site only when no channel of it sent anything
+    if (empty && copies.some((other) => site(other) === key && other.sent > 0)) continue;
+    if (skip !== undefined && !placed.has(key)) {
+      placed.add(key);
+      const { noDevice, optedOut, reached } = skip;
+      rows.push({ ...row, skipped: { noDevice, optedOut, reached } });
+    } else if (!empty) rows.push(row);
+  }
+  return rows;
+}
+
 export function postgresStats(options: PostgresStatsOptions): StatsSource {
   const sql = pool(options.connectionString, options.keepWarm ?? false);
   const schema = options.config.database?.schema ?? DEFAULT_SCHEMA;
@@ -284,6 +325,15 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
    */
   const toPerson = sql`(m.channel not in ('slack', 'discord'))`;
 
+  /**
+   * A copy that went out, or was meant to: not a step that skipped the person (no device for a
+   * push, or opted out), which the engine records as a row it never sent. Counted in, a skip
+   * would be one more message sent and lower every delivery rate.
+   */
+  const notSkipped = (column = sql`m.undelivered_reason`) =>
+    sql`(${column} is null or ${column} not in ('no_device', 'opted_out'))`;
+  const isSkipped = sql`(m.undelivered_reason in ('no_device', 'opted_out'))`;
+
   const channelFilter = (channel: MetricChannel | undefined) =>
     channel === undefined ? sql`true` : sql`m.channel = ${channel}`;
 
@@ -386,6 +436,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         opened: number;
         clicked: number;
         undelivered: number;
+        no_device: number;
         opted_out: string[] | null;
         email_status: EmailSubscriptionStatus;
         email_opt_out_at: Date | null;
@@ -398,6 +449,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         coalesce(i.active, 0) as active, coalesce(i.total, 0) as total,
         coalesce(msg.sent, 0) as sent, coalesce(msg.opened, 0) as opened,
         coalesce(msg.clicked, 0) as clicked, coalesce(msg.undelivered, 0) as undelivered,
+        coalesce(msg.no_device, 0) as no_device,
         sup.opted_out, seg.segments, p.email_status,
         ${onJourneyClock(sql`p.email_opt_out_at`)} as email_opt_out_at
       from (
@@ -418,10 +470,11 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         from ${t('instance')} i where i.subject_id = p.subject_id
       ) i on true
       left join lateral (
-        select count(*)::int as sent,
+        select count(*) filter (where ${notSkipped()})::int as sent,
           count(opened_at) filter (where ${reached} is not null)::int as opened,
           count(clicked_at) filter (where ${reached} is not null)::int as clicked,
-          count(*) filter (where undelivered_reason is not null)::int as undelivered
+          count(*) filter (where undelivered_reason is not null and ${notSkipped()})::int as undelivered,
+          count(*) filter (where undelivered_reason = 'no_device')::int as no_device
         from ${t('message')} m where m.subject_id = p.subject_id and ${toPerson}
       ) msg on true
       left join lateral (
@@ -445,6 +498,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           opened: row.opened,
           clicked: row.clicked,
           undelivered: row.undelivered,
+          noDevice: row.no_device,
         },
         optedOut: row.opted_out ?? [],
         emailSubscription: {
@@ -579,6 +633,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
               case when delivered_at is not null then
                 greatest(0, extract(epoch from delivered_at - sent_at) * 1000)::float end as ms
             from ${t('message')} where id >= ${idFrom}::uuid and id < ${idTo}::uuid
+              and ${notSkipped(sql`undelivered_reason`)}
           ) m group by grouping sets ((day), ())`,
         // From the claim, not from `ts`: that is the event's own time, which a producer may
         // have set far in the past. Rows from before `claimed_at` existed measure nothing
@@ -654,7 +709,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         >`
           with m as (
             select * from ${t('message')} m
-            where m.workflow = ${workflow}
+            where m.workflow = ${workflow} and ${notSkipped()}
               and ${query.channel === undefined ? toPerson : channelFilter(query.channel)}
           ),
           events as (
@@ -731,28 +786,48 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     async messages(workflow, query) {
       const { realRange } = await openClock();
       const { from, to } = realRange(query);
-      return sql<
-        {
-          nodeId: string;
-          template: string;
-          channel: MetricChannel;
-          sent: number;
-          delivered: number;
-          opened: number;
-          clicked: number;
-          unsubscribed: number;
-        }[]
-      >`
-        select node_id as "nodeId", template, channel,
-          count(*)::int as sent,
-          count(${reached})::int as delivered,
-          count(opened_at) filter (where ${reached} is not null)::int as opened,
-          count(clicked_at) filter (where ${reached} is not null)::int as clicked,
-          count(unsubscribed_at)::int as unsubscribed
-        from ${t('message')} m
-        where m.workflow = ${workflow} and ${channelFilter(query.channel)}
-          and m.sent_at >= ${from} and m.sent_at < ${to}
-        group by node_id, template, channel order by node_id, channel`;
+      const inRange = sql`m.workflow = ${workflow} and ${channelFilter(query.channel)}
+          and m.sent_at >= ${from} and m.sent_at < ${to}`;
+      const [copies, skips] = await Promise.all([
+        sql<
+          {
+            nodeId: string;
+            template: string;
+            channel: MessageStat['channel'];
+            sent: number;
+            delivered: number;
+            opened: number;
+            clicked: number;
+            unsubscribed: number;
+          }[]
+        >`
+          select node_id as "nodeId", template, channel,
+            count(*) filter (where ${notSkipped()})::int as sent,
+            count(${reached})::int as delivered,
+            count(opened_at) filter (where ${reached} is not null)::int as opened,
+            count(clicked_at) filter (where ${reached} is not null)::int as clicked,
+            count(unsubscribed_at)::int as unsubscribed
+          from ${t('message')} m where ${inRange}
+          group by node_id, template, channel order by node_id, channel`,
+        // Per send site, not per channel: a skipped person has no platform, and the share is of
+        // the people the step reached, once each however many devices they had
+        sql<
+          {
+            nodeId: string;
+            template: string;
+            noDevice: number;
+            optedOut: number;
+            reached: number;
+          }[]
+        >`
+          select node_id as "nodeId", template,
+            count(*) filter (where undelivered_reason = 'no_device')::int as "noDevice",
+            count(*) filter (where undelivered_reason = 'opted_out')::int as "optedOut",
+            count(distinct subject_id)::int as reached
+          from ${t('message')} m where ${inRange}
+          group by node_id, template having count(*) filter (where ${isSkipped}) > 0`,
+      ]);
+      return withSkips(copies, skips);
     },
 
     async search(kind, text) {
@@ -1021,7 +1096,13 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           template: row.template,
           channel: row.channel,
           nodeId: row.node_id,
-          status: row.delivered ? 'delivered' : row.reason === null ? 'sent' : 'undelivered',
+          status: row.delivered
+            ? 'delivered'
+            : row.reason === null
+              ? 'sent'
+              : (SKIP_REASONS as readonly string[]).includes(row.reason)
+                ? 'skipped'
+                : 'undelivered',
           reason: row.reason,
         })),
         ...opens.map((row): TimelineItem => ({

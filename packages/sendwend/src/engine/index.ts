@@ -25,6 +25,7 @@ export type {
   OutboundMessage,
   PushDevice,
   SendResult,
+  SkipReason,
 } from './ports';
 export { longestJourneyMs } from './duration';
 export {

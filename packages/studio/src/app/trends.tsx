@@ -145,13 +145,21 @@ export function Trends<T extends object>({
         />
       </div>
 
-      {status === 'ready' ? (
+      {/* While the range loads, the cards stand empty (a dash, no line) in the space they will
+          fill, so the page does not jump when the numbers arrive. */}
+      {status === 'ready' || status === 'pending' ? (
         <div
           className={cn(
             'grid gap-3 md:grid-cols-2',
             columns === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3'
           )}
+          aria-busy={status === 'pending'}
         >
+          {status === 'pending' && (
+            <p role="status" className="sr-only">
+              {t('metrics.loading')}
+            </p>
+          )}
           {cards.map(draw)}
         </div>
       ) : (

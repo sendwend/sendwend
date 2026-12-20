@@ -140,6 +140,8 @@ export default {
       delivered: 'Delivered',
       opened: 'Opened',
       clicked: 'Clicked',
+      skipped: 'Skipped',
+      skippedHint: 'No push device: {{noDevice}} · Opted out: {{optedOut}}',
       unsubscribed: 'Unsubscribed',
       empty: 'No messages sent in this range.',
     },

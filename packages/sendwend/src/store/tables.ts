@@ -468,7 +468,7 @@ export const TABLES = {
   }),
   message: table({
     name: 'message',
-    doc: "One row per message copy (a push fans out per device). The idempotency key is the engine's copy identity, so a retried step finds the row it wrote; `channel` is where the copy landed (`email`, `push_ios`, `push_android`).",
+    doc: "One row per message copy (a push fans out per device), and one per step that reached a user and sent them nothing (`undelivered_reason` `no_device` or `opted_out`, never sent). The idempotency key is the engine's copy identity, so a retried step finds the row it wrote; `channel` is where the copy landed (`email`, `push_ios`, `push_android`; `push` for a push skipped for want of a device).",
     columns: {
       id: uuid,
       idempotencyKey: text,
@@ -498,7 +498,7 @@ export const TABLES = {
       ),
       undeliveredReason: nullable(
         text,
-        'The transport settled it without delivering (a dead push token).'
+        'The transport settled it without delivering (a dead push token); or the step skipped the user and nothing was sent: `no_device` (a push, and they have none) or `opted_out` (they opted out of its topic or channel).'
       ),
       openedAt: nullable(ts, 'First open of any kind, by a person or a machine.'),
       humanOpenedAt: nullable(ts, 'First open a person made.'),

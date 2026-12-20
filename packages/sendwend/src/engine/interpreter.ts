@@ -8,6 +8,7 @@ import type {
   MessagePolicy,
   OutboundMessage,
   PushDevice,
+  SkipReason,
 } from './ports';
 import { RECIPIENT_PROPERTY } from './recipient';
 import { isRefusedSend, isUnanswered, refusalReason } from './retry';
@@ -289,6 +290,41 @@ async function deliver(message: OutboundMessage, ctx: JourneyContext): Promise<v
 }
 
 /**
+ * A step that reached the user and sends them nothing, reported so the numbers can say how many
+ * it missed and why. Logged, never thrown: the journey goes on either way.
+ */
+async function reportSkip(
+  node: Extract<NodeIR, { type: 'message' }>,
+  ir: WorkflowIR,
+  ctx: JourneyContext,
+  props: Record<string, ScalarIR | undefined>,
+  policy: MessagePolicy,
+  reason: SkipReason
+): Promise<void> {
+  const observer = ctx.observer;
+  if (observer?.messageSkipped === undefined) return;
+  const idempotencyKey = `${ctx.instanceId}:${node.id}`;
+  try {
+    await observer.messageSkipped(
+      {
+        workflow: ir.id,
+        instanceId: ctx.instanceId,
+        nodeId: node.id,
+        channel: node.channel,
+        template: node.template,
+        props,
+        subject: await ownerOf(ctx),
+        idempotencyKey,
+        ...carried(node, policy),
+      },
+      reason
+    );
+  } catch (error) {
+    console.error(`[workflow] reporting ${idempotencyKey} as skipped (${reason}) failed`, error);
+  }
+}
+
+/**
  * A copy that may or may not have reached the user, settled as undelivered under the reason that
  * says which uncertainty it was. Logged, never thrown, like every report after a send.
  */
@@ -465,9 +501,13 @@ async function sendPush(
     const props = validate(node, await resolveValues(node.props, ctx), ctx);
     // Once per step, before any device: the topic's opt-out or the channel's (never a transactional push)
     const policy = policyOf(node, ctx);
-    if (await suppressed(node, policy, ctx)) return null;
+    if (await suppressed(node, policy, ctx)) {
+      await reportSkip(node, ir, ctx, props, policy, 'opted_out');
+      return null;
+    }
     const listed = await ctx.facts.listDevices();
     const devices = node.devices === 'latest' ? listed.slice(0, 1) : listed;
+    if (devices.length === 0) await reportSkip(node, ir, ctx, props, policy, 'no_device');
     return { props, devices, policy };
   });
   // null: the topic or the channel is opted out
@@ -511,7 +551,10 @@ async function runNode(node: NodeIR, ir: WorkflowIR, ctx: JourneyContext): Promi
         const props = validate(node, await resolveValues(node.props, ctx), ctx);
         // An opted-out channel (an email unsubscribe) is skipped, like a push with no device
         const policy = policyOf(node, ctx);
-        if (await suppressed(node, policy, ctx)) return;
+        if (await suppressed(node, policy, ctx)) {
+          await reportSkip(node, ir, ctx, props, policy, 'opted_out');
+          return;
+        }
         const recipientPath = RECIPIENT_PROPERTY[node.channel];
         const recipient =
           recipientPath === undefined ? undefined : await ctx.facts.getProperty(recipientPath);

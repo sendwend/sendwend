@@ -215,7 +215,14 @@ export function PersonStatus({ person }: { person: Person }) {
   const messages = person.messages;
   // A source that only knows their profile cannot say they are idle
   if (messages === undefined && person.journeys === undefined) return null;
-  if (messages !== undefined && messages.sent > 0 && messages.undelivered === messages.sent) {
+  // Nothing they were meant to get reached them: every copy undelivered, every push skipped for
+  // want of a device (an opt-out is theirs to make, and shows as one)
+  const attempts = (messages?.sent ?? 0) + (messages?.noDevice ?? 0);
+  if (
+    messages !== undefined &&
+    attempts > 0 &&
+    (messages.undelivered ?? 0) + (messages.noDevice ?? 0) === attempts
+  ) {
     return <Badge tone="red">{t('people.status.unreachable')}</Badge>;
   }
   if ((person.journeys?.active ?? 0) > 0) {

@@ -172,7 +172,9 @@ export interface MessageStat {
   nodeId: string;
   /** Template registry key; the row links to it. */
   template: string;
-  channel: MetricChannel;
+  /** `push` for a push step none of whose people in the range had a device, so nothing landed anywhere. */
+  channel: MetricChannel | 'push';
+  /** Copies that went out (a push, one per device); a step that skipped the person is not one. */
   sent: number;
   /** Accepted by the transport — `sent` minus bounces. */
   delivered: number;
@@ -180,6 +182,13 @@ export interface MessageStat {
   clicked: number;
   /** Opt-outs attributed to this send. */
   unsubscribed: number;
+  /**
+   * People the step reached and sent nothing: no device for a push, opted out of its topic or
+   * channel. `reached` is everyone the step reached in the range, once each, skipped or not: the
+   * share's denominator. Set on one row of the send site (its first channel); absent where it
+   * skipped no one, or the source does not report skips.
+   */
+  skipped?: { noDevice: number; optedOut: number; reached: number };
 }
 
 /**
@@ -234,7 +243,14 @@ export interface Person extends Profile {
   /** Workflows they are in right now, of all they have entered. */
   journeys?: { active: number; total: number };
   /** Messages sent to them, and how many were opened, clicked or never delivered. */
-  messages?: { sent: number; opened: number; clicked: number; undelivered?: number };
+  messages?: {
+    sent: number;
+    opened: number;
+    clicked: number;
+    undelivered?: number;
+    /** Push steps that skipped them for want of a device: not counted in `sent`. */
+    noDevice?: number;
+  };
   /** Topics or channels they opted out of. */
   optedOut?: string[];
   /**

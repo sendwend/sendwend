@@ -331,7 +331,18 @@ function messagesFor(ir: WorkflowIR, query: StatsRange): MessageStat[] {
     const clicked = Math.round(opened * (0.04 + pseudoRandom(`${seed}:c`, 12) / 100));
     const unsubscribed = Math.round(delivered * (pseudoRandom(`${seed}:u`, 20) / 1000));
 
+    /* Some people a step reaches get nothing: a push skips the many with no device, any step
+       those who opted out (never a transactional one, nor a post to a team channel) */
+    const isPush = channel.startsWith('push');
+    const noDevice = isPush ? Math.round(sent * (0.6 + pseudoRandom(`${seed}:nd`, 160) / 100)) : 0;
+    const optedOut =
+      node.topic === null || !(isPush || channel === 'email')
+        ? 0
+        : Math.round(sent * (0.01 + pseudoRandom(`${seed}:oo`, 3) / 100));
     rows.push({
+      ...(noDevice + optedOut > 0
+        ? { skipped: { noDevice, optedOut, reached: sent + noDevice + optedOut } }
+        : {}),
       nodeId: node.id,
       template: node.template,
       channel,

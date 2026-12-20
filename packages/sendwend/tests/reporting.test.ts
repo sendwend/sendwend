@@ -189,6 +189,37 @@ describe('observer', () => {
     expect(row).toEqual({ channel: 'push_ios', undelivered_reason: 'Unregistered' });
   });
 
+  test('a skipped step is one row, never claimed or delivered, under its reason; a retry adds none', async () => {
+    const observer = reportingObserver(reporting(), undefined);
+    const skip = email({ channel: 'push', recipient: undefined, topic: null });
+    await observer.messageSkipped?.(skip, 'no_device');
+    await observer.messageSkipped?.(skip, 'no_device');
+    const optedOut = email({ idempotencyKey: 'i1:n2', nodeId: 'n2' });
+    await observer.messageSkipped?.(optedOut, 'opted_out');
+    const rows = (
+      await pg.query(
+        `SELECT idempotency_key, channel, claimed_at, delivered_at, undelivered_reason
+         FROM workflow.message ORDER BY idempotency_key`
+      )
+    ).rows;
+    expect(rows).toEqual([
+      {
+        idempotency_key: 'i1:n1',
+        channel: 'push',
+        claimed_at: null,
+        delivered_at: null,
+        undelivered_reason: 'no_device',
+      },
+      {
+        idempotency_key: 'i1:n2',
+        channel: 'email',
+        claimed_at: null,
+        delivered_at: null,
+        undelivered_reason: 'opted_out',
+      },
+    ]);
+  });
+
   test('a copy counts as settled only once its send was reported, delivered or not', async () => {
     const observer = reportingObserver(reporting(), undefined);
     const copy = email();

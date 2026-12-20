@@ -138,6 +138,8 @@ export default {
       delivered: '已送达',
       opened: '已打开',
       clicked: '已点击',
+      skipped: '跳过',
+      skippedHint: '无可推送设备 {{noDevice}} 人 · 已退订 {{optedOut}} 人',
       unsubscribed: '已退订',
       empty: '该区间内没有发送消息。',
     },

@@ -91,7 +91,9 @@ describe('the Performance section', () => {
       { date: '2026-12-14', ...totals() },
     ],
   });
-  const show = (source: (range: { from: string; to: string }) => PerformanceReport) =>
+  const show = (
+    source: (range: { from: string; to: string }) => PerformanceReport | Promise<PerformanceReport>
+  ) =>
     render(
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
@@ -104,7 +106,8 @@ describe('the Performance section', () => {
     show(() => report({ events: 1_234, undelivered: 3, failedRuns: 2, sendP95: 1_500 }));
     const headline = async (label: string) =>
       (await screen.findByRole('heading', { name: label })).closest('section')?.textContent;
-    expect(await headline('Events received')).toContain('1,234');
+    // The cards stand empty while the range loads, so wait for the numbers rather than the card
+    await waitFor(async () => expect(await headline('Events received')).toContain('1,234'));
     expect(await headline('Failures')).toContain('5');
     expect(await headline('Message send latency (p95)')).toContain('1.5 s');
     expect(await headline('Run start latency (p95)')).toContain('—');
@@ -117,6 +120,12 @@ describe('the Performance section', () => {
     const asked = source.mock.calls.length;
     fireEvent.click(screen.getByRole('tab', { name: '90 days' }));
     await waitFor(() => expect(source.mock.calls.length).toBeGreaterThan(asked));
+  });
+
+  test('the cards hold their place while the range loads', async () => {
+    show(() => new Promise<PerformanceReport>(() => {}));
+    expect(await screen.findByRole('heading', { name: 'Events received' })).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Loading…');
   });
 
   test('a failing source says why', async () => {
