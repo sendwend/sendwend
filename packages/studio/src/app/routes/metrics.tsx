@@ -3,7 +3,12 @@ import { Link, createRoute } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ALL_CHANNELS_ICON, CHANNEL_ICON, channelIcon } from '../../components/channel-icon';
+import {
+  ALL_CHANNELS_ICON,
+  CHANNEL_ICON,
+  TEMPLATE_ICON,
+  channelIcon,
+} from '../../components/channel-icon';
 import { superellipse } from '../../components/corner-shape';
 import {
   type DateRange,
@@ -22,6 +27,7 @@ import {
   type MetricChannel,
   type MetricPoint,
 } from '../../config';
+import { cn } from '../../utils/cn';
 import { lookup } from '../../utils/lookup';
 import { lookupTemplate } from '../../utils/template-content';
 import { MissingSource, Retry } from '../empty';
@@ -160,6 +166,39 @@ function FunnelCell({ rate, count }: { rate: string; count: number }) {
   );
 }
 
+/** At or past this share of the people a step reached, a skip is worth noticing. */
+const SKIPPED_NOTABLE = 0.3;
+
+/**
+ * The people a step reached and sent nothing, as a share of everyone it reached; the reasons on
+ * hover. A dash where it skipped no one.
+ */
+function SkippedCell({ skipped }: { skipped: MessageStat['skipped'] }) {
+  const { t } = useTranslation();
+  if (skipped === undefined) return <NoStageCell />;
+  const count = skipped.noDevice + skipped.optedOut;
+  const rate = skipped.reached > 0 ? count / skipped.reached : 0;
+  return (
+    <td
+      className="border-b border-border px-4 py-3 align-top tabular-nums"
+      title={t('metrics.messages.skippedHint', {
+        noDevice: number(skipped.noDevice),
+        optedOut: number(skipped.optedOut),
+      })}
+    >
+      <div
+        className={cn(
+          'text-xs',
+          rate >= SKIPPED_NOTABLE ? 'text-amber-700 dark:text-amber-300' : 'text-muted'
+        )}
+      >
+        {percent(rate)}
+      </div>
+      <div className="text-sm">{number(count)}</div>
+    </td>
+  );
+}
+
 /** A stage this channel does not have: a dash, not a rate of 0% that reads as a failure. */
 function NoStageCell() {
   return (
@@ -247,19 +286,38 @@ const SPLIT: Record<CardKey, readonly [SplitKey, SplitKey] | undefined> = {
 const isTeamPost = (row: MessageStat) => row.channel === 'slack' || row.channel === 'discord';
 
 const MESSAGE_COLUMNS = ['sent', 'delivered', 'opened', 'clicked', 'unsubscribed'] as const;
+const SKIPPED_COLUMN = 'skipped';
 
 /** The totals row, summed here so it can never disagree with the rows above it. */
 function totalsOf(rows: readonly MessageStat[]) {
-  return rows.reduce(
+  const sums = rows.reduce(
     (total, row) => ({
       sent: total.sent + row.sent,
       delivered: total.delivered + row.delivered,
       opened: total.opened + row.opened,
       clicked: total.clicked + row.clicked,
       unsubscribed: total.unsubscribed + row.unsubscribed,
+      noDevice: total.noDevice + (row.skipped?.noDevice ?? 0),
+      optedOut: total.optedOut + (row.skipped?.optedOut ?? 0),
+      /* A step that skipped no one reports nobody reached: its copies stand in for its people */
+      reached: total.reached + (row.skipped?.reached ?? row.sent),
     }),
-    { sent: 0, delivered: 0, opened: 0, clicked: 0, unsubscribed: 0 }
+    {
+      sent: 0,
+      delivered: 0,
+      opened: 0,
+      clicked: 0,
+      unsubscribed: 0,
+      noDevice: 0,
+      optedOut: 0,
+      reached: 0,
+    }
   );
+  const { noDevice, optedOut, reached, ...rest } = sums;
+  return {
+    ...rest,
+    skipped: noDevice + optedOut > 0 ? { noDevice, optedOut, reached } : undefined,
+  };
 }
 
 /* ---------------------------------- Page ---------------------------------- */
@@ -452,6 +510,9 @@ function MetricsTab() {
   const toPeople = rows.filter(({ row }) => !isTeamPost(row));
   const onlyTeam = toPeople.length === 0;
   const totals = totalsOf((onlyTeam ? rows : toPeople).map((entry) => entry.row));
+  /* Only where some step skipped someone: a source that does not report skips shows no column */
+  const showSkipped = rows.some(({ row }) => row.skipped !== undefined);
+  const columnCount = MESSAGE_COLUMNS.length + (showSkipped ? 1 : 0);
 
   const cardsStatus = statsStatus(pointsQuery, buckets.length);
   const messagesStatus = statsStatus(messagesQuery, rows.length);
@@ -507,6 +568,11 @@ function MetricsTab() {
                     )}
                   </button>
                 </th>
+                {showSkipped && (
+                  <th className="w-32 border-b border-border px-4 py-2.5">
+                    {t(`metrics.messages.${SKIPPED_COLUMN}`)}
+                  </th>
+                )}
                 {MESSAGE_COLUMNS.map((column) => (
                   <th key={column} className="w-32 border-b border-border px-4 py-2.5">
                     {t(`metrics.messages.${column}`)}
@@ -517,7 +583,7 @@ function MetricsTab() {
             <tbody>
               {messagesStatus !== 'ready' ? (
                 <tr>
-                  <td className="px-4 py-4" colSpan={MESSAGE_COLUMNS.length + 1}>
+                  <td className="px-4 py-4" colSpan={columnCount + 1}>
                     <StatsNotice
                       status={messagesStatus}
                       query={messagesQuery}
@@ -540,6 +606,7 @@ function MetricsTab() {
                           : 'metrics.messages.allToPeople'
                       )}
                     </td>
+                    {showSkipped && <SkippedCell skipped={totals.skipped} />}
                     <FunnelCell rate={SENT_SHARE} count={totals.sent} />
                     <FunnelCell
                       rate={share(totals.delivered, totals.sent)}
@@ -569,7 +636,9 @@ function MetricsTab() {
                     )}
                   </tr>
                   {rows.map(({ row, label }) => {
-                    const RowGlyph = channelIcon(row.channel);
+                    // `push`: a push step that reached no device, so it landed on no platform
+                    const RowGlyph =
+                      row.channel === 'push' ? TEMPLATE_ICON.push : channelIcon(row.channel);
                     return (
                       /* One send site lands on several channels (a push on iOS and Android): one row each. */
                       <tr
@@ -596,6 +665,7 @@ function MetricsTab() {
                             </Link>
                           </span>
                         </td>
+                        {showSkipped && <SkippedCell skipped={row.skipped} />}
                         <FunnelCell rate={SENT_SHARE} count={row.sent} />
                         <FunnelCell rate={share(row.delivered, row.sent)} count={row.delivered} />
                         {isTeamPost(row) ? (

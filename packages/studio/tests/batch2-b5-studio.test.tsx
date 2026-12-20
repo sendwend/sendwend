@@ -130,13 +130,15 @@ describe('B5a & B5d-1: Studio fixes', () => {
       // 2025-10-05 00:00 local is 2025-10-04T14:00:00.000Z (+10)
       // 2025-10-06 00:00 local is 2025-10-05T13:00:00.000Z (+11) — 23-hour day!
       await stats.messages?.('w1', { from: '2025-10-05', to: '2025-10-05' });
-      expect(queries).toHaveLength(1);
-      const msgQuery = queries[0];
-      expect(msgQuery?.text).not.toMatch(/\bbetween\b/i);
-      expect(msgQuery?.text).toContain('m.sent_at >=');
-      expect(msgQuery?.text).toContain('m.sent_at <');
-      expect(msgQuery?.params).toContain('2025-10-04T14:00:00.000Z');
-      expect(msgQuery?.params).toContain('2025-10-05T13:00:00.000Z');
+      // The copies per channel, and the skips per send site: both over the same range
+      expect(queries).toHaveLength(2);
+      for (const msgQuery of queries) {
+        expect(msgQuery.text).not.toMatch(/\bbetween\b/i);
+        expect(msgQuery.text).toContain('m.sent_at >=');
+        expect(msgQuery.text).toContain('m.sent_at <');
+        expect(msgQuery.params).toContain('2025-10-04T14:00:00.000Z');
+        expect(msgQuery.params).toContain('2025-10-05T13:00:00.000Z');
+      }
 
       // reports() and segments() bound their 14-day trend queries instead of full-table scanning
       queries.length = 0;

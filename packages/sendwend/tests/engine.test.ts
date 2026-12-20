@@ -288,6 +288,20 @@ describe('email opt-outs are per topic', () => {
     ]);
   });
 
+  test("a skipped email is reported to the observer as opted out, under the step's key", async () => {
+    const { ctx, facts, sent } = makeContext();
+    facts.props = { email: 'ada@acme.test' };
+    facts.suppressed.add('email:promotions');
+    const skipped: [string, string, string, string | null | undefined][] = [];
+    ctx.observer = {
+      messageSkipped: async (m, reason) =>
+        void skipped.push([m.idempotencyKey, m.template, reason, m.topic]),
+    };
+    await runJourney(ir, ctx);
+    expect(sent.map((m) => m.template)).toEqual(['digest', 'receipt']);
+    expect(skipped).toEqual([[`inst_1:${ir.flow[0]?.id}`, 'offer', 'opted_out', 'promotions']]);
+  });
+
   test('an opt-out of all email skips every topic, never a transactional email', async () => {
     const { ctx, facts, sent } = makeContext();
     facts.props = { email: 'ada@acme.test' };
@@ -1551,6 +1565,80 @@ describe('push goes to devices', () => {
       .toIR();
     expect(await runJourney(ir, ctx)).toEqual({ status: 'completed' });
     expect(sent).toEqual([]);
+  });
+
+  test('a push skipped for want of a device is reported once, with no device or recipient', async () => {
+    const { ctx, sent } = makeContext();
+    const skipped: { message: OutboundMessage; reason: string }[] = [];
+    ctx.observer = {
+      messageSkipped: async (message, reason) => void skipped.push({ message, reason }),
+    };
+    const ir = workflow({
+      id: 'push_none',
+      reentry: { mode: 'never' },
+      trigger: trigger.event(e.login),
+    })
+      .push(ping, { name: u.email })
+      .toIR();
+    await runJourney(ir, ctx);
+    expect(sent).toEqual([]);
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]?.reason).toBe('no_device');
+    expect(skipped[0]?.message).toMatchObject({
+      workflow: 'push_none',
+      channel: 'push',
+      template: 'ping',
+      subject: 'u_1',
+      idempotencyKey: `inst_1:${ir.flow[0]?.id}`,
+    });
+    expect(skipped[0]?.message.device).toBeUndefined();
+    expect(skipped[0]?.message.recipient).toBeUndefined();
+  });
+
+  test('an opted-out push is reported as opted out, not as missing a device', async () => {
+    const { ctx, facts, sent } = makeContext();
+    facts.devices = [phone];
+    facts.suppressed.add('push');
+    const promo = pushTemplate({
+      id: 'promo_push',
+      topic: 'promotions',
+      title: 'Promo',
+      props: z.strictObject({}),
+      preview: {},
+      content: () => ({ title: 'Promo', body: '25% off' }),
+    });
+    const reasons: string[] = [];
+    ctx.observer = { messageSkipped: async (_m, reason) => void reasons.push(reason) };
+    const ir = workflow({
+      id: 'push_out',
+      reentry: { mode: 'never' },
+      trigger: trigger.event(e.login),
+    })
+      .push(promo)
+      .toIR();
+    await runJourney(ir, ctx);
+    expect(sent).toEqual([]);
+    expect(reasons).toEqual(['opted_out']);
+  });
+
+  test('a failing skip report is logged, and the journey goes on', async () => {
+    const { ctx } = makeContext();
+    ctx.observer = {
+      messageSkipped: async () => {
+        throw new Error('db down');
+      },
+    };
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ir = workflow({
+      id: 'push_none',
+      reentry: { mode: 'never' },
+      trigger: trigger.event(e.login),
+    })
+      .push(ping, { name: u.email })
+      .toIR();
+    expect(await runJourney(ir, ctx)).toEqual({ status: 'completed' });
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 
   test("reachable('push') asks the device directory and wakes on device changes", async () => {

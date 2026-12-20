@@ -198,6 +198,12 @@ export interface MessageTracking {
  * delivering — a dead push token, which is not retried. A transient failure throws instead, and
  * the step retries.
  */
+/**
+ * Why a message step sent nothing to a user it reached: they have no device for a push
+ * (`no_device`), or opted out of its topic or channel (`opted_out`).
+ */
+export type SkipReason = 'no_device' | 'opted_out';
+
 export type SendResult =
   | { delivered: true; providerMessageId?: string | undefined }
   | { delivered: false; reason: string };
@@ -259,6 +265,13 @@ export interface JourneyObserver {
   messageReleased?(message: OutboundMessage): Promise<void>;
   /** The transport took the copy (`delivered: true`), or settled it undelivered; a thrown send is not reported. */
   messageSent?(message: OutboundMessage, result: SendResult): Promise<void>;
+  /**
+   * The step reached a user and sent them nothing (see `SkipReason`): no copy went to the
+   * transport. A push skipped for want of a device carries no `device` or `recipient`, and the
+   * idempotency key of the step (`${instanceId}:${nodeId}`), not of a copy. Reported inside the
+   * step, so a retried step may report it again.
+   */
+  messageSkipped?(message: OutboundMessage, reason: SkipReason): Promise<void>;
   /** The instance ended: its outcome (`goal` is a conversion), or `failed` when an error ended it. */
   finished?(event: {
     workflow: string;

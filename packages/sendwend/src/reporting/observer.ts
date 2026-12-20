@@ -80,14 +80,38 @@ export function reportingObserver(
       await reporting.settleMessage(message.idempotencyKey, result, Date.now());
     },
 
+    async messageSkipped(message, reason) {
+      // A row like a copy's, settled undelivered at once under the reason: what the numbers count
+      // as reached and skipped, and the person's timeline shows. Never claimed, never sent
+      const at = Date.now();
+      await reporting.recordMessage({
+        idempotencyKey: message.idempotencyKey,
+        workflow: message.workflow,
+        instanceId: message.instanceId,
+        nodeId: message.nodeId,
+        template: message.template,
+        channel: channelOf(message),
+        subject: message.subject,
+        topic:
+          message.channel === 'email' || message.channel === 'push'
+            ? (message.topic ?? null)
+            : null,
+        sentAt: at,
+      });
+      await reporting.settleMessage(message.idempotencyKey, { delivered: false, reason }, at);
+    },
+
     finished: (event) => reporting.instanceFinished(event),
   };
 }
 
-/** Where the copy lands — the Studio's metric channel: a push is reported per platform. */
+/**
+ * Where the copy lands — the Studio's metric channel: a push is reported per platform, and a push
+ * skipped for want of a device, which has none, as `push`.
+ */
 function channelOf(message: OutboundMessage): string {
   if (message.channel !== 'push') return message.channel;
-  return `push_${message.device?.platform ?? 'unknown'}`;
+  return message.device === undefined ? 'push' : `push_${message.device.platform}`;
 }
 
 /**
@@ -131,6 +155,10 @@ export function composeObservers(base: JourneyObserver, extra: JourneyObserver):
       // and unsettled, which a replay reads as possibly delivered
       await base.messageSent?.(message, result);
       await extra.messageSent?.(message, result);
+    },
+    async messageSkipped(message, reason) {
+      await base.messageSkipped?.(message, reason);
+      await extra.messageSkipped?.(message, reason);
     },
     async finished(event) {
       await base.finished?.(event);

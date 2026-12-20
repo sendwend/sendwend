@@ -274,7 +274,8 @@ function describe(item: TimelineItem, t: TFunction): Described {
     case 'message':
       return {
         icon: Mail,
-        tone: item.reason === null ? 'neutral' : 'bad',
+        // A skip (no device, opted out) is not a failure: nothing was sent to fail
+        tone: item.reason === null || item.status === 'skipped' ? 'neutral' : 'bad',
         verb: item.channel === 'email' ? t('timeline.verbs.email') : item.channel.replace('_', ' '),
         subject: item.template,
         rows: [
