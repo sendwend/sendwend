@@ -233,8 +233,8 @@ It is a real message, so everyone in the channel sees it.
   above the cards; a missing record, or a key that cannot read the suppression
   list, is a strip across the very top of Home, counted on the button, until
   it is fixed. The DNS is looked up by the dev server; it needs no
-  stats source. Sendwend never hears bounces or complaints, so with
-  `postgresStats` the studio reads them from the provider's suppression list,
+  stats source. With `postgresStats`, the studio reads bounces and
+  complaints from the provider's suppression list,
   with the key the test send uses (`RESEND_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` +
   `CLOUDFLARE_API_TOKEN`, or the AWS variables; `SENDWEND_FEEDBACK_PROVIDER`
   picks one, `off` turns it off). The key has to be allowed to read the list:

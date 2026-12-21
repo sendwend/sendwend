@@ -427,10 +427,10 @@ export interface PerformanceReport {
 
 /**
  * How email is landing, over a whole range or in one day of it. Sending, delivery and opt-outs are
- * Sendwend's own facts. Bounces and complaints are what the mailbox providers answered later, and
- * Sendwend never hears them: the studio reads them from the provider's suppression list (Resend,
- * Cloudflare Email Service, SES), where every address that bounced hard or complained lands. They
- * are null where nobody reported them, which is not a zero.
+ * Sendwend's own facts. Bounces and complaints are what the mailbox providers answered later: the
+ * studio reads them from the provider's suppression list (Resend, Cloudflare Email Service, SES),
+ * where every address that bounced hard or complained lands, whether or not the project takes the
+ * provider's reports. They are null where nobody reported them, which is not a zero.
  */
 export interface DeliverabilityTotals {
   /** Emails handed to the transport. */
@@ -450,6 +450,12 @@ export interface DeliverabilityTotals {
    * the addresses on the provider's suppression list where it is read. A stock, not a flow.
    */
   suppressed: number;
+  /**
+   * Of `suppressed`, the people opted out because an address of theirs bounced (the provider's
+   * report, where the project takes them). Their addresses are on the provider's list too, so
+   * reading it does not count them again.
+   */
+  suppressedBounced?: number;
 }
 
 /** Where a report's bounces and complaints came from, and why they may be missing. */

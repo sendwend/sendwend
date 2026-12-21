@@ -836,7 +836,9 @@ function performanceFor(range: Pick<StatsRange, 'from' | 'to'>): PerformanceRepo
  * thousand complain, and once in a while a stale list goes out and the hard bounces jump.
  */
 /** The demo knows every count: none of them is unreported. */
-type DemoDay = { [K in Exclude<keyof DeliverabilityTotals, 'suppressed'>]: number };
+type DemoDay = {
+  [K in Exclude<keyof DeliverabilityTotals, 'suppressed' | 'suppressedBounced'>]: number;
+};
 
 function deliverabilityDay(date: string): DemoDay {
   const sent = Math.round(performanceDay(date).messages * 0.68);
@@ -874,8 +876,7 @@ function deliverabilityFor(range: Pick<StatsRange, 'from' | 'to'>): Deliverabili
     suppressed += newlySuppressed(day);
     return Object.assign(day, { date, suppressed });
   });
-  const sum = (key: Exclude<keyof DeliverabilityTotals, 'suppressed'>) =>
-    days.reduce((total, day) => total + day[key], 0);
+  const sum = (key: keyof DemoDay) => days.reduce((total, day) => total + day[key], 0);
   return {
     totals: {
       sent: sum('sent'),

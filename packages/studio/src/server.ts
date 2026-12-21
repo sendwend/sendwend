@@ -428,6 +428,9 @@ export function studioRequestRejection(req: Pick<IncomingMessage, 'headers'>): s
   return undefined;
 }
 
+/** How long a domain's DNS answer is reused. */
+const DOMAIN_AUTH_TTL_MS = 5 * 60_000;
+
 /**
  * The studio's dev-server API — read-only. The studio views source and never
  * writes it: edits happen in the editor, and Vite's watcher and HMR bring them
@@ -437,9 +440,6 @@ export function studioRequestRejection(req: Pick<IncomingMessage, 'headers'>): s
  * write routes earlier versions served (`/__studio/envelope`,
  * `/__studio/addresses`, POST `/__studio/node`) are gone rather than hidden.
  */
-/** How long a domain's DNS answer is reused. */
-const DOMAIN_AUTH_TTL_MS = 5 * 60_000;
-
 export function studioApiPlugin(cwd: string): Plugin {
   const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
     res.statusCode = status;

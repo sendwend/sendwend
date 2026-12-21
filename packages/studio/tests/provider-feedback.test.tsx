@@ -90,6 +90,24 @@ describe('withFeedback', () => {
     ]);
   });
 
+  test('someone opted out by a bounce report is on the provider’s list too, and counts once', () => {
+    const base = report();
+    const filled = withFeedback(
+      { totals: { ...base.totals, suppressedBounced: 1 }, days: base.days },
+      {
+        entries: [
+          { at: '2026-12-01T08:00:00Z', reason: 'hard_bounce' },
+          { at: '2026-12-02T08:00:00Z', reason: 'hard_bounce' },
+        ],
+        truncated: false,
+        softBounces: false,
+      },
+      'resend',
+      (iso) => iso.slice(0, 10)
+    );
+    expect(filled.totals.suppressed).toBe(10 + 2 - 1);
+  });
+
   test('soft bounces stay unknown where the provider does not list them', () => {
     const filled = withFeedback(
       report(),

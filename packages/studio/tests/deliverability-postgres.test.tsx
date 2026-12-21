@@ -31,6 +31,8 @@ const COPIES: [string, string, string, boolean, boolean, string | null][] = [
   // Not email
   ['e', 'push_ios', DAY1, true, false, null],
   ['f', 'email', DAY2, true, false, null],
+  // Taken by the provider, then reported as bounced
+  ['h', 'email', DAY2, true, false, 'bounced'],
 ];
 
 let db: PgliteStats;
@@ -60,6 +62,7 @@ beforeAll(async () => {
   for (const [subject, topic, ts] of [
     ['old', null, '2026-01-01T00:00:00.000Z'],
     ['b', null, DAY2],
+    ['h', null, DAY2],
     ['g', 'offers', DAY2],
   ] as const) {
     await db.pg.query(
@@ -82,13 +85,15 @@ describe('postgresStats: deliverability', () => {
   test('email only, skips left out, counted on the day it was sent', async () => {
     const report = await stats.deliverability?.({ from: '2026-12-01', to: '2026-12-03' });
     expect(report?.totals).toEqual({
-      sent: 4,
-      delivered: 3,
+      sent: 5,
+      delivered: 4,
       unsubscribed: 1,
       bouncedHard: null,
       bouncedSoft: null,
       complained: null,
-      suppressed: 2,
+      suppressed: 3,
+      // The provider's list has h's address too
+      suppressedBounced: 1,
     });
     expect(
       report?.days.map(({ date, sent, delivered, suppressed }) => [
@@ -99,8 +104,8 @@ describe('postgresStats: deliverability', () => {
       ])
     ).toEqual([
       ['2026-12-01', 3, 2, 1],
-      ['2026-12-02', 1, 1, 2],
-      ['2026-12-03', 0, 0, 2],
+      ['2026-12-02', 2, 2, 3],
+      ['2026-12-03', 0, 0, 3],
     ]);
   });
 });

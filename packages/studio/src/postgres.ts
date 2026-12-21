@@ -822,7 +822,11 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       const day = (column: string) => sql`to_char(${local(column)}, 'YYYY-MM-DD')`;
       // Opt-outs of all email (no topic) are the engine's own suppression list. A resubscribe
       // deletes the row, so the past is counted from who is opted out now
-      const optOut = sql`channel = 'email' and topic is null`;
+      const optOut = sql`s.channel = 'email' and s.topic is null`;
+      // Opted out by a bounce report: the provider's list has the address as well
+      const counts = sql`count(*)::int as count, count(*) filter (where exists (
+        select 1 from ${t('message')} m where m.subject_id = s.subject_id
+          and m.channel = 'email' and m.undelivered_reason = 'bounced'))::int as bounced`;
       const [messages, before, added, calendar] = await Promise.all([
         sql<{ day: string | null; sent: number; delivered: number; unsubscribed: number }[]>`
           select day, count(*)::int as sent,
@@ -835,16 +839,17 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
             where id >= ${idFrom}::uuid and id < ${idTo}::uuid and channel = 'email'
               and ${notSkipped()}
           ) m group by grouping sets ((day), ())`,
-        sql<{ count: number }[]>`
-          select count(*)::int as count from ${t('suppression')} where ${optOut} and ts < ${from}`,
-        sql<{ day: string; count: number }[]>`
-          select ${day('ts')} as day, count(*)::int as count from ${t('suppression')}
-          where ${optOut} and ts >= ${from} and ts < ${to} group by 1`,
+        sql<{ count: number; bounced: number }[]>`
+          select ${counts} from ${t('suppression')} s where ${optOut} and s.ts < ${from}`,
+        sql<{ day: string; count: number; bounced: number }[]>`
+          select ${day('s.ts')} as day, ${counts} from ${t('suppression')} s
+          where ${optOut} and s.ts >= ${from} and s.ts < ${to} group by 1`,
         sql<{ day: string }[]>`
           select to_char(d, 'YYYY-MM-DD') as day
           from generate_series(${range.from}::date, ${range.to}::date, '1 day'::interval) d`,
       ]);
       let suppressed = before.at(0)?.count ?? 0;
+      let suppressedBounced = before.at(0)?.bounced ?? 0;
       const read = (key: string | null) => {
         const row = messages.find((entry) => entry.day === key);
         return {
@@ -857,10 +862,12 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         };
       };
       const days = calendar.map(({ day: date }) => {
-        suppressed += added.find((row) => row.day === date)?.count ?? 0;
-        return Object.assign(read(date), { suppressed, date });
+        const row = added.find((entry) => entry.day === date);
+        suppressed += row?.count ?? 0;
+        suppressedBounced += row?.bounced ?? 0;
+        return Object.assign(read(date), { suppressed, suppressedBounced, date });
       });
-      return { totals: Object.assign(read(null), { suppressed }), days };
+      return { totals: Object.assign(read(null), { suppressed, suppressedBounced }), days };
     },
 
     async nodeStats(workflow) {

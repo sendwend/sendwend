@@ -3,9 +3,8 @@ import type { DeliverabilityFeedback, DeliverabilityReport } from '../config';
 import type { Env } from './test-send-request';
 
 /**
- * Bounces and complaints, read from the email provider. Sendwend hears only whether the provider
- * took a message; what the receiving servers answered later reaches the provider alone, which
- * puts every address that bounced for good or complained on its suppression list and refuses to
+ * Bounces and complaints, read from the email provider. What the receiving servers answered after
+ * the provider took a message reaches the provider, which puts every address that bounced for good or complained on its suppression list and refuses to
  * send there again. That list is what is read here — no webhook, no table: Resend's
  * `GET /suppressions`, Cloudflare Email Service's `GET /accounts/{id}/email/sending/suppressions`
  * and SES's `ListSuppressedDestinations`, with the keys the project already sends with (where
@@ -263,8 +262,11 @@ export function withFeedback(
     added.set(day, counts);
   }
   /* Soft bounces leave the list again (Cloudflare keeps them a day), so they are no stock. */
-  const lasting = (day: string) =>
-    list.entries.filter((entry) => entry.reason !== 'soft_bounce' && dayOf(entry.at) <= day).length;
+  const lasting = (end: string) => {
+    let total = 0;
+    for (const [day, counts] of added) if (day <= end) total += counts.hard + counts.complaint;
+    return total;
+  };
   const fill = <T extends DeliverabilityReport['totals']>(
     row: T,
     days: string[],
@@ -277,7 +279,7 @@ export function withFeedback(
       bouncedHard: row.bouncedHard ?? sum('hard'),
       bouncedSoft: row.bouncedSoft ?? (list.softBounces ? sum('soft') : null),
       complained: row.complained ?? sum('complaint'),
-      suppressed: row.suppressed + lasting(end),
+      suppressed: row.suppressed + Math.max(0, lasting(end) - (row.suppressedBounced ?? 0)),
     };
   };
   const dates = report.days.map((day) => day.date);
