@@ -228,8 +228,10 @@ It is a real message, so everyone in the channel sees it.
   suppression list, a sender standing against the providers' published limits
   (SES reviews an account from 5% hard bounces; Gmail's complaint limit is
   0.3%), and the SPF, DKIM and DMARC records of every domain the email
-  templates send from. Alerts sit above the cards when a rate passes its mark
-  or a record is missing. The DNS is looked up by the dev server; it needs no
+  templates send from. The standing is a badge at the section's top right that
+  opens the numbers and records behind it. A rate past its mark is an alert
+  above the cards; a missing record, or a key that cannot read the suppression
+  list, is a banner at the top of Home until it is fixed. The DNS is looked up by the dev server; it needs no
   stats source. Sendwend never hears bounces or complaints, so with
   `postgresStats` the studio reads them from the provider's suppression list,
   with the key the test send uses (`RESEND_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` +
@@ -237,7 +239,7 @@ It is a real message, so everyone in the channel sees it.
   picks one, `off` turns it off). The key has to be allowed to read the list:
   a Resend key with full access, a Cloudflare token with Email Sending Read or
   Write, AWS credentials with `ses:ListSuppressedDestinations`. One that is
-  not gets a hint saying what to change. The list is the provider account's,
+  not gets a banner saying what to change. The list is the provider account's,
   so mail sent without Sendwend counts too, and each address is counted on the
   day it was added.
 - **Templates** (`/templates`, `/templates/$key`) — every email and push

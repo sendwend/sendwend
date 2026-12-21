@@ -1,8 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { EmailTemplate } from 'sendwend';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { Deliverability, domainOf, senderDomains, standing } from '../src/app/deliverability';
+import {
+  Deliverability,
+  DeliverabilityBanner,
+  domainOf,
+  senderDomains,
+  standing,
+} from '../src/app/deliverability';
 import type { DeliverabilityReport, DeliverabilityTotals, DomainAuth } from '../src/config';
 
 afterEach(() => {
@@ -39,15 +45,16 @@ const emails = {
   welcome: { from: { email: 'hello@acme.io', name: 'Acme' } },
 } as unknown as Record<string, EmailTemplate>;
 
-function mount(source: (() => DeliverabilityReport) | undefined) {
+function mount(source: (() => DeliverabilityReport) | undefined, dns: DomainAuth = auth) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => new Response(JSON.stringify(auth), { status: 200 }))
+    vi.fn(async () => new Response(JSON.stringify(dns), { status: 200 }))
   );
   return render(
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
+      <DeliverabilityBanner source={source} emails={emails} />
       <Deliverability source={source} emails={emails} />
     </QueryClientProvider>
   );
@@ -77,7 +84,7 @@ test('sending domains come from every template’s from, once each', () => {
 });
 
 describe('Deliverability', () => {
-  test('a rate past its limit and a missing DMARC are alerts above the cards', async () => {
+  test('a rate past its limit and a missing DMARC are alerts', async () => {
     mount(() => reportOf(totals({ complained: 40 })));
     expect(await screen.findByText(/Spam complaints are at 0\.40%, past 0\.3%/)).toBeTruthy();
     expect(await screen.findByText(/acme\.io DMARC: No record/)).toBeTruthy();
@@ -91,12 +98,46 @@ describe('Deliverability', () => {
       })
     );
     expect(await screen.findByText(/Your Resend key can only send/)).toBeTruthy();
-    // The two rate cards, and the standing they would decide
-    expect(screen.getAllByText('Not reported by your email provider')).toHaveLength(3);
+    expect(screen.getAllByText('Not reported by your email provider')).toHaveLength(2);
+    // Said once, in the banner
+    expect(screen.getAllByText(/Your Resend key can only send/)).toHaveLength(1);
+  });
+
+  test('set up and healthy, it is a badge that opens the details', async () => {
+    mount(() => reportOf(totals()), {
+      ...auth,
+      dkim: { status: 'unknown', reason: 'noSelector' },
+      dmarc: { status: 'pass', record: 'v=DMARC1; p=reject;' },
+    });
+    await screen.findByText('Good');
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText('acme.io')).toBeNull();
+    expect(screen.queryByText(/SES reviews an account/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /Sender reputation/ }));
+    expect(await screen.findByText(/SES reviews an account/)).toBeTruthy();
+    expect(await screen.findByText('v=DMARC1; p=reject;')).toBeTruthy();
+    // Not found is no failure: no banner for it
+    expect(screen.getByText('No key under the usual selectors')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  test('a provider that did not answer is said in the section, not in the banner', async () => {
+    mount(
+      () =>
+        reportOf(totals({ bouncedHard: null, complained: null }), {
+          feedback: { provider: 'resend', status: 'failed', message: 'timeout' },
+        }),
+      { ...auth, dmarc: { status: 'pass', record: 'v=DMARC1; p=reject;' } }
+    );
+    expect(await screen.findByText(/Resend did not answer/)).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   test('without a stats source the DNS checks still stand', async () => {
     mount(undefined);
+    expect(await screen.findByText(/acme\.io DMARC: No record/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Sending domains' }));
     expect(await screen.findByText('acme.io')).toBeTruthy();
     expect(await screen.findByText('selector resend')).toBeTruthy();
   });

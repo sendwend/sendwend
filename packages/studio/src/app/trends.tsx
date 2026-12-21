@@ -48,11 +48,10 @@ interface Props<T, R extends Report<T>> {
   cards: readonly TrendCard<T>[];
   /** The grid's columns from `xl`. */
   columns?: 3 | 4;
-  /**
-   * A line between the heading and the cards, from the range's answer: undefined while it loads,
-   * so the line can hold its place.
-   */
+  /** What stands between the heading and the cards, from the range's answer; may be nothing. */
   summary?: (report: R | undefined) => ReactNode;
+  /** Beside the range picker, from the range's answer: undefined while it loads or if it failed. */
+  aside?: (report: R | undefined) => ReactNode;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -69,6 +68,7 @@ export function Trends<T extends object, R extends Report<T> = Report<T>>({
   cards,
   columns = 3,
   summary,
+  aside,
 }: Props<T, R>) {
   const { t, i18n } = useTranslation();
   const tabsId = useId();
@@ -134,28 +134,31 @@ export function Trends<T extends object, R extends Report<T> = Report<T>>({
 
   return (
     <section>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3 md:flex-nowrap">
         <div>
           <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
           {subtitle !== undefined && <p className="mt-1 text-sm text-secondary">{subtitle}</p>}
         </div>
-        <TabList
-          id={tabsId}
-          variant="segmented"
-          size="sm"
-          panel={false}
-          label={t('trends.range')}
-          items={RANGES.map((value) => ({
-            value,
-            label: t('trends.days', { count: Number(value) }),
-          }))}
-          value={days}
-          onChange={setDays}
-        />
+        <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:flex-nowrap">
+          {aside?.(report)}
+          <TabList
+            id={tabsId}
+            variant="segmented"
+            size="sm"
+            panel={false}
+            label={t('trends.range')}
+            items={RANGES.map((value) => ({
+              value,
+              label: t('trends.days', { count: Number(value) }),
+            }))}
+            value={days}
+            onChange={setDays}
+          />
+        </div>
       </div>
 
       {summary !== undefined && (status === 'ready' || status === 'pending') && (
-        <div className="mb-3">{summary(report)}</div>
+        <div className="mb-3 space-y-2 empty:hidden">{summary(report)}</div>
       )}
 
       {/* While the range loads, the cards stand empty (a dash, no line) in the space they will

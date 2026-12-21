@@ -1,9 +1,28 @@
-import { useQueries } from '@tanstack/react-query';
-import { CircleAlert, TriangleAlert } from 'lucide-react';
-import type { ReactNode } from 'react';
+import {
+  FloatingFocusManager,
+  FloatingPortal,
+  type ReferenceType,
+  autoUpdate,
+  flip,
+  offset,
+  shift,
+  size,
+  useClick,
+  useDismiss,
+  useFloating,
+  useInteractions,
+  useRole,
+} from '@floating-ui/react';
+import { useQueries, useQuery } from '@tanstack/react-query';
+import type { TFunction } from 'i18next';
+import { ChevronDown, CircleAlert, TriangleAlert } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EmailTemplate } from 'sendwend';
 import { Badge, type BadgeTone } from '../components/badge';
+import { Button } from '../components/button';
+import { superellipse } from '../components/corner-shape';
+import { lastDays } from '../components/date-range';
 import type {
   DeliverabilityReport,
   DeliverabilityTotals,
@@ -13,7 +32,7 @@ import type {
 } from '../config';
 import { cn } from '../utils/cn';
 import { studioGet } from './studio';
-import { Trends } from './trends';
+import { DEFAULT_RANGE, Trends } from './trends';
 
 /**
  * Null: nothing sent (or delivered) to measure against, or no count reported, neither of which is
@@ -102,7 +121,7 @@ const CHECK_TONE: Record<DomainCheck['status'], BadgeTone> = {
 function Alerts({ alerts }: { alerts: Alert[] }) {
   if (alerts.length === 0) return null;
   return (
-    <ul className="mb-3 space-y-2" aria-label="alerts">
+    <ul className="space-y-2">
       {alerts.map((alert) => {
         const Icon = alert.level === 'risk' ? CircleAlert : TriangleAlert;
         return (
@@ -131,46 +150,237 @@ const PROVIDER_NAME: Record<NonNullable<DeliverabilityReport['feedback']>['provi
 };
 
 /**
- * Where the bounces and complaints came from, or why there are none: no provider configured, or
- * a key that may send but not read the suppression list. A hint, not an error: the rest of the
- * section stands.
+ * Where the bounces and complaints came from, or why there are none: no provider configured, a
+ * key that may send but not read the suppression list, or a provider that did not answer.
  */
-function FeedbackNote({ report }: { report: DeliverabilityReport }) {
-  const { t } = useTranslation();
-  const { feedback } = report;
-  const unknown = report.totals.bouncedHard === null || report.totals.complained === null;
-  if (feedback === undefined && !unknown) return null;
-  const text =
-    feedback === undefined
+function feedbackText(report: DeliverabilityReport, t: TFunction): string | undefined {
+  const { feedback, totals } = report;
+  if (feedback === undefined) {
+    return totals.bouncedHard === null || totals.complained === null
       ? t('home.deliverability.feedback.none')
-      : feedback.status === 'ok'
-        ? t(
-            feedback.truncated === true
-              ? 'home.deliverability.feedback.truncated'
-              : 'home.deliverability.feedback.ok',
-            { provider: PROVIDER_NAME[feedback.provider] }
-          )
-        : t(`home.deliverability.feedback.${feedback.status}.${feedback.provider}`);
+      : undefined;
+  }
+  if (feedback.status !== 'ok') {
+    return t(`home.deliverability.feedback.${feedback.status}.${feedback.provider}`);
+  }
+  return t(
+    feedback.truncated === true
+      ? 'home.deliverability.feedback.truncated'
+      : 'home.deliverability.feedback.ok',
+    { provider: PROVIDER_NAME[feedback.provider] }
+  );
+}
+
+const CHECKS = ['spf', 'dkim', 'dmarc'] as const;
+
+/** The DNS of every domain the templates send from. The section and the banner share the lookups. */
+function useDomainAuth(emails: Record<string, EmailTemplate>) {
+  const domains = senderDomains(emails);
+  const queries = useQueries({
+    queries: domains.map((domain) => ({
+      queryKey: ['domain-auth', domain],
+      queryFn: () => studioGet<DomainAuth>('/__studio/domain-auth', { domain }),
+      staleTime: 5 * 60_000,
+    })),
+  });
+  return domains.map((domain, index) => ({ domain, query: queries[index] }));
+}
+
+type DomainRow = ReturnType<typeof useDomainAuth>[number];
+
+/**
+ * The top of Home while sending is not fully set up: a domain whose record is missing or broken,
+ * or a key that may not read the suppression list. Nothing once it is all in place. A DKIM key
+ * that was not found is no alert: it may sit under a selector nobody listed.
+ */
+export function DeliverabilityBanner({
+  source,
+  emails,
+}: {
+  source: StatsSource['deliverability'];
+  emails: Record<string, EmailTemplate>;
+}) {
+  const { t } = useTranslation();
+  const rows = useDomainAuth(emails);
+  /* The section's own first request, shared through the cache. */
+  const range = lastDays(Number(DEFAULT_RANGE));
+  const { data: report } = useQuery({
+    queryKey: ['deliverability', range.from, range.to],
+    queryFn: async () => (await source?.(range)) ?? null,
+    enabled: source !== undefined,
+  });
+
+  const alerts = rows.flatMap(({ query: { data } }) =>
+    data === undefined
+      ? []
+      : CHECKS.filter((check) => data[check].status === 'fail').map((check): Alert => ({
+          level: 'risk',
+          text: t(`home.deliverability.alerts.${check}`, {
+            domain: data.domain,
+            reason: t(`home.deliverability.reason.${data[check].reason ?? 'missing'}`),
+          }),
+        }))
+  );
+  if (report?.feedback?.status === 'forbidden') {
+    const text = feedbackText(report, t);
+    if (text !== undefined) alerts.push({ level: 'watch', text });
+  }
+  if (alerts.length === 0) return null;
   return (
-    <p
-      className={cn(
-        'mt-2 px-1 text-xs',
-        feedback?.status === 'forbidden' || feedback?.status === 'failed'
-          ? 'text-amber-700 dark:text-amber-300'
-          : 'text-secondary'
+    <div role="status" className="mb-4">
+      <Alerts alerts={alerts} />
+    </div>
+  );
+}
+
+function Check({ label, result }: { label: string; result: DomainCheck | undefined }) {
+  const { t } = useTranslation();
+  const detail =
+    result === undefined
+      ? ''
+      : result.status === 'pass' && result.selector !== undefined
+        ? t('home.deliverability.selector', { selector: result.selector })
+        : result.status !== 'pass' && result.reason !== undefined
+          ? t(`home.deliverability.reason.${result.reason}`)
+          : (result.record ?? '');
+  return (
+    <div className="grid grid-cols-[3.25rem_auto_minmax(0,1fr)] items-center gap-x-2 text-xs">
+      <dt className="text-secondary">{label}</dt>
+      <dd>
+        {result === undefined ? (
+          <Badge>{'—'}</Badge>
+        ) : (
+          <Badge tone={CHECK_TONE[result.status]}>
+            {t(`home.deliverability.check.${result.status}`)}
+          </Badge>
+        )}
+      </dd>
+      <dd
+        className={cn(
+          'truncate text-secondary',
+          result?.status === 'pass' && result.selector === undefined && 'font-mono'
+        )}
+        title={result?.record ?? detail}
+      >
+        {detail}
+      </dd>
+    </div>
+  );
+}
+
+function Domains({ rows }: { rows: DomainRow[] }) {
+  const { t } = useTranslation();
+  return (
+    <div>
+      <h3 className="text-sm font-medium">{t('home.deliverability.domains')}</h3>
+      <ul className="mt-2 space-y-4">
+        {rows.map(({ domain, query: { data, isError } }) => (
+          <li key={domain}>
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="truncate text-sm">{domain}</span>
+              <span className="shrink-0 text-xs text-secondary">
+                {isError
+                  ? t('home.deliverability.lookupFailed')
+                  : data === undefined
+                    ? t('home.deliverability.lookingUp')
+                    : t('home.deliverability.checkedAt', {
+                        time: new Date(data.checkedAt).toLocaleTimeString(undefined, {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }),
+                      })}
+              </span>
+            </div>
+            <dl className="mt-2 space-y-1.5">
+              {CHECKS.map((check) => (
+                <Check key={check} label={check.toUpperCase()} result={data?.[check]} />
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** A button at the section's top right that opens what stands behind it. */
+function DetailsPopover({
+  label,
+  badge,
+  children,
+}: {
+  label: string;
+  badge?: ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const { refs, floatingStyles, context } = useFloating({
+    open,
+    onOpenChange: setOpen,
+    placement: 'bottom-end',
+    whileElementsMounted: autoUpdate,
+    middleware: [
+      offset(6),
+      flip({ padding: 8 }),
+      shift({ padding: 8 }),
+      size({
+        padding: 8,
+        apply: ({ availableHeight, elements }) => {
+          elements.floating.style.maxHeight = `${availableHeight}px`;
+        },
+      }),
+    ],
+  });
+  /* Taken out of `refs` here, as Menu does: they are callbacks, not refs read during render. */
+  const {
+    setFloating,
+    setReference,
+  }: {
+    setFloating: (this: void, node: HTMLElement | null) => void;
+    setReference: (this: void, node: ReferenceType | null) => void;
+  } = refs;
+  const { getReferenceProps, getFloatingProps } = useInteractions([
+    useClick(context),
+    useDismiss(context),
+    useRole(context, { role: 'dialog' }),
+  ]);
+  return (
+    <>
+      <Button
+        ref={setReference}
+        size="xs"
+        variant="outline"
+        className="h-8 gap-2 rounded-lg"
+        {...getReferenceProps()}
+      >
+        {label}
+        {badge}
+        <ChevronDown size={14} strokeWidth={2} className="text-secondary" aria-hidden />
+      </Button>
+      {open && (
+        <FloatingPortal>
+          <FloatingFocusManager context={context} modal={false} initialFocus={-1}>
+            <div
+              ref={setFloating}
+              style={{ ...floatingStyles, ...superellipse }}
+              className="z-50 flex w-104 max-w-[calc(100vw-16px)] flex-col gap-4 overflow-y-auto rounded-2xl border border-transparent bg-card p-4 shadow-lg ring-1 ring-edge outline-hidden"
+              aria-label={label}
+              {...getFloatingProps()}
+            >
+              {children}
+            </div>
+          </FloatingFocusManager>
+        </FloatingPortal>
       )}
-      title={feedback?.message}
-    >
-      {text}
-    </p>
+    </>
   );
 }
 
 /**
- * Home's Deliverability section: whether the mail lands. What needs acting on first (a rate past
- * a provider's limit, a domain missing a record), then the standing against those limits, the
- * rates behind it day by day, the suppression list they feed, and the DNS of every domain the
- * templates send from. The DNS half needs no stats source: the dev server looks it up.
+ * Home's Deliverability section: whether the mail lands. A rate past a provider's limit first,
+ * then the rates day by day and the suppression list they feed. The standing against the limits
+ * is a badge at the top right; the numbers behind it and the DNS of every sending domain open
+ * from there, since they stop mattering once set up. What is not set up is `DeliverabilityBanner`'s.
  */
 export function Deliverability({
   source,
@@ -181,32 +391,7 @@ export function Deliverability({
 }) {
   const { t } = useTranslation();
   const none = t('home.deliverability.nothingSent');
-  const domains = senderDomains(emails);
-
-  const dnsQueries = useQueries({
-    queries: domains.map((domain) => ({
-      queryKey: ['domain-auth', domain],
-      queryFn: () => studioGet<DomainAuth>('/__studio/domain-auth', { domain }),
-      staleTime: 5 * 60_000,
-    })),
-  });
-
-  const dnsAlerts: Alert[] = dnsQueries.flatMap(({ data }) => {
-    if (data === undefined) return [];
-    return (['spf', 'dkim', 'dmarc'] as const).flatMap((check): Alert[] =>
-      data[check].status === 'fail'
-        ? [
-            {
-              level: 'risk',
-              text: t(`home.deliverability.alerts.${check}`, {
-                domain: data.domain,
-                reason: t(`home.deliverability.reason.${data[check].reason ?? 'missing'}`),
-              }),
-            },
-          ]
-        : []
-    );
-  });
+  const rows = useDomainAuth(emails);
 
   const rateAlerts = (totals: DeliverabilityTotals): Alert[] => {
     const out: Alert[] = [];
@@ -237,115 +422,55 @@ export function Deliverability({
 
   const sorted = (alerts: Alert[]) => [...alerts].sort((a, b) => RANK[b.level] - RANK[a.level]);
 
-  const reputation = (totals: DeliverabilityTotals | undefined) => {
+  const details = (report: DeliverabilityReport | undefined) => {
+    const totals = report?.totals;
     const verdict = totals === undefined ? null : standing(totals);
     const hard = totals === undefined ? null : hardBounceRate(totals);
     const complaint = totals === undefined ? null : complaintRate(totals);
+    const badge = verdict !== null && (
+      <Badge tone={TONE[verdict]}>{t(`home.deliverability.standing.${verdict}`)}</Badge>
+    );
+    const from = report?.feedback?.status === 'ok' ? feedbackText(report, t) : undefined;
     return (
-      <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-card px-4 py-2.5 ring-1 ring-edge">
-        <span className="text-sm font-medium">{t('home.deliverability.reputation')}</span>
-        {verdict === null ? (
-          <span className="text-sm text-secondary">
+      <DetailsPopover label={t('home.deliverability.reputation')} badge={badge}>
+        <div>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-medium">{t('home.deliverability.reputation')}</h3>
+            {badge}
+          </div>
+          <p className="mt-1 text-xs text-secondary">
             {totals === undefined
               ? '—'
-              : totals.sent > 0
-                ? t('home.deliverability.notReported')
-                : none}
-          </span>
-        ) : (
-          <>
-            <Badge tone={TONE[verdict]}>{t(`home.deliverability.standing.${verdict}`)}</Badge>
-            <span className="text-sm text-secondary">
-              {t('home.deliverability.limits', {
-                bounce: hard === null ? '—' : fine(hard),
-                bounceLimit: limit(LIMITS.hardBounce.risk),
-                complaint: complaint === null ? '—' : fine(complaint),
-                complaintLimit: limit(LIMITS.complaint.risk),
-              })}
-            </span>
-          </>
-        )}
-      </div>
+              : verdict === null
+                ? totals.sent > 0
+                  ? t('home.deliverability.notReported')
+                  : none
+                : t('home.deliverability.limits', {
+                    bounce: hard === null ? '—' : fine(hard),
+                    bounceLimit: limit(LIMITS.hardBounce.risk),
+                    complaint: complaint === null ? '—' : fine(complaint),
+                    complaintLimit: limit(LIMITS.complaint.risk),
+                  })}
+          </p>
+          {from !== undefined && <p className="mt-1 text-xs text-secondary">{from}</p>}
+        </div>
+        {rows.length > 0 && <Domains rows={rows} />}
+      </DetailsPopover>
     );
   };
 
-  const check = (result: DomainCheck | undefined, label: string): ReactNode => (
-    <div className="min-w-0">
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-secondary">{label}</span>
-        {result === undefined ? (
-          <Badge>{'—'}</Badge>
-        ) : (
-          <Badge tone={CHECK_TONE[result.status]}>
-            {t(`home.deliverability.check.${result.status}`)}
-          </Badge>
-        )}
-      </div>
-      {result !== undefined && (
-        <p
-          className={cn(
-            'mt-1 truncate text-xs text-secondary',
-            result.status === 'pass' && result.selector === undefined && 'font-mono'
-          )}
-          title={result.record}
-        >
-          {result.status === 'pass' && result.selector !== undefined
-            ? t('home.deliverability.selector', { selector: result.selector })
-            : result.status !== 'pass' && result.reason !== undefined
-              ? t(`home.deliverability.reason.${result.reason}`)
-              : (result.record ?? '')}
-        </p>
-      )}
-    </div>
-  );
-
-  const domainsPanel =
-    domains.length === 0 ? null : (
-      <div className="mt-3">
-        <h3 className="mb-2 text-sm font-medium">{t('home.deliverability.domains')}</h3>
-        <ul className="space-y-2">
-          {domains.map((domain, index) => {
-            const query = dnsQueries[index];
-            const data = query.data;
-            return (
-              <li
-                key={domain}
-                className="grid gap-x-6 gap-y-3 rounded-2xl bg-card px-4 py-3 ring-1 ring-edge md:grid-cols-[minmax(0,1.2fr)_repeat(3,minmax(0,1fr))]"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-medium">{domain}</div>
-                  <div className="mt-1 text-xs text-secondary">
-                    {query.isError
-                      ? t('home.deliverability.lookupFailed')
-                      : data === undefined
-                        ? t('home.deliverability.lookingUp')
-                        : t('home.deliverability.checkedAt', {
-                            time: new Date(data.checkedAt).toLocaleTimeString(undefined, {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            }),
-                          })}
-                  </div>
-                </div>
-                {check(data?.spf, 'SPF')}
-                {check(data?.dkim, 'DKIM')}
-                {check(data?.dmarc, 'DMARC')}
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-    );
-
   if (source === undefined) {
     return (
-      <section>
-        <div className="mb-4">
+      <section className="flex flex-wrap items-end justify-between gap-3">
+        <div>
           <h2 className="text-lg font-semibold tracking-tight">{t('home.deliverability.title')}</h2>
           <p className="mt-1 text-sm text-secondary">{t('home.deliverability.subtitle')}</p>
         </div>
-        <Alerts alerts={dnsAlerts} />
-        {domainsPanel}
+        {rows.length > 0 && (
+          <DetailsPopover label={t('home.deliverability.domains')}>
+            <Domains rows={rows} />
+          </DetailsPopover>
+        )}
       </section>
     );
   }
@@ -358,18 +483,30 @@ export function Deliverability({
         queryKey={['deliverability']}
         source={source}
         columns={4}
-        summary={(report) => (
-          <>
-            <Alerts
-              alerts={sorted([
-                ...(report === undefined ? [] : rateAlerts(report.totals)),
-                ...dnsAlerts,
-              ])}
-            />
-            {reputation(report?.totals)}
-            {report !== undefined && <FeedbackNote report={report} />}
-          </>
-        )}
+        aside={details}
+        summary={(report) => {
+          if (report === undefined) return null;
+          /* A key without the permission is the banner's; one that works needs no word here. */
+          const status = report.feedback?.status;
+          const text =
+            status === undefined || status === 'failed' ? feedbackText(report, t) : undefined;
+          return (
+            <>
+              <Alerts alerts={sorted(rateAlerts(report.totals))} />
+              {text !== undefined && (
+                <p
+                  className={cn(
+                    'text-xs',
+                    status === 'failed' ? 'text-amber-700 dark:text-amber-300' : 'text-secondary'
+                  )}
+                  title={report.feedback?.message}
+                >
+                  {text}
+                </p>
+              )}
+            </>
+          );
+        }}
         cards={[
           {
             label: t('home.deliverability.bounceRate'),
@@ -405,7 +542,6 @@ export function Deliverability({
           },
         ]}
       />
-      {domainsPanel}
     </section>
   );
 }
