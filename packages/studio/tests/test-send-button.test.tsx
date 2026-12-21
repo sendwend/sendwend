@@ -116,6 +116,25 @@ describe('a Slack or Discord template', () => {
     await waitFor(() => expect(posts).toEqual([{ key: 'churn', props: { plan: 'free' } }]));
   });
 
+  test("asks for a webhook only to replace the template's own, and back", async () => {
+    status = { state: 'ready', variables: ['WEBHOOK_SLACK_CS'] };
+    const user = openOn(button);
+    await user.click(toggle());
+    await screen.findByText('WEBHOOK_SLACK_CS');
+    expect(screen.queryByLabelText('Slack webhook')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Use another webhook' }));
+    /* Left empty it does not fall back to the template's channel. */
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true);
+    expect(screen.queryByText('WEBHOOK_SLACK_CS')).toBeNull();
+    await user.type(screen.getByLabelText('Slack webhook'), 'https://hooks.slack.com/services/x');
+
+    await user.click(screen.getByRole('button', { name: 'Use the template’s own webhook' }));
+    expect(screen.queryByLabelText('Slack webhook')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts).toEqual([{ key: 'churn', props: { plan: 'free' } }]));
+  });
+
   test('without one, waits for a webhook, which is not stored', async () => {
     status = { state: 'missing', variables: ['WEBHOOK_SLACK_CS'] };
     const user = openOn(button);

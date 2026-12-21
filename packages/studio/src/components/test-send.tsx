@@ -19,7 +19,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { LoaderCircle, Send } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { StudioRequestError, studioGet, studioPost } from '../app/studio';
@@ -405,12 +405,51 @@ function EmailTest({ templateKey, props, blocked = false }: TestProps) {
   );
 }
 
+/** The other way to say where a test goes, under the one shown. */
+function TextButton(props: Omit<ComponentProps<'button'>, 'type' | 'className'>) {
+  return (
+    <button
+      type="button"
+      className="self-start rounded-sm text-xs text-secondary underline decoration-edge-strong underline-offset-4 outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 disabled:pointer-events-none disabled:opacity-50 dark:focus-visible:ring-white/30"
+      {...props}
+    />
+  );
+}
+
 /* ---------------------------- Slack and Discord ---------------------------- */
 
 const SERVICE = {
   slack: { name: 'Slack', example: 'https://hooks.slack.com/services/…' },
   discord: { name: 'Discord', example: 'https://discord.com/api/webhooks/…' },
 } as const;
+
+interface WebhookStatus {
+  state: 'ready' | 'missing' | 'invalid';
+  variables: string[];
+}
+
+/** Where the message goes: the webhook given above, or the template's own. */
+function WebhookNote({ own, given }: { own: WebhookStatus; given: boolean }) {
+  const { t } = useTranslation();
+  if (given) {
+    return (
+      <Note title={t('emails.testSend.toGiven')}>
+        <p className="mt-1">{t('emails.testSend.everyoneSees')}</p>
+        <p className="mt-1">{t('emails.testSend.notStored')}</p>
+      </Note>
+    );
+  }
+  return (
+    <Note title={t(`emails.testSend.own.${own.state}`)}>
+      {own.variables.length > 0 && <Names names={own.variables} />}
+      <p className="mt-1">
+        {t(
+          own.state === 'ready' ? 'emails.testSend.everyoneSees' : 'emails.testSend.noWebhookHint'
+        )}
+      </p>
+    </Note>
+  );
+}
 
 function WebhookTest({
   channel,
@@ -424,18 +463,13 @@ function WebhookTest({
   const [webhook, setWebhook] = useState('');
   const webhookId = useId();
   const given = webhook.trim();
+  /* Asked for in place of the template's own. */
+  const [replacing, setReplacing] = useState(false);
   const statusKey = ['test-send-status', channel, templateKey];
   const [open, setOpen] = useState(false);
   const status = useQuery({
     queryKey: statusKey,
-    queryFn: () =>
-      studioGet<{ state: 'ready' | 'missing' | 'invalid'; variables: string[] }>(
-        '/__studio/test-send',
-        {
-          channel,
-          key: templateKey,
-        }
-      ),
+    queryFn: () => studioGet<WebhookStatus>('/__studio/test-send', { channel, key: templateKey }),
     enabled: open,
     staleTime: 0,
     retry: false,
@@ -457,6 +491,9 @@ function WebhookTest({
     onSent: () => toast.success(t('emails.testSend.posted', { service: service.name })),
   });
   const own = status.data;
+  const ownReady = own?.state === 'ready';
+  /* A URL already typed stays in charge, also when the template's own turns up meanwhile. */
+  const asking = replacing || webhook !== '' || (own === undefined ? status.isError : !ownReady);
 
   return (
     <TestSendPopover
@@ -464,43 +501,40 @@ function WebhookTest({
       open={open}
       setOpen={setOpen}
       mutation={mutation}
-      ready={given !== '' || own?.state === 'ready'}
+      ready={asking ? given !== '' : ownReady}
       blocked={blocked}
     >
-      <Field
-        id={webhookId}
-        label={t(
-          own?.state === 'ready' ? 'emails.testSend.otherWebhook' : 'emails.testSend.webhook',
-          {
-            service: service.name,
-          }
-        )}
-      >
-        <Input
-          id={webhookId}
-          size="sm"
-          type="url"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={service.example}
-          value={webhook}
-          onChange={(event) => setWebhook(event.target.value)}
-        />
-      </Field>
+      {asking && (
+        <Field id={webhookId} label={t('emails.testSend.webhook', { service: service.name })}>
+          <Input
+            id={webhookId}
+            size="sm"
+            type="url"
+            autoFocus={replacing}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={service.example}
+            value={webhook}
+            onChange={(event) => setWebhook(event.target.value)}
+          />
+        </Field>
+      )}
       {own === undefined ? (
         <Loading error={status.error} />
       ) : (
-        <Note
-          title={t(given !== '' ? 'emails.testSend.toGiven' : `emails.testSend.own.${own.state}`)}
+        <WebhookNote own={own} given={asking && (ownReady || given !== '')} />
+      )}
+      {ownReady && (
+        <TextButton
+          disabled={mutation.isPending}
+          onClick={() => {
+            setReplacing(!asking);
+            setWebhook('');
+            mutation.reset();
+          }}
         >
-          {given === '' && own.variables.length > 0 && <Names names={own.variables} />}
-          <p className="mt-1">
-            {given !== '' || own.state === 'ready'
-              ? t('emails.testSend.everyoneSees')
-              : t('emails.testSend.noWebhookHint')}
-          </p>
-          {given !== '' && <p className="mt-1">{t('emails.testSend.notStored')}</p>}
-        </Note>
+          {t(asking ? 'emails.testSend.useOwn' : 'emails.testSend.useOther')}
+        </TextButton>
       )}
     </TestSendPopover>
   );
@@ -728,17 +762,15 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
         </Field>
       )}
       {platform !== 'web' && lookup === 'ready' && (
-        <button
-          type="button"
+        <TextButton
           disabled={mutation.isPending}
-          className="self-start rounded-sm text-xs text-secondary underline decoration-edge-strong underline-offset-4 outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
           onClick={() => {
             setByToken(!byToken);
             mutation.reset();
           }}
         >
           {t(byToken ? 'emails.testSend.usePerson' : 'emails.testSend.useToken')}
-        </button>
+        </TextButton>
       )}
       {platform !== 'web' && lookup !== undefined && lookup !== 'ready' && (
         <p className="text-xs wrap-anywhere text-muted">

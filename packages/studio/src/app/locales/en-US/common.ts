@@ -523,7 +523,8 @@ export default {
       postTitle: 'Post a test message to {{service}}',
       posted: 'Test message posted to {{service}}',
       webhook: '{{service}} webhook',
-      otherWebhook: 'Another {{service}} webhook (optional)',
+      useOther: 'Use another webhook',
+      useOwn: 'Use the template’s own webhook',
       own: {
         ready: 'Posts to this template’s own webhook',
         missing: 'This template’s webhook is not set',

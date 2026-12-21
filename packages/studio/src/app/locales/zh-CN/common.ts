@@ -504,7 +504,8 @@ export default {
       postTitle: '发送测试消息到 {{service}}',
       posted: '测试消息已发到 {{service}}',
       webhook: '{{service}} webhook',
-      otherWebhook: '其他 {{service}} webhook（可选）',
+      useOther: '换一个 webhook',
+      useOwn: '用模板自己的 webhook',
       own: {
         ready: '发到这个模板自己的 webhook',
         missing: '这个模板的 webhook 还没有设置',
