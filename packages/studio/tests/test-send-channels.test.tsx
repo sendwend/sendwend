@@ -84,15 +84,76 @@ function capture(answer: () => ReturnType<Sender['send']> = () => Promise.resolv
 describe('Slack and Discord', () => {
   test('the page learns which variable holds the webhook, never its URL', () => {
     const set = webhookStatus('slack', config, 'churn', { WEBHOOK_SLACK_CS: SLACK });
-    expect(set).toEqual({ ready: true, variables: ['WEBHOOK_SLACK_CS'] });
+    expect(set).toEqual({ state: 'ready', variables: ['WEBHOOK_SLACK_CS'] });
     expect(webhookStatus('slack', config, 'churn', {})).toEqual({
-      ready: false,
+      state: 'missing',
       variables: ['WEBHOOK_SLACK_CS'],
     });
     expect(webhookStatus('discord', config, 'joined', {})).toEqual({
-      ready: false,
+      state: 'missing',
       variables: ['WEBHOOK_DISCORD'],
     });
+  });
+
+  test('names the variable in use, and reads them as a test, not as production', () => {
+    const chosen = slackTemplate({
+      id: 'chosen',
+      title: 'Chosen',
+      props: z.strictObject({}),
+      preview: {},
+      webhook: (env: Record<string, string | undefined>) =>
+        env.ENVIRONMENT === 'development' ? (env.TEAM ?? env.TEST) : env.LIVE,
+      content: () => ({ text: 'Hi' }),
+    });
+    const project = defineConfig({ workflows: [], templates: { slack: { chosen } } });
+    const env = { TEST: SLACK, LIVE: `${SLACK}-live` };
+    expect(webhookStatus('slack', project, 'chosen', env)).toEqual({
+      state: 'ready',
+      variables: ['TEST'],
+    });
+  });
+
+  test('a webhook set to what is not a URL is said so, by name, never by its value', async () => {
+    const env = {
+      WEBHOOK_SLACK_CS: 'hooks.slack.com/services/T0/B0/secret',
+      WEBHOOK_DISCORD: 'secret',
+    };
+    for (const [channel, key, name] of [
+      ['slack', 'churn', 'WEBHOOK_SLACK_CS'],
+      /* This one's webhook() throws on it. */
+      ['discord', 'joined', 'WEBHOOK_DISCORD'],
+    ] as const) {
+      expect(webhookStatus(channel, config, key, env)).toEqual({
+        state: 'invalid',
+        variables: [name],
+      });
+      await expect(
+        sendTestWebhook({ channel, config, request: { key }, env })
+      ).rejects.toMatchObject({
+        status: 412,
+        message: `the template's webhook is not a valid URL: ${name}`,
+      });
+    }
+  });
+
+  test('says what Discord said to a message it refuses', async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(new Response('{"embeds":["0"]}', { status: 400 }));
+    try {
+      await expect(
+        sendTestWebhook({
+          channel: 'discord',
+          config,
+          request: { key: 'joined' },
+          env: { WEBHOOK_DISCORD: DISCORD },
+        })
+      ).rejects.toMatchObject({
+        status: 502,
+        message: 'not delivered: HTTP 400: {"embeds":["0"]}',
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   test('a pasted URL has to be a webhook of that service', () => {

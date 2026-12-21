@@ -107,7 +107,7 @@ describe('a Slack or Discord template', () => {
   const button = <TestSendButton channel="slack" templateKey="churn" props={{ plan: 'free' }} />;
 
   test("goes to the template's own webhook, named by its variable, and says who sees it", async () => {
-    status = { ready: true, variables: ['WEBHOOK_SLACK_CS'] };
+    status = { state: 'ready', variables: ['WEBHOOK_SLACK_CS'] };
     const user = openOn(button);
     await user.click(toggle());
     expect(await screen.findByText('WEBHOOK_SLACK_CS')).toBeDefined();
@@ -117,7 +117,7 @@ describe('a Slack or Discord template', () => {
   });
 
   test('without one, waits for a webhook, which is not stored', async () => {
-    status = { ready: false, variables: ['WEBHOOK_SLACK_CS'] };
+    status = { state: 'missing', variables: ['WEBHOOK_SLACK_CS'] };
     const user = openOn(button);
     await user.click(toggle());
     await screen.findByText('This template’s webhook is not set');

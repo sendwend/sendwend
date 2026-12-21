@@ -429,10 +429,13 @@ function WebhookTest({
   const status = useQuery({
     queryKey: statusKey,
     queryFn: () =>
-      studioGet<{ ready: boolean; variables: string[] }>('/__studio/test-send', {
-        channel,
-        key: templateKey,
-      }),
+      studioGet<{ state: 'ready' | 'missing' | 'invalid'; variables: string[] }>(
+        '/__studio/test-send',
+        {
+          channel,
+          key: templateKey,
+        }
+      ),
     enabled: open,
     staleTime: 0,
     retry: false,
@@ -461,14 +464,17 @@ function WebhookTest({
       open={open}
       setOpen={setOpen}
       mutation={mutation}
-      ready={given !== '' || own?.ready === true}
+      ready={given !== '' || own?.state === 'ready'}
       blocked={blocked}
     >
       <Field
         id={webhookId}
-        label={t(own?.ready === true ? 'emails.testSend.otherWebhook' : 'emails.testSend.webhook', {
-          service: service.name,
-        })}
+        label={t(
+          own?.state === 'ready' ? 'emails.testSend.otherWebhook' : 'emails.testSend.webhook',
+          {
+            service: service.name,
+          }
+        )}
       >
         <Input
           id={webhookId}
@@ -485,17 +491,11 @@ function WebhookTest({
         <Loading error={status.error} />
       ) : (
         <Note
-          title={t(
-            given !== ''
-              ? 'emails.testSend.toGiven'
-              : own.ready
-                ? 'emails.testSend.toOwn'
-                : 'emails.testSend.noWebhook'
-          )}
+          title={t(given !== '' ? 'emails.testSend.toGiven' : `emails.testSend.own.${own.state}`)}
         >
           {given === '' && own.variables.length > 0 && <Names names={own.variables} />}
           <p className="mt-1">
-            {given !== '' || own.ready
+            {given !== '' || own.state === 'ready'
               ? t('emails.testSend.everyoneSees')
               : t('emails.testSend.noWebhookHint')}
           </p>

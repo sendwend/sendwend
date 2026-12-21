@@ -505,11 +505,14 @@ export default {
       posted: '测试消息已发到 {{service}}',
       webhook: '{{service}} webhook',
       otherWebhook: '其他 {{service}} webhook（可选）',
-      toOwn: '发到这个模板自己的 webhook',
+      own: {
+        ready: '发到这个模板自己的 webhook',
+        missing: '这个模板的 webhook 还没有设置',
+        invalid: '这个模板的 webhook 不是有效的 URL',
+      },
       toGiven: '发到上面填写的 webhook',
       everyoneSees: '这是一条真实消息，频道里的所有人都会看到。',
       notStored: '这个 URL 只用于本次发送，不会保存。',
-      noWebhook: '这个模板的 webhook 还没有设置',
       noWebhookHint:
         '在上面粘贴一个 webhook，或添加到 workflow.config.ts 旁的 .env 或 .dev.vars；每次发送都会重新读取，无需重启。',
       pushTitle: '发送测试推送',

@@ -524,11 +524,14 @@ export default {
       posted: 'Test message posted to {{service}}',
       webhook: '{{service}} webhook',
       otherWebhook: 'Another {{service}} webhook (optional)',
-      toOwn: 'Posts to this template’s own webhook',
+      own: {
+        ready: 'Posts to this template’s own webhook',
+        missing: 'This template’s webhook is not set',
+        invalid: 'This template’s webhook is not a valid URL',
+      },
       toGiven: 'Posts to the webhook above',
       everyoneSees: 'It is a real message: everyone in that channel sees it.',
       notStored: 'The URL is used for this send and not stored.',
-      noWebhook: 'This template’s webhook is not set',
       noWebhookHint:
         'Paste a webhook above, or add it to .env or .dev.vars beside workflow.config.ts; it is read on every send, no restart needed.',
       pushTitle: 'Send a test push',
