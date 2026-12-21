@@ -294,7 +294,7 @@ function Check({ label, result }: { label: string; result: DomainCheck | undefin
           ? t(`home.deliverability.reason.${result.reason}`)
           : (result.record ?? '');
   return (
-    <div className="grid grid-cols-[3.25rem_auto_minmax(0,1fr)] items-center gap-x-2 text-xs">
+    <div className="grid grid-cols-[3.25rem_4.75rem_minmax(0,1fr)] items-baseline gap-x-2 text-xs">
       <dt className="text-secondary">{label}</dt>
       <dd>
         {result === undefined ? (
@@ -307,8 +307,8 @@ function Check({ label, result }: { label: string; result: DomainCheck | undefin
       </dd>
       <dd
         className={cn(
-          'truncate text-secondary',
-          result?.status === 'pass' && result.selector === undefined && 'font-mono'
+          'text-secondary',
+          result?.status === 'pass' && result.selector === undefined && 'truncate font-mono'
         )}
         title={result?.record ?? detail}
       >
@@ -321,13 +321,13 @@ function Check({ label, result }: { label: string; result: DomainCheck | undefin
 function Domains({ rows }: { rows: DomainRow[] }) {
   const { t } = useTranslation();
   return (
-    <div>
+    <div className="p-4">
       <h3 className="text-sm font-medium">{t('home.deliverability.domains')}</h3>
-      <ul className="mt-2 space-y-4">
+      <ul className="mt-3 space-y-4">
         {rows.map(({ domain, query: { data, isError } }) => (
           <li key={domain}>
             <div className="flex items-baseline justify-between gap-3">
-              <span className="truncate text-sm">{domain}</span>
+              <span className="truncate text-xs font-medium">{domain}</span>
               <span className="shrink-0 text-xs text-secondary">
                 {isError
                   ? t('home.deliverability.lookupFailed')
@@ -341,7 +341,7 @@ function Domains({ rows }: { rows: DomainRow[] }) {
                       })}
               </span>
             </div>
-            <dl className="mt-2 space-y-1.5">
+            <dl className="mt-2 space-y-2">
               {CHECKS.map((check) => (
                 <Check key={check} label={check.toUpperCase()} result={data?.[check]} />
               ))}
@@ -416,7 +416,7 @@ function DetailsPopover({
             <div
               ref={setFloating}
               style={{ ...floatingStyles, ...superellipse }}
-              className="z-50 flex w-104 max-w-[calc(100vw-16px)] flex-col gap-4 overflow-y-auto rounded-2xl border border-transparent bg-card p-4 shadow-lg ring-1 ring-edge outline-hidden"
+              className="z-50 flex w-112 max-w-[calc(100vw-16px)] flex-col divide-y divide-border overflow-y-auto rounded-2xl border border-transparent bg-card shadow-lg ring-1 ring-edge outline-hidden"
               aria-label={label}
               {...getFloatingProps()}
             >
@@ -429,7 +429,13 @@ function DetailsPopover({
   );
 }
 
-/** One rate against the limit a provider holds it to. */
+const BAR: Record<Standing, string> = {
+  good: 'bg-emerald-500',
+  watch: 'bg-amber-500',
+  risk: 'bg-red-500',
+};
+
+/** One rate against the limit a provider holds it to: the bar is full at the limit. */
 function Held({
   label,
   hint,
@@ -444,17 +450,27 @@ function Held({
   const { t } = useTranslation();
   const level = levelOf(value, mark);
   return (
-    <div className="flex items-center gap-2 text-xs">
-      <dt className="mr-auto">
-        {label}
-        <span className="block text-secondary">{hint}</span>
-      </dt>
-      <dd className="flex items-center gap-2">
-        <span className="font-medium tabular-nums">{value === null ? '—' : fine(value)}</span>
-        {level !== null && (
-          <Badge tone={TONE[level]}>{t(`home.deliverability.standing.${level}`)}</Badge>
+    <div className="text-xs">
+      <div className="flex items-baseline justify-between gap-3">
+        <dt className="min-w-0">
+          <span className="font-medium">{label}</span>{' '}
+          <span className="text-secondary">{hint}</span>
+        </dt>
+        <dd className="flex shrink-0 items-baseline gap-2">
+          <span className="font-medium tabular-nums">{value === null ? '—' : fine(value)}</span>
+          {level !== null && (
+            <Badge tone={TONE[level]}>{t(`home.deliverability.standing.${level}`)}</Badge>
+          )}
+        </dd>
+      </div>
+      <div aria-hidden className="mt-2 h-1 overflow-hidden rounded-full bg-selected">
+        {value !== null && level !== null && (
+          <div
+            className={cn('h-full rounded-full', BAR[level])}
+            style={{ width: `${Math.min(value / mark.risk, 1) * 100}%` }}
+          />
         )}
-      </dd>
+      </div>
     </div>
   );
 }
@@ -496,13 +512,17 @@ export function DeliverabilityStatus({
       open={open}
       setOpen={setOpen}
     >
-      <Alerts alerts={alerts} />
+      {alerts.length > 0 && (
+        <div className="p-4">
+          <Alerts alerts={alerts} />
+        </div>
+      )}
       {totals !== undefined && (
-        <div>
+        <div className="p-4">
           <div className="flex items-baseline justify-between gap-3">
             <h3 className="text-sm font-medium">{t('home.deliverability.reputation')}</h3>
             <span className="text-xs text-secondary">
-              {t('trends.days', { count: Number(DEFAULT_RANGE) })}
+              {t('home.deliverability.lastDays', { count: Number(DEFAULT_RANGE) })}
             </span>
           </div>
           {verdict === null ? (
@@ -512,7 +532,7 @@ export function DeliverabilityStatus({
                 : t('home.deliverability.nothingSent')}
             </p>
           ) : (
-            <dl className="mt-2 space-y-2">
+            <dl className="mt-3 space-y-4">
               <Held
                 label={t('home.deliverability.hardBounces')}
                 hint={t('home.deliverability.bounceLimit', {
@@ -531,7 +551,7 @@ export function DeliverabilityStatus({
               />
             </dl>
           )}
-          {from !== undefined && <p className="mt-2 text-xs text-secondary">{from}</p>}
+          {from !== undefined && <p className="mt-3 text-xs text-secondary">{from}</p>}
         </div>
       )}
       {rows.length > 0 && <Domains rows={rows} />}

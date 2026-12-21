@@ -53,6 +53,7 @@ export default {
         several: '{{count}} things left to set up for sending',
         open: 'View details',
       },
+      lastDays: 'Last {{count}} days',
       hardBounces: 'Hard bounces',
       bounceLimit: 'SES reviews an account from {{limit}}',
       complaints: 'Spam complaints',

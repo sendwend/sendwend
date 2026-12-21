@@ -52,6 +52,7 @@ export default {
         several: '发信还有 {{count}} 项没配置好',
         open: '查看详情',
       },
+      lastDays: '最近 {{count}} 天',
       hardBounces: '硬退信率',
       bounceLimit: 'SES 从 {{limit}} 起审查账户',
       complaints: '投诉率',
