@@ -64,7 +64,7 @@ export function demoMessages(
   const all = (): Copy[] => {
     if (built !== undefined) return built;
     const copies: Copy[] = [];
-    for (const person of people.slice(0, 160)) {
+    for (const person of people) {
       const items = timelineFor(person.id);
       for (const [index, item] of items.entries()) {
         if (item.kind !== 'message') continue;
