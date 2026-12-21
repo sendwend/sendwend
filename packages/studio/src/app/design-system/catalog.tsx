@@ -30,6 +30,7 @@ import type { ResolvedStudioConfig, SegmentReport, WorkflowReport } from '../../
 import { useTheme } from '../integrations/theme/root-provider';
 import { collectSegments } from '../routes/segments';
 import { TemplateCards, templateItems } from '../template-cards';
+import { Conditions } from './conditions';
 import { CopyDark } from './state';
 
 /*
@@ -645,6 +646,16 @@ export const ENTRIES: Entry[] = [
     usedIn: 'the Foundations drawer; to replace one-off toggles',
     frame: 'page',
     render: () => <SelectionControls />,
+  },
+  {
+    slug: 'conditions',
+    title: 'Conditions',
+    area: 'Data',
+    summary: 'A segment’s definition in words: a line to each condition, and all on one line.',
+    files: [`${C}/condition.tsx`],
+    usedIn: 'a segment’s page, the segment list',
+    frame: 'page',
+    render: () => <Conditions />,
   },
   {
     slug: 'overlays',

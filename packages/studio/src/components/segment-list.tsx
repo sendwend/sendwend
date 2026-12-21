@@ -1,14 +1,15 @@
-import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConditionIR } from 'sendwend';
 import type { SegmentReport } from '../config';
 import { cn } from '../utils/cn';
-import { conditionText } from '../utils/condition-text';
+import { displayName } from '../utils/label';
+import { ConditionLine } from './condition';
 import { Spark } from './spark';
 
 /**
- * Segments as one card of rows, after Sendwend's console:
- * the segment, the condition that defines it, its size and a 14-day trend.
+ * Segments on a card, as the People page lists people: a table from `md` up, a compact list on a
+ * phone. Each is its name over the condition that defines it, then who uses it, its size and a
+ * 14-day trend.
  *
  * Size is the column that matters. A segment's definition is code; what the editor cannot tell
  * you is whether the condition matches the population you meant, and that only shows up as a
@@ -19,7 +20,7 @@ export interface SegmentListItem {
   id: string;
   /** Human label from `segment({ id, name })`; the list shows it, else the key. */
   label?: string;
-  /** `segment({ description })`: shown as the row's tooltip. */
+  /** `segment({ description })`: the tooltip over its name and condition. */
   description?: string;
   /** Workflows that reference it, by id. */
   usedBy: string[];
@@ -30,11 +31,13 @@ export interface SegmentListItem {
 export interface SegmentListProps {
   items: SegmentListItem[];
   reports?: SegmentReport[];
+  /** What to call a segment a condition names, which `items` may not hold (a search narrows them). */
+  segmentName?: (id: string) => string;
   /** Open a segment's detail; the row is only clickable when this is provided. */
   onOpen?: (id: string) => void;
 }
 
-/** Bars per spark, as on the workflow cards. */
+/** Days per trend, as on the workflow cards. */
 const SPARK_DAYS = 14;
 
 const compact = (value: number) =>
@@ -42,62 +45,117 @@ const compact = (value: number) =>
     ? `${(value / 1000).toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}k`
     : `${value}`;
 
-export function SegmentList({ items, reports, onOpen }: SegmentListProps) {
+export function SegmentList({
+  items,
+  reports,
+  segmentName = (id) => displayName(items.find((item) => item.id === id)?.label, id),
+  onOpen,
+}: SegmentListProps) {
   const { t } = useTranslation();
   const byId = new Map((reports ?? []).map((report) => [report.id, report]));
 
+  const rows = items.map((item) => {
+    const report = byId.get(item.id);
+    return {
+      item,
+      open: onOpen === undefined ? undefined : () => onOpen(item.id),
+      size: report === undefined ? '—' : compact(report.size),
+      trend: (report?.series ?? []).slice(-SPARK_DAYS),
+      identity: (
+        <>
+          <span className="block font-medium wrap-anywhere">
+            {displayName(item.label, item.id)}
+          </span>
+          <span className="mt-0.5 block text-xs leading-5 text-secondary">
+            {item.definition === undefined ? (
+              <span className="text-amber-700 dark:text-amber-300">{t('segments.notDefined')}</span>
+            ) : (
+              <ConditionLine condition={item.definition} segmentName={segmentName} />
+            )}
+          </span>
+        </>
+      ),
+    };
+  });
+
   return (
-    <div className="min-w-0 rounded-2xl border border-transparent bg-card ring-1 ring-edge">
-      <ul className="divide-y">
-        {items.map((item) => {
-          const report = byId.get(item.id);
+    <div className="min-w-0 overflow-hidden rounded-2xl border border-transparent bg-card ring-1 ring-edge">
+      <table className="hidden w-full text-sm md:table">
+        <thead className="text-left text-xs text-secondary">
+          <tr className="border-b">
+            <th className="px-5 py-2 font-medium">{t('segments.columns.segment')}</th>
+            <th className="px-3 py-2 font-medium whitespace-nowrap">{t('segments.usedBy')}</th>
+            <th className="px-3 py-2 text-right font-medium whitespace-nowrap">
+              {t('segments.size')}
+            </th>
+            <th className="px-5 py-2 font-medium whitespace-nowrap">
+              {t('segments.columns.trend', { count: SPARK_DAYS })}
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {rows.map(({ item, open, size, trend, identity }) => (
+            <tr
+              key={item.id}
+              className={cn(open !== undefined && 'cursor-pointer hover:bg-hover')}
+              onClick={open}
+            >
+              <td className="w-full px-5 py-2.5" title={item.description}>
+                {open === undefined ? (
+                  identity
+                ) : (
+                  /* The row opens on a click anywhere; this button is the keyboard's way in. */
+                  <button
+                    type="button"
+                    className="block w-full min-w-0 rounded-sm text-left outline-none focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      open();
+                    }}
+                  >
+                    {identity}
+                  </button>
+                )}
+              </td>
+              <td
+                className="px-3 py-2.5 whitespace-nowrap text-secondary"
+                title={item.usedBy.length === 0 ? t('segments.unused') : item.usedBy.join(', ')}
+              >
+                {item.usedBy.length === 0
+                  ? '—'
+                  : t('segments.usedByCount', { count: item.usedBy.length })}
+              </td>
+              <td className="px-3 py-2.5 text-right font-medium tabular-nums">{size}</td>
+              <td className="px-5 py-2.5">
+                <Spark values={trend} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      {/* A phone has no room for columns: the same, with the size over its trend at the right. */}
+      <ul className="divide-y text-sm md:hidden">
+        {rows.map(({ item, open, size, trend, identity }) => {
           const row = (
             <>
-              {/* A phone reads it like a watchlist row; from `sm` the left wrapper turns into
-                  `contents`, so name, condition and size + trend become three columns. */}
-              <div className="min-w-0 flex-1 sm:contents">
-                <div className="truncate text-sm font-medium">
-                  {item.label !== undefined && item.label.trim() !== '' ? item.label : item.id}
-                </div>
-                <div className="mt-0.5 font-mono text-xs wrap-anywhere text-secondary sm:mt-0">
-                  {item.definition === undefined ? (
-                    <span className="font-sans text-amber-700 dark:text-amber-300">
-                      {t('segments.notDefined')}
-                    </span>
-                  ) : (
-                    <SoftBreaks text={conditionText(item.definition)} />
-                  )}
-                </div>
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
-                <span className="text-sm font-semibold tabular-nums sm:w-12 sm:text-right sm:font-normal">
-                  {report === undefined ? '—' : compact(report.size)}
-                </span>
-                <Spark values={(report?.series ?? []).slice(-SPARK_DAYS)} />
-              </div>
+              <span className="min-w-0 flex-1">{identity}</span>
+              <span className="flex shrink-0 flex-col items-end gap-1">
+                <span className="font-medium tabular-nums">{size}</span>
+                <Spark values={trend} />
+              </span>
             </>
           );
-          const layout =
-            'flex w-full items-center gap-4 px-4 py-3 text-left sm:grid sm:grid-cols-[11rem_minmax(0,1fr)_auto] sm:px-5';
-          const title =
-            item.usedBy.length === 0
-              ? t('segments.unused')
-              : `${t('segments.usedBy')}: ${item.usedBy.join(', ')}`;
+          const layout = 'flex w-full items-center gap-4 px-4 py-3 text-left';
           return (
             <li key={item.id}>
-              {onOpen === undefined ? (
-                <div className={layout} title={item.description ?? title}>
-                  {row}
-                </div>
+              {open === undefined ? (
+                <div className={layout}>{row}</div>
               ) : (
                 <button
                   type="button"
-                  onClick={() => onOpen(item.id)}
-                  title={item.description ?? title}
-                  className={cn(
-                    layout,
-                    'transition-colors hover:bg-hover focus:outline-none focus-visible:bg-hover'
-                  )}
+                  onClick={open}
+                  className={cn(layout, 'hover:bg-hover focus:outline-none focus-visible:bg-hover')}
                 >
                   {row}
                 </button>
@@ -108,18 +166,4 @@ export function SegmentList({ items, reports, onOpen }: SegmentListProps) {
       </ul>
     </div>
   );
-}
-
-/**
- * A condition with break opportunities after `(`, `_` and `,`, so a long one wraps at a natural
- * seam (`performed(integration_` / `connected)`) rather than mid-word.
- */
-function SoftBreaks({ text }: { text: string }) {
-  return text.split(/(?<=[(_,])/).map((part, index) => (
-    // oxlint-disable-next-line react/no-array-index-key -- the pieces are positional
-    <Fragment key={index}>
-      {index > 0 && <wbr />}
-      {part}
-    </Fragment>
-  ));
 }
