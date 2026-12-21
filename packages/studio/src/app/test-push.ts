@@ -15,7 +15,11 @@ export interface LocalPush {
   url?: string | undefined;
 }
 
+/** This browser cannot be pushed to here, for a reason the message gives. */
 export class PushUnavailableError extends Error {}
+
+/** The browser's push service was not reached: a subscription it could not make, or did not in time. */
+export class PushServiceError extends Error {}
 
 /** Ask to show notifications, and register the worker that shows them. */
 export async function registerPush(): Promise<ServiceWorkerRegistration> {
@@ -50,9 +54,12 @@ export async function subscribe(
   renew = false
 ): Promise<PushSubscription> {
   if (!('pushManager' in registration)) {
-    throw new PushUnavailableError('this browser has no push service');
+    throw new PushServiceError('this browser has no push service');
   }
   const key = bytesOf(publicKey);
+  if (key === undefined) {
+    throw new PushUnavailableError('VAPID_PUBLIC_KEY is not a VAPID public key');
+  }
   const current = await registration.pushManager.getSubscription();
   if (current !== null) {
     if (!renew && sameBytes(current.options.applicationServerKey, key)) return current;
@@ -61,23 +68,37 @@ export async function subscribe(
   }
   return within(
     TIMEOUT_MS,
-    registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+    registration.pushManager
+      .subscribe({ userVisibleOnly: true, applicationServerKey: key })
+      .catch((error: unknown) => {
+        /* AbortError is the service; anything else (a key that is not one) is the project's. */
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw new PushServiceError(error.message);
+        }
+        throw error;
+      })
   );
 }
 
 function within<T>(ms: number, work: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(
-      () => reject(new PushUnavailableError('the browser’s push service did not answer')),
+      () => reject(new PushServiceError('the browser’s push service did not answer')),
       ms
     );
     work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }
 
-function bytesOf(base64url: string): Uint8Array<ArrayBuffer> {
-  const text = atob(base64url.replaceAll('-', '+').replaceAll('_', '/'));
-  return Uint8Array.from(text, (character) => character.charCodeAt(0));
+/** An uncompressed P-256 point, or undefined when the text is not one. */
+function bytesOf(base64url: string): Uint8Array<ArrayBuffer> | undefined {
+  try {
+    const text = atob(base64url.replaceAll('-', '+').replaceAll('_', '/'));
+    const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0));
+    return bytes.length === 65 && bytes[0] === 4 ? bytes : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function sameBytes(a: ArrayBuffer | null, b: Uint8Array): boolean {

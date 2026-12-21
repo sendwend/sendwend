@@ -12,7 +12,7 @@ import {
   isPushTemplate,
   isSlackTemplate,
 } from 'sendwend';
-import { channelsFromConfig, http2Fetch } from 'sendwend/node';
+import { channelsFromConfig, createProviderCache, http2Fetch } from 'sendwend/node';
 import { type VapidKeys, generateVapidKeys } from 'sendwend/webpush';
 import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
 
@@ -28,9 +28,17 @@ type OutboundMessage = Parameters<MessageSender['send']>[0];
 /** Only for tests: the sender the config and environment would get. */
 export type SenderFactory = (config: JourneyConfig, env: Env) => MessageSender;
 
+/*
+ * For as long as the studio runs: Apple refuses a sender that signs a new token for every push
+ * (TooManyProviderTokenUpdates), and one connection to it serves them all.
+ */
+const providers = createProviderCache();
+const apnsFetch = http2Fetch();
+
 const projectSenders: SenderFactory = (config, env) =>
   channelsFromConfig(config, env as unknown as Parameters<typeof channelsFromConfig>[1], {
-    apnsFetch: http2Fetch(),
+    apnsFetch,
+    providers,
   });
 
 function projectConfig(config: unknown): JourneyConfig {
@@ -329,6 +337,8 @@ export interface PushRequest {
   platform: Platform;
   /** A device token, or a browser's subscription as JSON. */
   token: string;
+  /** The VAPID key the browser subscribed with: a push signed with another is refused by its service. */
+  publicKey?: string;
 }
 
 export function parsePushRequest(body: string): PushRequest {
@@ -337,7 +347,11 @@ export function parsePushRequest(body: string): PushRequest {
   if (platform === undefined) throw new TestSendError(400, 'expected web, ios or android');
   const token = typeof rest.token === 'string' ? rest.token.trim() : '';
   if (token === '') throw new TestSendError(400, 'expected the device token to send to');
-  return { ...common, platform, token };
+  if (platform !== 'web') return { ...common, platform, token };
+  if (typeof rest.publicKey !== 'string' || rest.publicKey === '') {
+    throw new TestSendError(400, 'expected the key the browser subscribed with');
+  }
+  return { ...common, platform, token, publicKey: rest.publicKey };
 }
 
 export async function sendTestPush(options: {
@@ -359,6 +373,9 @@ export async function sendTestPush(options: {
   let { push } = config;
   if (request.platform === 'web') {
     const { keys } = await webKeys(config, env, vapid);
+    if (keys.publicKey !== request.publicKey) {
+      throw new TestSendError(409, 'the VAPID key has changed since: send again');
+    }
     sendEnv = { ...sendEnv, VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey };
     push = { ...push, web: push?.web ?? { subject: 'https://sendwend.com' } };
   } else {

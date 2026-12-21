@@ -206,7 +206,12 @@ describe('push', () => {
     const { calls, messages, senders } = capture();
     await sendTestPush({
       config,
-      request: { key: 'nudge', platform: 'web', token: '{"endpoint":"x"}' },
+      request: {
+        key: 'nudge',
+        platform: 'web',
+        token: '{"endpoint":"x"}',
+        publicKey: 'studio-public',
+      },
       env: {},
       vapid,
       senders,
@@ -242,15 +247,37 @@ describe('push', () => {
   });
 
   test('tells a refusal from a push service it never reached', async () => {
-    const request = { key: 'nudge', platform: 'web', token: '{}' } as const;
+    const request = {
+      key: 'nudge',
+      platform: 'web',
+      token: '{}',
+      publicKey: 'studio-public',
+    } as const;
     const attempt = (answer: () => ReturnType<Sender['send']>) =>
       sendTestPush({ config, request, env: {}, vapid, senders: capture(answer).senders });
     await expect(
       attempt(() => Promise.resolve({ delivered: false, reason: 'Refused403' }))
     ).rejects.toMatchObject({ status: 502 });
     await expect(
+      attempt(() => Promise.resolve({ delivered: false, reason: 'Gone' }))
+    ).rejects.toMatchObject({ status: 410 });
+    await expect(
       attempt(() => Promise.reject(new TypeError('fetch failed')))
     ).rejects.toMatchObject({ status: 504 });
+  });
+
+  test('refuses a subscription made with another key than it would sign with', async () => {
+    const { messages, senders } = capture();
+    await expect(
+      sendTestPush({
+        config,
+        request: { key: 'nudge', platform: 'web', token: '{}', publicKey: 'older' },
+        env: {},
+        vapid,
+        senders,
+      })
+    ).rejects.toMatchObject({ status: 409 });
+    expect(messages).toEqual([]);
   });
 
   test('takes one platform and one token', () => {
@@ -259,6 +286,9 @@ describe('push', () => {
       platform: 'ios',
       token: 'abc',
     });
+    expect(() => parsePushRequest('{"key":"nudge","platform":"web","token":"{}"}')).toThrow(
+      /subscribed/
+    );
     expect(() => parsePushRequest('{"key":"nudge","platform":"tv","token":"a"}')).toThrow(
       /web, ios/
     );

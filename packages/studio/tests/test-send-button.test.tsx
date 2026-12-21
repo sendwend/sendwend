@@ -136,7 +136,9 @@ describe('a push template', () => {
   const push = { title: 'Hi', body: 'Start a doc' };
   const shown = vi.fn<(title: string) => Promise<void>>(() => Promise.resolve());
   const unsubscribe = vi.fn<() => Promise<boolean>>(() => Promise.resolve(true));
-  const key = 'BAAA';
+  /* An uncompressed P-256 point, as far as its length and first byte go. */
+  const point = Uint8Array.from({ length: 65 }, (_, index) => (index === 0 ? 4 : 1));
+  const key = Buffer.from(point).toString('base64url');
 
   beforeEach(() => {
     status = {
@@ -147,7 +149,7 @@ describe('a push template', () => {
     shown.mockClear();
     unsubscribe.mockClear();
     const subscription = {
-      options: { applicationServerKey: Uint8Array.from([4, 0, 0]).buffer },
+      options: { applicationServerKey: point.buffer },
       unsubscribe,
       toJSON: () => ({ endpoint: 'https://push.test/1' }),
     };
@@ -186,6 +188,7 @@ describe('a push template', () => {
       key: 'nudge',
       platform: 'web',
       token: '{"endpoint":"https://push.test/1"}',
+      publicKey: key,
     });
     answer(json({ error: 'not delivered: Gone' }, 410));
     await waitFor(() => expect(posts).toHaveLength(2));
@@ -206,6 +209,18 @@ describe('a push template', () => {
     await waitFor(() => expect(posts).toHaveLength(2));
     answer(json({ error: 'fetch failed' }, 504));
     await waitFor(() => expect(shown).toHaveBeenCalledWith('Hi', expect.anything()));
+  });
+
+  test('a key that is not one is an error, not a push service out of reach', async () => {
+    status = { ...(status as object), web: { publicKey: 'mistyped', own: true } };
+    const user = openOn(
+      <TestSendButton channel="push" templateKey="nudge" props={undefined} push={push} />
+    );
+    await user.click(toggle());
+    await screen.findByText(/the project’s VAPID key/);
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('VAPID_PUBLIC_KEY is not a VAPID public key')).toBeDefined();
+    expect(shown).not.toHaveBeenCalled();
   });
 
   test('a phone needs its token, and what the project has not set up is named', async () => {

@@ -23,7 +23,13 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { StudioRequestError, studioGet, studioPost } from '../app/studio';
-import { type LocalPush, registerPush, showLocally, subscribe } from '../app/test-push';
+import {
+  type LocalPush,
+  PushServiceError,
+  registerPush,
+  showLocally,
+  subscribe,
+} from '../app/test-push';
 import type { Props, TemplateChannel } from '../utils/template-content';
 import { Button } from './button';
 import { superellipse } from './corner-shape';
@@ -523,13 +529,6 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
   const [tokens, setTokens] = useState<Record<Platform, string>>({ web: '', ios: '', android: '' });
   const statusKey = ['test-send-status', 'push'];
 
-  const post = (to: Platform, token: string) =>
-    studioPost<{ platform: Platform }>('/__studio/test-send/push', {
-      key: templateKey,
-      platform: to,
-      token,
-      ...(props === undefined ? {} : { props }),
-    });
   const [open, setOpen] = useState(false);
   const status = useQuery({
     queryKey: statusKey,
@@ -539,44 +538,48 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
     staleTime: 0,
     retry: false,
   });
-  const mutation = useTestSend<{ local?: string }>({
+  const post = (to: { platform: Platform; token: string; publicKey?: string }) =>
+    studioPost<{ platform: Platform }>('/__studio/test-send/push', {
+      key: templateKey,
+      ...to,
+      ...(props === undefined ? {} : { props }),
+    });
+  const mutation = useTestSend<{ platform: Platform; local?: string }>({
     open,
     setOpen,
     statusKey,
     send: async () => {
-      if (platform !== 'web') {
-        await post(platform, tokens[platform].trim());
-        return {};
-      }
+      if (platform !== 'web') return post({ platform, token: tokens[platform].trim() });
+      const publicKey = status.data?.web.publicKey ?? '';
       const registration = await registerPush();
-      const attempt = async (renew: boolean) =>
-        post(
-          'web',
-          JSON.stringify(await subscribe(registration, status.data?.web.publicKey ?? '', renew))
-        );
+      const attempt = async (renew: boolean) => {
+        const subscription = await subscribe(registration, publicKey, renew);
+        return post({ platform: 'web', token: JSON.stringify(subscription), publicKey });
+      };
       const statusOf = (error: unknown) =>
         error instanceof StudioRequestError ? error.status : undefined;
       try {
-        await attempt(false).catch((error: unknown) => {
+        return await attempt(false).catch((error: unknown) => {
           /* The push service no longer knows this subscription: once more, with a new one. */
           if (statusOf(error) !== 410) throw error;
           return attempt(true);
         });
-        return {};
       } catch (error) {
         /*
-         * Refused is an answer to show. Not reached, or a subscription the service will not keep,
-         * says nothing of the template: the browser shows the notification itself.
+         * A push service not reached, or one that will not keep a subscription, says nothing of the
+         * template: the browser shows the notification itself. Anything else is an answer to show.
          */
-        const code = statusOf(error);
-        if (push === undefined || (code !== undefined && code !== 504 && code !== 410)) throw error;
+        const unreached =
+          error instanceof PushServiceError || [410, 504].includes(statusOf(error) ?? 0);
+        if (push === undefined || !unreached) throw error;
         await showLocally(registration, push);
-        return { local: error instanceof Error ? error.message : String(error) };
+        return { platform: 'web', local: (error as Error).message };
       }
     },
-    onSent: ({ local }) => {
-      localStorage.setItem(PLATFORM_KEY, platform);
-      if (local === undefined) toast.success(t(`emails.testSend.pushed.${platform}`));
+    /* The platform it went to, not the tab in front by now. */
+    onSent: ({ platform: sentTo, local }) => {
+      localStorage.setItem(PLATFORM_KEY, sentTo);
+      if (local === undefined) toast.success(t(`emails.testSend.pushed.${sentTo}`));
       else toast.warning(t('emails.testSend.shownLocally', { reason: local }));
     },
   });
@@ -597,7 +600,12 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
     >
       <TabList
         id={`${id}-platform`}
-        items={PLATFORMS.map((value) => ({ value, label: t(`emails.testSend.platform.${value}`) }))}
+        /* A send on its way belongs to the tab it was made from, as its failure does. */
+        items={PLATFORMS.map((value) => ({
+          value,
+          label: t(`emails.testSend.platform.${value}`),
+          disabled: mutation.isPending && value !== platform,
+        }))}
         value={platform}
         variant="segmented"
         size="sm"
@@ -606,7 +614,7 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
         label={t('emails.testSend.device')}
         onChange={(next) => {
           setPlatform(next);
-          if (!mutation.isPending) mutation.reset();
+          mutation.reset();
         }}
       />
       {platform !== 'web' && (
