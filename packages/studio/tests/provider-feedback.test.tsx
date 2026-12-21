@@ -60,7 +60,7 @@ describe('feedbackProvider', () => {
 });
 
 describe('withFeedback', () => {
-  test('counts each address on the day it was added, and adds the lasting ones to the stock', () => {
+  test('counts each address on the day it was added; a soft bounce is in the stock on its day only', () => {
     const filled = withFeedback(
       report(),
       {
@@ -69,6 +69,7 @@ describe('withFeedback', () => {
           { at: '2026-12-01T08:00:00Z', reason: 'hard_bounce' },
           { at: '2026-12-01T09:00:00Z', reason: 'complaint' },
           { at: '2026-12-02T09:00:00Z', reason: 'hard_bounce' },
+          { at: '2026-12-01T10:00:00Z', reason: 'soft_bounce' },
           { at: '2026-12-02T10:00:00Z', reason: 'soft_bounce' },
         ],
         truncated: false,
@@ -80,13 +81,13 @@ describe('withFeedback', () => {
     expect(filled.feedback).toEqual({ provider: 'cloudflare', status: 'ok' });
     expect(filled.totals).toMatchObject({
       bouncedHard: 2,
-      bouncedSoft: 1,
+      bouncedSoft: 2,
       complained: 1,
-      suppressed: 10 + 4,
+      suppressed: 10 + 5,
     });
     expect(filled.days.map((d) => [d.bouncedHard, d.complained, d.suppressed])).toEqual([
-      [1, 1, 13],
-      [1, 0, 14],
+      [1, 1, 14],
+      [1, 0, 15],
     ]);
   });
 

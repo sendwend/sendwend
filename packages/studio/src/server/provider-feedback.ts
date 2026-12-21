@@ -287,11 +287,14 @@ export function withFeedback(
     else counts.manual += 1;
     added.set(day, counts);
   }
-  /* Soft bounces leave the list again (Cloudflare keeps them a day), so they are no stock. */
+  /* A soft bounce blocks sending only until it expires (Cloudflare: about a day), so it is in the
+     stock on the day it was added and not after. */
   const lasting = (end: string) => {
     let total = 0;
-    for (const [day, counts] of added)
+    for (const [day, counts] of added) {
       if (day <= end) total += counts.hard + counts.complaint + counts.manual;
+      if (day === end) total += counts.soft;
+    }
     return total;
   };
   const fill = <T extends DeliverabilityReport['totals']>(
