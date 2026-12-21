@@ -285,7 +285,19 @@ describe('Idempotency-Key', () => {
     expect(response.body.code).toBe('invalid_idempotency_key');
   });
 
-  test('a copy still being sent answers 409; a thrown send answers 503 and the retry sends it', async () => {
+  test('a passing outage is retried inside the request', async () => {
+    let failures = 2;
+    const { call, sent } = host(async () => {
+      if (failures-- > 0) throw new Error('provider 502');
+      return { delivered: true };
+    });
+    const response = await call('/messages/email', request, { 'Idempotency-Key': 'flaky' });
+    expect(response.status).toBe(200);
+    expect(response.body.messages).toEqual([{ messageId: expect.any(String), status: 'sent' }]);
+    expect(sent).toHaveLength(3);
+  });
+
+  test('a copy still being sent answers 409; an outage past the retries answers 503 and a retry sends it', async () => {
     let fail = true;
     const { call, sent } = host(async () => {
       if (fail) throw new Error('provider 502');
@@ -294,11 +306,13 @@ describe('Idempotency-Key', () => {
     const failed = await call('/messages/email', request, { 'Idempotency-Key': 'retry-me' });
     expect(failed.status).toBe(503);
     expect(failed.body.code).toBe('provider_unavailable');
+    // The first try and its two retries
+    expect(sent).toHaveLength(3);
     fail = false;
     const retried = await call('/messages/email', request, { 'Idempotency-Key': 'retry-me' });
     expect(retried.status).toBe(200);
     expect(retried.body.messages).toEqual([{ messageId: expect.any(String), status: 'sent' }]);
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(4);
 
     // Claimed a moment ago and never settled: another request is sending it
     await database.client.query(
@@ -322,7 +336,7 @@ describe('Idempotency-Key', () => {
     answer = true;
     const retried = await call('/messages/email', request, { 'Idempotency-Key': 'lost' });
     expect(retried.body.messages).toEqual([{ messageId: expect.any(String), status: 'sent' }]);
-    expect(sent).toHaveLength(2);
+    expect(sent).toHaveLength(4);
   });
 
   test("a template that says redelivery: 'skip' is sent at most once", async () => {

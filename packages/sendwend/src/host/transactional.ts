@@ -30,7 +30,20 @@ export interface TransactionalParts {
   messages: MessageSender;
   observer: JourneyObserver;
   templates: ReturnType<typeof registryValidator>;
+  /**
+   * The waits before each retry of a copy whose send threw (the provider failed, or never
+   * answered): two retries by default, inside the request, so a passing outage never reaches the
+   * caller. A thrown send released its claim, so a retry cannot send the copy twice.
+   */
+  retryDelaysMs?: readonly number[];
 }
+
+const RETRY_DELAYS_MS: readonly number[] = [250, 1000];
+
+const wait = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 /** One copy the request sent, or would have sent. */
 export interface TransactionalCopy {
@@ -172,22 +185,35 @@ export async function sendTransactional(
     subject,
     topic: null,
     // At least once unless the template says otherwise: a lost code or receipt costs more than a
-    // second one, and a retry with the same key is the caller's to make. A copy the provider never
-    // answered for is released (a 503) rather than settled `no_answer`, so that retry sends it
+    // second one. A copy the provider never answered for is released and tried again, rather than
+    // settled `no_answer`
     redelivery: policy.redelivery ?? 'resend',
     ...(policy.sensitive === true ? { sensitive: true as const } : {}),
   } satisfies Omit<OutboundMessage, 'idempotencyKey'>;
   const ctx = { observer: parts.observer, messages: parts.messages };
-  // A thrown send (the provider is down, a 5xx) released the copy's claim: the request answers
-  // 503 and the caller retries with the same key, which sends what did not go out and nothing else
+  // A thrown send (the provider is down, a 5xx) released the copy's claim, so it is tried again
+  // here; still failing, the request answers 503 and a retry with the same key sends what did not
+  // go out and nothing else
   let failed: unknown;
+  const delays = parts.retryDelaysMs ?? RETRY_DELAYS_MS;
   const send = async (message: OutboundMessage): Promise<void> => {
-    try {
-      await deliver(message, ctx);
-    } catch (error) {
-      if (error instanceof UserErasedError || error instanceof TemplateValidationError) throw error;
-      console.error(`[transactional] ${message.idempotencyKey} was not sent`, error);
-      failed ??= error;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await deliver(message, ctx);
+        return;
+      } catch (error) {
+        if (error instanceof UserErasedError || error instanceof TemplateValidationError) {
+          throw error;
+        }
+        const delay = delays[attempt];
+        if (delay === undefined) {
+          console.error(`[transactional] ${message.idempotencyKey} was not sent`, error);
+          failed ??= error;
+          return;
+        }
+        console.warn(`[transactional] ${message.idempotencyKey} failed, retrying`, error);
+        await wait(delay);
+      }
     }
   };
 

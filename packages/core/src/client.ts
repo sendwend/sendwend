@@ -348,6 +348,13 @@ export interface JourneyClientOptions<
    * `templateTypes<typeof templates>()` instead. Left out, any id and props compile.
    */
   templates?: R;
+  /**
+   * How `messages.sendEmail` / `sendPush` retry a request that failed on the way (the host
+   * unreachable, a timeout, a 5xx) or that the provider failed past the host's own retries. Every
+   * retry carries the same `Idempotency-Key` (one is made when the call passes none), so a retry
+   * never sends a copy twice.
+   */
+  retry?: TransactionalRetry;
   /** Fetch implementation (defaults to the global one). */
   fetch?: typeof fetch;
 }
@@ -404,9 +411,10 @@ interface TransactionalOptions {
   /** Whom the copy belongs to: their timeline and message log show it, and `forgetUser` erases it. */
   userId: string;
   /**
-   * Sent as the `Idempotency-Key` header: a request repeated with the same key (a retry after a
-   * timeout or a 503) sends nothing again and answers with the first one's copies. Pass one for
-   * every message that must not arrive twice, such as the order id of a receipt.
+   * Sent as the `Idempotency-Key` header: a request repeated with the same key sends nothing
+   * again and answers with the first one's copies. The client's own retries reuse it (and make
+   * one when none is given); pass one built from your own record (the order id of a receipt, the
+   * id of a sign-in attempt) so that your retries, after a crash or from a queue, are safe too.
    */
   idempotencyKey?: string;
   /** Names the call site in the message log (`sign_in`, `checkout`); the template id by default. */
@@ -443,39 +451,53 @@ export interface TransactionalResult {
   messages: TransactionalCopy[];
 }
 
-/** Why a transactional request sent nothing it can report: the host refused it, or never answered. */
+/** Why a transactional request sent nothing it can report: refused, or failing past the retries. */
 export interface TransactionalError {
   /**
-   * The host's code (`invalid_props`, `template_not_transactional`, `idempotency_key_in_flight`,
-   * `provider_unavailable`, ...), or `network_error` when the host could not be reached,
-   * `timeout` when it did not answer within `timeoutMs`, `invalid_response` when its answer was
-   * not one.
+   * The host's code: `invalid_request`, `invalid_props`, `invalid_idempotency_key`,
+   * `template_not_found`, `template_not_transactional`, `idempotency_key_reused`,
+   * `idempotency_key_in_flight`, `recipient_erased`, `provider_unavailable`. Or, when no answer
+   * came: `network_error` (the host could not be reached), `timeout` (no answer within
+   * `timeoutMs`), `invalid_response` (the answer was not one); `http_<status>` for an answer
+   * without a code (a proxy's error page).
    */
   code: string;
   message: string;
   /** The HTTP status; undefined when no answer came. */
   status: number | undefined;
-  /**
-   * Whether the same request may succeed later: the provider or the network failed, or the first
-   * request with this key is still sending. Retry it with the same `idempotencyKey`, which never
-   * sends a copy twice. False for a request to fix (a template, props, a key reused).
-   */
-  retryable: boolean;
 }
 
 /**
- * What `messages.sendEmail` / `sendPush` resolve to. They never throw: a refusal or a failure is
- * `error`, and what each copy became (sent, or undelivered under a reason) is in `data.messages`.
+ * What `messages.sendEmail` / `sendPush` resolve to: `data` or `error`, never both. They never
+ * throw. What each copy became (sent, or undelivered under a reason) is in `data.messages`.
  */
 export type TransactionalResponse =
-  | { data: TransactionalResult; error: null }
-  | { data: null; error: TransactionalError };
+  | { data: TransactionalResult; error?: undefined }
+  | { data?: undefined; error: TransactionalError };
 
-/** The host's codes that a retry with the same key can get past. */
-const RETRYABLE_CODES: ReadonlySet<string> = new Set([
-  'provider_unavailable',
-  'idempotency_key_in_flight',
-]);
+/** How the client retries a transactional request the host could not finish. */
+export interface TransactionalRetry {
+  /** Retries after the first attempt: 2 by default, 0 for none. */
+  retries?: number;
+  /** The wait before the first retry, tripled before each next one: 500 ms by default. */
+  delayMs?: number;
+}
+
+/** A failure the same request, under the same key, can get past. */
+const retryable = (error: TransactionalError): boolean =>
+  error.code === 'provider_unavailable' ||
+  error.code === 'idempotency_key_in_flight' ||
+  error.code === 'network_error' ||
+  error.code === 'timeout' ||
+  error.code === 'invalid_response' ||
+  (error.code.startsWith('http_') &&
+    error.status !== undefined &&
+    (error.status === 429 || error.status >= 500));
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 /** `JourneyClient.messages`: messages sent by API, outside any journey, and their opens. */
 export interface JourneyMessages<R = undefined> {
@@ -1030,23 +1052,29 @@ export class JourneyClient<
       tag?: string;
     }
   ): Promise<TransactionalResponse> {
-    const { userId, email, props, idempotencyKey, tag } = options;
-    try {
-      const data = await this.request<TransactionalResult>(
-        'POST',
-        `/messages/${channel}`,
-        {
-          template,
-          userId,
-          ...(email === undefined ? {} : { email }),
-          props: props ?? {},
-          ...(tag === undefined ? {} : { tag }),
-        },
-        idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }
-      );
-      return { data, error: null };
-    } catch (caught) {
-      return { data: null, error: transactionalError(caught) };
+    const { userId, email, props, tag } = options;
+    // The retries below are safe only under one key: made here when the caller gave none
+    const idempotencyKey = options.idempotencyKey ?? crypto.randomUUID();
+    const body = {
+      template,
+      userId,
+      ...(email === undefined ? {} : { email }),
+      props: props ?? {},
+      ...(tag === undefined ? {} : { tag }),
+    };
+    const retries = Math.max(0, this.options.retry?.retries ?? 2);
+    const delayMs = Math.max(0, this.options.retry?.delayMs ?? 500);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const data = await this.request<TransactionalResult>('POST', `/messages/${channel}`, body, {
+          'idempotency-key': idempotencyKey,
+        });
+        return { data };
+      } catch (caught) {
+        const error = transactionalError(caught);
+        if (attempt >= retries || !retryable(error)) return { error };
+        await sleep(delayMs * 3 ** attempt);
+      }
     }
   }
 
@@ -1087,25 +1115,16 @@ function transactionalError(caught: unknown): TransactionalError {
     } catch {
       // Not JSON (a proxy's error page): the body as it came
     }
-    const code = caught.code ?? `http_${caught.status}`;
-    return {
-      code,
-      message,
-      status: caught.status,
-      retryable:
-        RETRYABLE_CODES.has(code) ||
-        (caught.code === undefined && (caught.status === 429 || caught.status >= 500)),
-    };
+    return { code: caught.code ?? `http_${caught.status}`, message, status: caught.status };
   }
   const name = (caught as { name?: unknown } | null)?.name;
   const message = caught instanceof Error ? caught.message : String(caught);
   if (name === 'TimeoutError' || name === 'AbortError') {
-    return { code: 'timeout', message, status: undefined, retryable: true };
+    return { code: 'timeout', message, status: undefined };
   }
-  if (caught instanceof SyntaxError) {
-    return { code: 'invalid_response', message, status: undefined, retryable: true };
-  }
-  return { code: 'network_error', message, status: undefined, retryable: true };
+  if (caught instanceof SyntaxError)
+    return { code: 'invalid_response', message, status: undefined };
+  return { code: 'network_error', message, status: undefined };
 }
 
 const subscriptionsPath = (userId: string) => `/subscriptions/${encodeURIComponent(userId)}`;

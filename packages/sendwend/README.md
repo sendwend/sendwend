@@ -1363,7 +1363,7 @@ const { data, error } = await journeys.messages.sendEmail('sign_in_code', {
   idempotencyKey: `sign-in:${attemptId}`,
 });
 if (error) {
-  // error.retryable: try again later with the same idempotencyKey; otherwise fix the request
+  // refused (error.code says why), or still failing after the retries
 } else if (data.messages[0]?.status === 'undelivered') {
   // the provider refused it for good (data.messages[0].reason): ask for another address
 }
@@ -1377,27 +1377,33 @@ must be a literal, as `emailTemplate({ id: 'sign_in_code', ... })` gives it.
   profile's address is never read, so an `ingest` still on its way (a sign-up, a changed
   address) cannot send a code to nobody or to the old address. A push goes to every device
   registered to the user.
-- They never throw. They resolve to `{ data, error }`, one of them null, so a caller
+- They never throw. They resolve to `{ data }` or `{ error }`, never both, so a caller
   branches on the answer rather than wrapping the call in `try`.
 - `data` is `{ replayed, messages: [{ messageId, status, reason? }] }`. `status` is `sent`
   (the provider took it), `undelivered` (settled for good under `reason`: `no_device`, the
   provider's refusal such as an address it rejects, or `no_answer` for a template that says
   `redelivery: 'skip'`) or `pending`.
-- `error` is `{ code, message, status, retryable }`. `retryable` is true when the same
-  request may succeed later: `provider_unavailable` (503: nothing went out, the provider
-  failed or never answered), `idempotency_key_in_flight` (409: the first request with this
-  key is still sending), `network_error`, `timeout`, and a 5xx without a code. Retry those
-  with the same `idempotencyKey`. The others are the request's to fix: `invalid_request`,
-  `invalid_props`, `invalid_idempotency_key` (400), `template_not_found` (404),
-  `template_not_transactional` (400), `idempotency_key_reused` (422: the key was used for
-  another template), `recipient_erased` (410).
+- Failures are retried for you. The host tries a send the provider failed (a 5xx, a
+  throttle, no answer) twice more inside the request. The client retries a request that
+  failed on the way (the host unreachable, a timeout, a 5xx, `idempotency_key_in_flight`,
+  `provider_unavailable`) twice more, 500 ms then 1.5 s apart (`retry: { retries, delayMs }`
+  in the options). Every retry carries the same `Idempotency-Key`, so none sends a copy
+  twice.
+- `error` is `{ code, message, status }`, what is left once the retries are spent or the
+  request is refused: `invalid_request`, `invalid_props`, `invalid_idempotency_key` (400),
+  `template_not_found` (404), `template_not_transactional` (400), `idempotency_key_reused`
+  (422: the key was used for another template), `idempotency_key_in_flight` (409),
+  `recipient_erased` (410), `provider_unavailable` (503: nothing went out), and
+  `network_error`, `timeout`, `invalid_response` or `http_<status>` when no proper answer came.
 - `idempotencyKey` travels as the `Idempotency-Key` header. The same key again sends
   nothing and answers with the first request's copies (`replayed: true`); a push replay
-  goes to the devices the first request found. Pass one whenever a caller may retry.
+  goes to the devices the first request found. Without one the client makes a key for its
+  own retries; pass one built from your own record (the order id of a receipt, the id of a
+  sign-in attempt) so that your retries, after a crash or from a queue, are safe too.
 - A message sent by API is delivered at least once unless its template says
-  `redelivery: 'skip'`: a copy the provider never answered for is released, the request
-  answers `provider_unavailable`, and the retry sends it. A lost code costs more than a
-  second one. A journey's copies stay at most once (see [Delivery guarantee](#delivery-guarantee)).
+  `redelivery: 'skip'`: a copy the provider never answered for is released and tried again,
+  since a lost code costs more than a second one. A journey's copies stay at most once (see
+  [Delivery guarantee](#delivery-guarantee)).
 - `tag` names the call site in the message log (`sign_in`, `checkout`); the template id
   when left out. Transactional copies are logged under the workflow `$transactional`.
 
