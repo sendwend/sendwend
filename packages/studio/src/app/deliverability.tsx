@@ -260,10 +260,8 @@ export function DeliverabilityBanner({ onOpen, ...props }: SetupProps & { onOpen
     <div
       role="status"
       className={cn(
-        'mb-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-6 py-2.5 text-sm md:mb-0',
-        risk
-          ? 'bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-200'
-          : 'bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+        'mb-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-6 py-2.5 text-sm font-medium md:mb-0',
+        risk ? 'bg-red-600 text-white dark:bg-red-700' : 'bg-amber-400 text-amber-950'
       )}
     >
       <span className="flex items-start gap-2">
@@ -275,7 +273,7 @@ export function DeliverabilityBanner({ onOpen, ...props }: SetupProps & { onOpen
       <button
         type="button"
         onClick={onOpen}
-        className="rounded-sm font-medium underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
+        className="rounded-sm underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-current"
       >
         {t('home.deliverability.banner.open')}
       </button>
