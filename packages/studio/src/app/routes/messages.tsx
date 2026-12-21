@@ -126,8 +126,8 @@ function Title({ entry, words = [] }: { entry: MessageLogEntry; words?: readonly
   const why = entry.status === 'skipped' ? t('messages.notSent') : t('messages.noContent');
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-secondary" title={why}>
-      <Lock className="size-3 shrink-0" aria-label={why} />
-      <span className="truncate font-mono text-xs">
+      <Lock className="size-4 shrink-0" aria-label={why} />
+      <span className="truncate">
         <Highlight text={entry.template} words={words} />
       </span>
     </span>
@@ -143,7 +143,7 @@ function Recipient({ entry, words = [] }: { entry: MessageLogEntry; words?: read
       className="flex min-w-0 items-baseline gap-1.5"
       title={[name, address].filter(Boolean).join(' · ')}
     >
-      <span className="shrink-0 truncate">
+      <span className="max-w-full shrink-0 truncate">
         <Highlight text={name} words={words} />
       </span>
       {address !== null && address !== name && (
