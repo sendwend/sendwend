@@ -125,12 +125,11 @@ export interface WorkflowDefinition {
   /**
    * Whether new users enter it, `'running'` by default. `'draft'` is one not live yet: the Studio
    * shows its graph and previews, and a deploy carries it without a trigger, so nobody enters.
-   * `'stopped'` deploys the workflow without
-   * its trigger: nobody new enters, and the journeys already in it run on to their end, on the
-   * version they entered on. Set it back (or remove it) and deploy to start it again; nobody who
-   * qualified while it was stopped enters then. To retire a workflow for good, remove it from
-   * the config once nobody is left in it, or mark it `'archived'`: stopped like `'stopped'`, and
-   * kept in the code for its history, which the Studio lists only when asked.
+   * `'stopped'` deploys it without its trigger too: nobody new enters, and the journeys already
+   * in it run on to their end, on the version they entered on. Set it back (or remove it) and
+   * deploy to start it again; nobody who qualified while it was stopped enters then.
+   * `'archived'` retires it for good: stopped like `'stopped'`, and kept in the code for its
+   * history, which the Studio lists only when asked.
    */
   status?: WorkflowStatus;
 

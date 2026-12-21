@@ -1291,10 +1291,11 @@ export class PostgresJourneyStore implements JourneyStore {
        WHERE NOT EXISTS (SELECT 1 FROM ${this.t.segment} s WHERE s.id = st.segment)`
     );
     for (const workflow of bundle.workflows) {
-      // A draft, stopped or archived workflow keeps its IR (its journeys still run on it) but gets no route, so
-      // nothing starts it. A date trigger's run is not written either: a time that passes while
-      // it is stopped is recorded as past once it runs again, unless a running deploy wrote the
-      // run before — then it is a late sweep's (run within the grace period, missed after it)
+      // A draft, stopped or archived workflow keeps its IR (its journeys still run on it) but
+      // gets no route, so nothing starts it. A date trigger's run is not written either: a time
+      // that passes while it is stopped is recorded as past once it runs again, unless a running
+      // deploy wrote the run before — then it is a late sweep's (run within the grace period,
+      // missed after it)
       if (workflow.status !== undefined) continue;
       if (workflow.trigger.type === 'event') {
         await tx.query(

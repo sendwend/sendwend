@@ -50,10 +50,9 @@ function sparkOf(report: WorkflowReport | undefined, column: Column): number[] {
 
 /**
  * Where a workflow stands, as customer.io names it: a Draft is not live yet; Running takes new
- * entries; a stopped one is
- * Stopping while journeys are still in it and Stopped once they have all ended; an Archived one
- * is stopped and kept only for its history. Without numbers nobody knows whether anyone is
- * left, so a stopped one reads Stopped.
+ * entries; a stopped one is Stopping while journeys are still in it and Stopped once they have
+ * all ended; an Archived one is stopped and kept only for its history. Without numbers nobody
+ * knows whether anyone is left, so a stopped one reads Stopped.
  */
 export const WORKFLOW_STATES = ['running', 'draft', 'stopping', 'stopped', 'archived'] as const;
 export type WorkflowState = (typeof WORKFLOW_STATES)[number];
