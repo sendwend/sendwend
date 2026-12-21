@@ -535,10 +535,18 @@ const routes: readonly Route[] = [
 ];
 
 /**
+ * How long after the provider saw it a report of a copy not on record is answered 503: the
+ * provider's id is written once the send returns, and a fast bounce (an address on the provider's
+ * suppression list bounces at once) can arrive before that. A retry then finds the copy.
+ */
+const UNSETTLED_REPORT_MS = 10 * 60 * 1000;
+
+/**
  * A verified provider report, recorded: each bounce or complaint for a copy on record stops the
- * owner's email, then the host hears of it. The provider gets a 200 for every report it may stop
- * sending, a copy not on record included (sent by another system on the same account), and a 500
- * when recording failed, so it delivers the report again.
+ * owner's email, then the host hears of it. A report of a copy not on record answers 503 while it
+ * is recent enough to have overtaken its send's settling, so the provider delivers it again; an
+ * older one answers 200 and records nothing (an email sent by another system on the same
+ * account). A failure to record answers 500, which the provider retries too.
  */
 async function recordFeedback(
   read: FeedbackRead,
@@ -549,9 +557,13 @@ async function recordFeedback(
   const record = store.reporting.recordEmailFeedback?.bind(store.reporting);
   if (record === undefined) return notFound();
   let recorded = 0;
+  let unsettled = false;
   for (const report of read.reports) {
     const stopped = await record(report);
-    if (stopped === undefined) continue;
+    if (stopped === undefined) {
+      if (Date.now() - report.at < UNSETTLED_REPORT_MS) unsettled = true;
+      continue;
+    }
     recorded++;
     try {
       await host.feedback?.onSuppressed?.(stopped.subject);
@@ -560,6 +572,7 @@ async function recordFeedback(
       console.error('[workflow] acting on an email provider report failed', error);
     }
   }
+  if (unsettled) return json({ error: 'the email is not on record yet', recorded }, 503);
   return json({ ok: true, recorded });
 }
 

@@ -12,7 +12,16 @@ const utf8 = new TextEncoder();
 /** A request that verified: the reports it carries (often none), or a confirmation to answer. */
 export type FeedbackRead =
   | { ok: true; reports: EmailFeedback[] }
-  | { ok: false; status: 400 | 401 | 403; error: string };
+  | { ok: false; status: 400 | 401 | 403 | 503; error: string };
+
+/**
+ * What verifying needs could not be had (SNS's certificate did not arrive): not a forgery, so
+ * the provider is answered 503 and delivers the report again, rather than 401, which it takes
+ * as final.
+ */
+export class VerificationUnavailableError extends Error {
+  override readonly name = 'VerificationUnavailableError';
+}
 
 /* --------------------------------- Resend ---------------------------------- */
 
@@ -279,8 +288,15 @@ export async function verifySns(
   const signed = stringToSign(message);
   const signature = base64Bytes(message.Signature);
   if (signed === undefined || signature === undefined) return false;
+  let key: CryptoKey;
   try {
-    const key = await snsKey(message.SigningCertURL, hash, fetchImpl);
+    key = await snsKey(message.SigningCertURL, hash, fetchImpl);
+  } catch (error) {
+    throw new VerificationUnavailableError(`SNS certificate ${message.SigningCertURL}`, {
+      cause: error,
+    });
+  }
+  try {
     return await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, signature, utf8.encode(signed));
   } catch (error) {
     console.error('[workflow] verifying an SNS message failed', error);
@@ -340,16 +356,24 @@ export async function readSes(
   if (typeof message.TopicArn !== 'string' || !topics.includes(message.TopicArn)) {
     return { ok: false, status: 403, error: 'topic not allowed' };
   }
-  if (!(await verifySns(message, fetchImpl))) {
-    return { ok: false, status: 401, error: 'invalid signature' };
+  try {
+    if (!(await verifySns(message, fetchImpl))) {
+      return { ok: false, status: 401, error: 'invalid signature' };
+    }
+  } catch (error) {
+    if (!(error instanceof VerificationUnavailableError)) throw error;
+    console.error('[workflow] an SNS message could not be verified now', error);
+    return { ok: false, status: 503, error: 'signature cannot be verified now' };
   }
   if (message.Type === 'SubscriptionConfirmation') {
     if (!isSnsUrl(message.SubscribeURL)) {
       return { ok: false, status: 400, error: 'invalid SubscribeURL' };
     }
     const confirmed = await fetchImpl(message.SubscribeURL);
+    // Unconfirmed, the subscription never delivers: a 503 has SNS send the confirmation again
     if (!confirmed.ok) {
       console.error(`[workflow] confirming the SNS subscription failed: HTTP ${confirmed.status}`);
+      return { ok: false, status: 503, error: 'subscription not confirmed' };
     }
     return { ok: true, reports: [] };
   }

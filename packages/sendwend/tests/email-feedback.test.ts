@@ -278,6 +278,30 @@ describe('readSes', () => {
     expect(fetched).toContain(confirm);
   });
 
+  test('answers 503, which SNS retries, while its certificate cannot be fetched', async () => {
+    const unavailable = (async () => new Response('busy', { status: 503 })) as typeof fetch;
+    const message = await snsMessage({
+      Type: 'Notification',
+      Message: bounce('ses-1'),
+      SigningCertURL: 'https://sns.eu-west-1.amazonaws.com/SimpleNotificationService-down.pem',
+    });
+    expect(await readSes(post(message), [TOPIC], unavailable)).toMatchObject({ status: 503 });
+  });
+
+  test('answers 503 when the confirmation fails, so SNS sends it again', async () => {
+    const fetchImpl = (async (input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : input.toString();
+      return url === CERT_URL ? new Response(pem) : new Response('busy', { status: 500 });
+    }) as typeof fetch;
+    const message = await snsMessage({
+      Type: 'SubscriptionConfirmation',
+      Message: 'You have chosen to subscribe',
+      SubscribeURL: 'https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=t',
+      Token: 't',
+    });
+    expect(await readSes(post(message), [TOPIC], fetchImpl)).toMatchObject({ status: 503 });
+  });
+
   test("refuses a topic not listed, before fetching anything: anyone's topic can be signed", async () => {
     const { fetchImpl, fetched } = snsFetch();
     const message = await snsMessage({
@@ -397,9 +421,23 @@ describe('POST /feedback/resend', () => {
     expect(await store.listSuppressions('u1', 'email')).toEqual([null]);
   });
 
-  test('a report of an email not sent from here is taken and records nothing', async () => {
+  test('a recent report of an email not on record is retried: it may have overtaken the send', async () => {
     const { resend, store } = host();
     const response = await resend({ type: 'email.complained', data: { email_id: 're_404' } });
+    expect(response).toEqual({
+      status: 503,
+      body: { error: 'the email is not on record yet', recorded: 0 },
+    });
+    expect(await store.listSuppressions('u1', 'email')).toEqual([]);
+  });
+
+  test('an older report of an email not sent from here is taken and records nothing', async () => {
+    const { resend, store } = host();
+    const response = await resend({
+      type: 'email.complained',
+      created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      data: { email_id: 're_404' },
+    });
     expect(response).toEqual({ status: 200, body: { ok: true, recorded: 0 } });
     expect(await store.listSuppressions('u1', 'email')).toEqual([]);
   });

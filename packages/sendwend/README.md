@@ -1441,9 +1441,11 @@ address). When the user fixes their address, clear that opt-out alone with
 `PUT /subscriptions/:userId` `{ email: { all: true } }`: topics they opted out of one by one
 stay off.
 
-A soft bounce, a delay or a delivery changes nothing. A report for an email sent by something
-else on the same provider account answers 200 and records nothing. Repeating a report changes
-nothing, so a provider's redelivery is harmless.
+A soft bounce, a delay or a delivery changes nothing. A report can arrive before its send has
+settled (an address already on the provider's suppression list bounces at once): a report of an
+email not on record answers 503 for ten minutes after the provider saw it, so the provider
+delivers it again, and 200 after that, recording nothing (an email sent by something else on the
+same account). Repeating a report changes nothing, so a provider's redelivery is harmless.
 
 The lookup uses the `message_provider_message_id_index` index (partial, on the copies that have
 a provider id). It comes with this version's tables: regenerate the drizzle schema and migrate,
@@ -2492,7 +2494,9 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
 - `POST /feedback/resend` and `POST /feedback/ses` take the email providers' bounce and
   complaint reports (see [Bounces and complaints](#bounces-and-complaints)) and answer
   `{ ok: true, recorded }`, the number of copies on record they stopped email for; 401 when the
-  signature does not verify, 403 for an SNS topic not listed, 404 while the route is off.
+  signature does not verify, 403 for an SNS topic not listed, 404 while the route is off, and
+  503 (which the providers retry) while a recent report's email is not on record yet, SNS's
+  certificate cannot be fetched or a subscription confirmation failed.
 - `GET /subscriptions/:userId` answers `{ email: { all, topics }, push: { all, topics } }`
   (`true` is subscribed; each channel's `topics` has one key per topic the
   deployed bundle declares). `PUT /subscriptions/:userId` takes a partial body
