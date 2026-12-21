@@ -84,7 +84,7 @@ describe('the published tarball', () => {
     expect(offenders).toEqual([]);
   });
 
-  test('the only path the page posts to is the test send', () => {
+  test('the only paths the page posts to are the test sends', () => {
     const posted = [...importedFiles()]
       .filter((file) => /\.tsx?$/.test(file))
       .flatMap((file) =>
@@ -93,6 +93,11 @@ describe('the published tarball', () => {
           (match) => match[1]
         )
       );
-    expect([...new Set(posted)]).toEqual(['/__studio/test-send/email']);
+    expect([...new Set(posted)].sort()).toEqual([
+      '/__studio/test-send/discord',
+      '/__studio/test-send/email',
+      '/__studio/test-send/push',
+      '/__studio/test-send/slack',
+    ]);
   });
 });

@@ -442,6 +442,39 @@ export default {
         'Add one to .env or .dev.vars beside workflow.config.ts; it is read on every send, no restart needed.',
       blocked: 'Fix the preview props first: a test send uses them as the preview does.',
       sent: 'Test email sent to {{to}} via {{provider}}',
+      postTitle: 'Post a test message to {{service}}',
+      posted: 'Test message posted to {{service}}',
+      webhook: '{{service}} webhook',
+      otherWebhook: 'Another {{service}} webhook (optional)',
+      toOwn: 'Posts to this template’s own webhook',
+      toGiven: 'Posts to the webhook above',
+      everyoneSees: 'It is a real message: everyone in that channel sees it.',
+      notStored: 'The URL is used for this send and not stored.',
+      noWebhook: 'This template’s webhook is not set',
+      noWebhookHint:
+        'Paste a webhook above, or add it to .env or .dev.vars beside workflow.config.ts; it is read on every send, no restart needed.',
+      pushTitle: 'Send a test push',
+      device: 'Device',
+      platform: { web: 'This browser', ios: 'iOS', android: 'Android' },
+      token: 'Device token',
+      webHint:
+        'Sent through this browser’s push service, and shown as your computer shows notifications. The browser asks for permission the first time.',
+      webOwnKey: 'Signed with the project’s VAPID key.',
+      webStudioKey:
+        'Signed with a VAPID key the studio keeps on this computer, since the project has none set.',
+      pushMissing: 'Not set up yet',
+      pushMissingHint:
+        'The push entry goes in workflow.config.ts, the secret in .env or .dev.vars beside it; no restart needed.',
+      iosHint:
+        'Sent through APNs, {{environment}} environment. A build run from Xcode has a sandbox token; ENVIRONMENT=production switches to TestFlight and App Store ones.',
+      androidHint: 'Sent through FCM, with the project’s service account.',
+      pushed: {
+        web: 'Test push sent to this browser',
+        ios: 'APNs accepted the test push',
+        android: 'FCM accepted the test push',
+      },
+      shownLocally:
+        'Shown by this browser itself: its push service did not deliver it ({{reason}})',
     },
     previewPropsReset: 'Reset',
     previewPropsNotObject: 'Expected a JSON object',

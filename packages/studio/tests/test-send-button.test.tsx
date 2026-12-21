@@ -32,11 +32,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function openOn(button: React.ReactNode) {
+  const user = userEvent.setup();
+  render(<QueryClientProvider client={new QueryClient()}>{button}</QueryClientProvider>);
+  return user;
+}
+
 function open() {
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <TestSendButton templateKey="greeting" props={undefined} />
+      <TestSendButton channel="email" templateKey="greeting" props={undefined} />
     </QueryClientProvider>
   );
   return user;
@@ -94,5 +100,125 @@ describe('TestSendButton', () => {
     status = { provider: null, reason: "SENDWEND_TEST_TRANSPORT is 'resnd'" };
     await open().click(toggle());
     expect(await screen.findByText("SENDWEND_TEST_TRANSPORT is 'resnd'")).toBeDefined();
+  });
+});
+
+describe('a Slack or Discord template', () => {
+  const button = <TestSendButton channel="slack" templateKey="churn" props={{ plan: 'free' }} />;
+
+  test("goes to the template's own webhook, named by its variable, and says who sees it", async () => {
+    status = { ready: true, variables: ['WEBHOOK_SLACK_CS'] };
+    const user = openOn(button);
+    await user.click(toggle());
+    expect(await screen.findByText('WEBHOOK_SLACK_CS')).toBeDefined();
+    expect(screen.getByText(/everyone in that channel sees it/)).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts).toEqual([{ key: 'churn', props: { plan: 'free' } }]));
+  });
+
+  test('without one, waits for a webhook, which is not stored', async () => {
+    status = { ready: false, variables: ['WEBHOOK_SLACK_CS'] };
+    const user = openOn(button);
+    await user.click(toggle());
+    await screen.findByText('This template’s webhook is not set');
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true);
+    const webhook = 'https://hooks.slack.com/services/T/B/x';
+    await user.type(screen.getByLabelText('Slack webhook'), webhook);
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts).toMatchObject([{ webhook }]));
+    answer(json({ target: 'given' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(localStorage).toHaveLength(0);
+  });
+});
+
+describe('a push template', () => {
+  const push = { title: 'Hi', body: 'Start a doc' };
+  const shown = vi.fn<(title: string) => Promise<void>>(() => Promise.resolve());
+  const unsubscribe = vi.fn<() => Promise<boolean>>(() => Promise.resolve(true));
+  const key = 'BAAA';
+
+  beforeEach(() => {
+    status = {
+      web: { publicKey: key, own: false },
+      ios: { missing: [], environment: 'sandbox' },
+      android: { missing: ['push.fcm'] },
+    };
+    shown.mockClear();
+    unsubscribe.mockClear();
+    const subscription = {
+      options: { applicationServerKey: Uint8Array.from([4, 0, 0]).buffer },
+      unsubscribe,
+      toJSON: () => ({ endpoint: 'https://push.test/1' }),
+    };
+    const registration = {
+      active: {},
+      showNotification: shown,
+      pushManager: {
+        getSubscription: () => Promise.resolve(subscription),
+        subscribe: () => Promise.resolve(subscription),
+      },
+    };
+    vi.stubGlobal('Notification', { requestPermission: () => Promise.resolve('granted') });
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { register: () => Promise.resolve(registration) },
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, 'serviceWorker');
+  });
+
+  const openPush = async () => {
+    const user = openOn(
+      <TestSendButton channel="push" templateKey="nudge" props={undefined} push={push} />
+    );
+    await user.click(toggle());
+    await screen.findByText(/a VAPID key the studio keeps/);
+    return user;
+  };
+
+  test('goes to this browser, and is sent again when the push service dropped the subscription', async () => {
+    const user = await openPush();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      key: 'nudge',
+      platform: 'web',
+      token: '{"endpoint":"https://push.test/1"}',
+    });
+    answer(json({ error: 'not delivered: Gone' }, 410));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    answer(json({ platform: 'web' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(shown).not.toHaveBeenCalled();
+  });
+
+  test('is shown by the browser itself where no push service is reached, not where one refuses', async () => {
+    const user = await openPush();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    answer(json({ error: 'not delivered: Refused403' }, 502));
+    await screen.findByText('not delivered: Refused403');
+    expect(shown).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    answer(json({ error: 'fetch failed' }, 504));
+    await waitFor(() => expect(shown).toHaveBeenCalledWith('Hi', expect.anything()));
+  });
+
+  test('a phone needs its token, and what the project has not set up is named', async () => {
+    const user = await openPush();
+    const send = () => screen.getByRole('button', { name: 'Send' });
+    await user.click(screen.getByRole('tab', { name: 'Android' }));
+    expect(screen.getByText('push.fcm')).toBeDefined();
+    await user.type(screen.getByLabelText('Device token'), 'abc');
+    expect(send()).toHaveProperty('disabled', true);
+    await user.click(screen.getByRole('tab', { name: 'iOS' }));
+    expect(send()).toHaveProperty('disabled', true);
+    await user.type(screen.getByLabelText('Device token'), 'def');
+    await user.click(send());
+    await waitFor(() => expect(posts).toEqual([{ key: 'nudge', platform: 'ios', token: 'def' }]));
   });
 });

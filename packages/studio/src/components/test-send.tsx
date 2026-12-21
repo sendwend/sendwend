@@ -12,16 +12,24 @@ import {
   useInteractions,
   useRole,
 } from '@floating-ui/react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type UseMutationResult,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { LoaderCircle, Send } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { StudioRequestError, studioGet, studioPost } from '../app/studio';
-import type { Props } from '../utils/template-content';
+import { type LocalPush, registerPush, showLocally, subscribe } from '../app/test-push';
+import type { Props, TemplateChannel } from '../utils/template-content';
 import { Button } from './button';
 import { superellipse } from './corner-shape';
 import { Input } from './input';
+import { TabList } from './tabs/tab-list';
+import { Textarea } from './textarea';
 
 /** The provider names as the dev server reports them (see server/test-send.ts). */
 type Provider = 'resend' | 'cloudflare' | 'ses' | 'react-email';
@@ -64,25 +72,53 @@ function ProviderVariables() {
 }
 
 export interface TestSendButtonProps {
-  /** The email template's key, as the templates page has it. */
+  channel: TemplateChannel;
+  /** The template's key, as the templates page has it. */
   templateKey: string;
   /** The props the preview shows: the editor's, or absent for the template's own `preview`. */
   props: Props | undefined;
   /** The preview shows no render of these props (invalid JSON, a refused prop): nothing to send. */
   blocked?: boolean;
+  /** A push as the preview shows it, for a browser that no push service reaches. */
+  push?: LocalPush | undefined;
 }
 
 /**
- * "Send test" at the top right of an email template, the way react-email's preview has it: a
- * popover with the recipient, sending the preview's current props with the template's own subject. The dev server
- * renders the template itself and sends it through the provider the project's environment
- * configures; the page only learns which one.
+ * "Send test" at the top right of a template, the way react-email's preview has it: a popover that
+ * says where the copy goes and sends the preview's current props there. The dev server renders the
+ * template itself and sends it as the project would; the page never sees a credential.
  */
-export function TestSendButton({ templateKey, props, blocked = false }: TestSendButtonProps) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const [to, setTo] = useState(() => localStorage.getItem(RECIPIENT_KEY) ?? '');
-  const toId = useId();
+export function TestSendButton({ channel, ...props }: TestSendButtonProps) {
+  switch (channel) {
+    case 'email':
+      return <EmailTest {...props} />;
+    case 'push':
+      return <PushTest {...props} />;
+    case 'slack':
+    case 'discord':
+      return <WebhookTest channel={channel} {...props} />;
+  }
+}
+
+type TestProps = Omit<TestSendButtonProps, 'channel'>;
+
+/* ---------------------------------- Shell --------------------------------- */
+
+/** One send of an open popover: its failure shown in place, or as a toast once closed. */
+function useTestSend<T>({
+  open,
+  setOpen,
+  send,
+  onSent,
+  statusKey,
+}: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  send: () => Promise<T>;
+  onSent: (result: T) => void;
+  /** The query to read again when what the page showed no longer holds. */
+  statusKey: readonly string[];
+}) {
   const queryClient = useQueryClient();
   /* Whether the popover is there to show a failure; false once this template's page is left. */
   const shown = useRef(false);
@@ -93,49 +129,48 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
     };
   }, [open]);
 
-  const status = useQuery({
-    queryKey: ['test-send-status'],
-    queryFn: () =>
-      studioGet<{ provider: Provider | null; reason?: string }>('/__studio/test-send', {}),
-    /* Read again on every open: an edit to .env applies without a restart. */
-    enabled: open,
-    staleTime: 0,
-    retry: false,
-  });
-  const provider = status.data?.provider ?? null;
-
-  const send = useMutation({
+  return useMutation({
     /* The popover shows the reason beside the button; a toast only when it is closed. */
     meta: { inlineError: true },
-    mutationFn: () =>
-      studioPost<SendResult>('/__studio/test-send/email', {
-        key: templateKey,
-        to: to.trim(),
-        provider,
-        ...(props === undefined ? {} : { props }),
-      }),
+    mutationFn: send,
     onSuccess: (result) => {
-      localStorage.setItem(RECIPIENT_KEY, result.to);
       setOpen(false);
-      toast.success(
-        t('emails.testSend.sent', { to: result.to, provider: PROVIDER_NAME[result.provider] })
-      );
+      onSent(result);
     },
     onError: (failure) => {
       if (!shown.current) toast.error(failure.message);
-      /* The provider changed under the popover: show the one a send would use now. */
-      if (failure instanceof StudioRequestError && failure.status === 409) {
-        void queryClient.invalidateQueries({ queryKey: ['test-send-status'] });
+      if (failure instanceof StudioRequestError && [409, 412].includes(failure.status)) {
+        void queryClient.invalidateQueries({ queryKey: statusKey });
       }
     },
   });
+}
 
+function TestSendPopover<T>({
+  title,
+  open,
+  setOpen,
+  mutation,
+  ready,
+  blocked,
+  children,
+}: {
+  title: string;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  mutation: UseMutationResult<T, Error, void>;
+  /** Everything the send needs is there. */
+  ready: boolean;
+  blocked: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
   const { refs, floatingStyles, context } = useFloating({
     open,
     onOpenChange: (next) => {
       setOpen(next);
       /* A send still on its way stays one: reset, the button would send a second copy. */
-      if (next && !send.isPending) send.reset();
+      if (next && !mutation.isPending) mutation.reset();
     },
     placement: 'bottom-end',
     whileElementsMounted: autoUpdate,
@@ -154,10 +189,8 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
     useDismiss(context),
     useRole(context, { role: 'dialog' }),
   ]);
-
-  const validTo = ADDRESS.test(to.trim());
-  const canSend = provider !== null && validTo && !blocked && !send.isPending;
-  const error = send.error;
+  const canSend = ready && !blocked && !mutation.isPending;
+  const { error } = mutation;
 
   return (
     <>
@@ -178,69 +211,14 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
               ref={setFloating}
               style={{ ...floatingStyles, ...superellipse }}
               className="z-50 flex w-96 max-w-[calc(100vw-16px)] flex-col gap-3 rounded-2xl border border-transparent bg-card p-4 shadow-lg ring-1 ring-edge outline-hidden"
-              aria-label={t('emails.testSend.title')}
+              aria-label={title}
               {...getFloatingProps()}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (canSend) send.mutate();
+                if (canSend) mutation.mutate();
               }}
             >
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor={toId} className="text-xs font-medium text-secondary">
-                  {t('emails.testSend.recipient')}
-                </label>
-                <Input
-                  id={toId}
-                  size="sm"
-                  type="email"
-                  autoComplete="email"
-                  // oxlint-disable-next-line jsx-a11y/no-autofocus -- the popover opens to type into
-                  autoFocus
-                  placeholder="you@example.com"
-                  value={to}
-                  onChange={(event) => setTo(event.target.value)}
-                />
-              </div>
-
-              {status.isPending ? (
-                <p className="text-xs text-muted">{t('emails.testSend.checking')}</p>
-              ) : status.isError ? (
-                <p role="alert" className="text-xs text-red-600 dark:text-red-400">
-                  {status.error.message}
-                </p>
-              ) : provider === null ? (
-                <div
-                  className="rounded-lg bg-hover p-2.5 text-xs text-secondary"
-                  style={superellipse}
-                >
-                  <p className="font-medium text-primary">{t('emails.testSend.noProvider')}</p>
-                  {status.data.reason !== undefined && <p className="mt-1">{status.data.reason}</p>}
-                  <p className="mt-1">{t('emails.testSend.noProviderHint')}</p>
-                  <ProviderVariables />
-                </div>
-              ) : provider === 'react-email' ? (
-                <div
-                  className="rounded-lg bg-hover p-2.5 text-xs text-secondary"
-                  style={superellipse}
-                >
-                  <p className="font-medium text-primary">{t('emails.testSend.relay')}</p>
-                  <ul className="mt-1 list-disc space-y-0.5 pl-4">
-                    <li>{t('emails.testSend.relaySender')}</li>
-                    <li>{t('emails.testSend.relayStored')}</li>
-                    <li>{t('emails.testSend.relayAccepted')}</li>
-                  </ul>
-                  <p className="mt-1.5">{t('emails.testSend.relayOwn')}</p>
-                  <ProviderVariables />
-                  <p className="mt-1.5 text-muted">
-                    <code className="font-mono text-[11px]">SENDWEND_TEST_RELAY=off</code>{' '}
-                    {t('emails.testSend.relayOff')}
-                  </p>
-                </div>
-              ) : (
-                <p className="text-xs text-muted">
-                  {t('emails.testSend.via', { provider: PROVIDER_NAME[provider] })}
-                </p>
-              )}
+              {children}
 
               {blocked && (
                 <p className="text-xs text-amber-700 dark:text-amber-400">
@@ -248,7 +226,7 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
                 </p>
               )}
               {error !== null && (
-                <div role="alert" className="text-xs text-red-600 dark:text-red-400">
+                <div role="alert" className="text-xs wrap-anywhere text-red-600 dark:text-red-400">
                   <p>{error.message}</p>
                   {error instanceof StudioRequestError && error.issues !== undefined && (
                     <ul className="mt-1 flex flex-col gap-0.5">
@@ -272,17 +250,400 @@ export function TestSendButton({ templateKey, props, blocked = false }: TestSend
                 disabled={!canSend}
                 className="gap-2"
               >
-                {send.isPending ? (
+                {mutation.isPending ? (
                   <LoaderCircle size={14} strokeWidth={2} className="animate-spin" aria-hidden />
                 ) : (
                   <Send size={14} strokeWidth={2} aria-hidden />
                 )}
-                {send.isPending ? t('emails.testSend.sending') : t('emails.testSend.send')}
+                {mutation.isPending ? t('emails.testSend.sending') : t('emails.testSend.send')}
               </Button>
             </form>
           </FloatingFocusManager>
         </FloatingPortal>
       )}
     </>
+  );
+}
+
+function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-xs font-medium text-secondary">
+        {label}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+/** What the send does, or what it still needs. */
+function Note({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="rounded-lg bg-hover p-2.5 text-xs text-secondary" style={superellipse}>
+      {title !== undefined && <p className="font-medium text-primary">{title}</p>}
+      {children}
+    </div>
+  );
+}
+
+/** Names of variables or config entries, as they are written. */
+function Names({ names }: { names: readonly string[] }) {
+  return (
+    <ul className="mt-1 flex flex-col gap-0.5">
+      {names.map((name) => (
+        <li key={name}>
+          <code className="font-mono text-[11px] wrap-anywhere">{name}</code>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Loading({ error }: { error: Error | null }) {
+  const { t } = useTranslation();
+  return error === null ? (
+    <p className="text-xs text-muted">{t('emails.testSend.checking')}</p>
+  ) : (
+    <p role="alert" className="text-xs text-red-600 dark:text-red-400">
+      {error.message}
+    </p>
+  );
+}
+
+/* ---------------------------------- Email --------------------------------- */
+
+function EmailTest({ templateKey, props, blocked = false }: TestProps) {
+  const { t } = useTranslation();
+  const [to, setTo] = useState(() => localStorage.getItem(RECIPIENT_KEY) ?? '');
+  const toId = useId();
+  const [open, setOpen] = useState(false);
+  const status = useQuery({
+    queryKey: ['test-send-status', 'email'],
+    queryFn: () =>
+      studioGet<{ provider: Provider | null; reason?: string }>('/__studio/test-send', {}),
+    /* Read again on every open: an edit to .env applies without a restart. */
+    enabled: open,
+    staleTime: 0,
+    retry: false,
+  });
+  const provider = status.data?.provider ?? null;
+  const mutation = useTestSend({
+    open,
+    setOpen,
+    statusKey: ['test-send-status', 'email'],
+    send: () =>
+      studioPost<SendResult>('/__studio/test-send/email', {
+        key: templateKey,
+        to: to.trim(),
+        provider,
+        ...(props === undefined ? {} : { props }),
+      }),
+    onSent: (result) => {
+      localStorage.setItem(RECIPIENT_KEY, result.to);
+      toast.success(
+        t('emails.testSend.sent', { to: result.to, provider: PROVIDER_NAME[result.provider] })
+      );
+    },
+  });
+
+  return (
+    <TestSendPopover
+      title={t('emails.testSend.title')}
+      open={open}
+      setOpen={setOpen}
+      mutation={mutation}
+      ready={provider !== null && ADDRESS.test(to.trim())}
+      blocked={blocked}
+    >
+      <Field id={toId} label={t('emails.testSend.recipient')}>
+        <Input
+          id={toId}
+          size="sm"
+          type="email"
+          autoComplete="email"
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- the popover opens to type into
+          autoFocus
+          placeholder="you@example.com"
+          value={to}
+          onChange={(event) => setTo(event.target.value)}
+        />
+      </Field>
+      {status.data === undefined ? (
+        <Loading error={status.error} />
+      ) : provider === null ? (
+        <Note title={t('emails.testSend.noProvider')}>
+          {status.data.reason !== undefined && <p className="mt-1">{status.data.reason}</p>}
+          <p className="mt-1">{t('emails.testSend.noProviderHint')}</p>
+          <ProviderVariables />
+        </Note>
+      ) : provider === 'react-email' ? (
+        <Note title={t('emails.testSend.relay')}>
+          <ul className="mt-1 list-disc space-y-0.5 pl-4">
+            <li>{t('emails.testSend.relaySender')}</li>
+            <li>{t('emails.testSend.relayStored')}</li>
+            <li>{t('emails.testSend.relayAccepted')}</li>
+          </ul>
+          <p className="mt-1.5">{t('emails.testSend.relayOwn')}</p>
+          <ProviderVariables />
+          <p className="mt-1.5 text-muted">
+            <code className="font-mono text-[11px]">SENDWEND_TEST_RELAY=off</code>{' '}
+            {t('emails.testSend.relayOff')}
+          </p>
+        </Note>
+      ) : (
+        <p className="text-xs text-muted">
+          {t('emails.testSend.via', { provider: PROVIDER_NAME[provider] })}
+        </p>
+      )}
+    </TestSendPopover>
+  );
+}
+
+/* ---------------------------- Slack and Discord ---------------------------- */
+
+const SERVICE = {
+  slack: { name: 'Slack', example: 'https://hooks.slack.com/services/…' },
+  discord: { name: 'Discord', example: 'https://discord.com/api/webhooks/…' },
+} as const;
+
+function WebhookTest({
+  channel,
+  templateKey,
+  props,
+  blocked = false,
+}: TestProps & { channel: 'slack' | 'discord' }) {
+  const { t } = useTranslation();
+  const service = SERVICE[channel];
+  /* A webhook is a secret: held while the page is open, never stored. */
+  const [webhook, setWebhook] = useState('');
+  const webhookId = useId();
+  const given = webhook.trim();
+  const statusKey = ['test-send-status', channel, templateKey];
+  const [open, setOpen] = useState(false);
+  const status = useQuery({
+    queryKey: statusKey,
+    queryFn: () =>
+      studioGet<{ ready: boolean; variables: string[] }>('/__studio/test-send', {
+        channel,
+        key: templateKey,
+      }),
+    enabled: open,
+    staleTime: 0,
+    retry: false,
+  });
+  const mutation = useTestSend({
+    open,
+    setOpen,
+    statusKey,
+    send: () => {
+      const body = {
+        key: templateKey,
+        ...(given === '' ? {} : { webhook: given }),
+        ...(props === undefined ? {} : { props }),
+      };
+      return channel === 'slack'
+        ? studioPost<unknown>('/__studio/test-send/slack', body)
+        : studioPost<unknown>('/__studio/test-send/discord', body);
+    },
+    onSent: () => toast.success(t('emails.testSend.posted', { service: service.name })),
+  });
+  const own = status.data;
+
+  return (
+    <TestSendPopover
+      title={t('emails.testSend.postTitle', { service: service.name })}
+      open={open}
+      setOpen={setOpen}
+      mutation={mutation}
+      ready={given !== '' || own?.ready === true}
+      blocked={blocked}
+    >
+      <Field
+        id={webhookId}
+        label={t(own?.ready === true ? 'emails.testSend.otherWebhook' : 'emails.testSend.webhook', {
+          service: service.name,
+        })}
+      >
+        <Input
+          id={webhookId}
+          size="sm"
+          type="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder={service.example}
+          value={webhook}
+          onChange={(event) => setWebhook(event.target.value)}
+        />
+      </Field>
+      {own === undefined ? (
+        <Loading error={status.error} />
+      ) : (
+        <Note
+          title={t(
+            given !== ''
+              ? 'emails.testSend.toGiven'
+              : own.ready
+                ? 'emails.testSend.toOwn'
+                : 'emails.testSend.noWebhook'
+          )}
+        >
+          {given === '' && own.variables.length > 0 && <Names names={own.variables} />}
+          <p className="mt-1">
+            {given !== '' || own.ready
+              ? t('emails.testSend.everyoneSees')
+              : t('emails.testSend.noWebhookHint')}
+          </p>
+          {given !== '' && <p className="mt-1">{t('emails.testSend.notStored')}</p>}
+        </Note>
+      )}
+    </TestSendPopover>
+  );
+}
+
+/* ----------------------------------- Push ---------------------------------- */
+
+type Platform = 'web' | 'ios' | 'android';
+
+interface PushStatus {
+  web: { publicKey: string; own: boolean };
+  ios: { missing: string[]; environment: 'sandbox' | 'production' };
+  android: { missing: string[] };
+}
+
+const PLATFORM_KEY = 'sendwend-studio-test-platform';
+const PLATFORMS: readonly Platform[] = ['web', 'ios', 'android'];
+const storedPlatform = (): Platform =>
+  PLATFORMS.find((platform) => platform === localStorage.getItem(PLATFORM_KEY)) ?? 'web';
+
+function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
+  const { t } = useTranslation();
+  const id = useId();
+  const [platform, setPlatform] = useState(storedPlatform);
+  /* One per platform: an iPhone's token is no use to FCM. Not stored; it names a device. */
+  const [tokens, setTokens] = useState<Record<Platform, string>>({ web: '', ios: '', android: '' });
+  const statusKey = ['test-send-status', 'push'];
+
+  const post = (to: Platform, token: string) =>
+    studioPost<{ platform: Platform }>('/__studio/test-send/push', {
+      key: templateKey,
+      platform: to,
+      token,
+      ...(props === undefined ? {} : { props }),
+    });
+  const [open, setOpen] = useState(false);
+  const status = useQuery({
+    queryKey: statusKey,
+    queryFn: () =>
+      studioGet<PushStatus>('/__studio/test-send', { channel: 'push', key: templateKey }),
+    enabled: open,
+    staleTime: 0,
+    retry: false,
+  });
+  const mutation = useTestSend<{ local?: string }>({
+    open,
+    setOpen,
+    statusKey,
+    send: async () => {
+      if (platform !== 'web') {
+        await post(platform, tokens[platform].trim());
+        return {};
+      }
+      const registration = await registerPush();
+      const attempt = async (renew: boolean) =>
+        post(
+          'web',
+          JSON.stringify(await subscribe(registration, status.data?.web.publicKey ?? '', renew))
+        );
+      const statusOf = (error: unknown) =>
+        error instanceof StudioRequestError ? error.status : undefined;
+      try {
+        await attempt(false).catch((error: unknown) => {
+          /* The push service no longer knows this subscription: once more, with a new one. */
+          if (statusOf(error) !== 410) throw error;
+          return attempt(true);
+        });
+        return {};
+      } catch (error) {
+        /*
+         * Refused is an answer to show. Not reached, or a subscription the service will not keep,
+         * says nothing of the template: the browser shows the notification itself.
+         */
+        const code = statusOf(error);
+        if (push === undefined || (code !== undefined && code !== 504 && code !== 410)) throw error;
+        await showLocally(registration, push);
+        return { local: error instanceof Error ? error.message : String(error) };
+      }
+    },
+    onSent: ({ local }) => {
+      localStorage.setItem(PLATFORM_KEY, platform);
+      if (local === undefined) toast.success(t(`emails.testSend.pushed.${platform}`));
+      else toast.warning(t('emails.testSend.shownLocally', { reason: local }));
+    },
+  });
+  const missing = platform === 'web' ? [] : status.data?.[platform].missing;
+
+  return (
+    <TestSendPopover
+      title={t('emails.testSend.pushTitle')}
+      open={open}
+      setOpen={setOpen}
+      mutation={mutation}
+      ready={
+        status.data !== undefined &&
+        missing?.length === 0 &&
+        (platform === 'web' || tokens[platform].trim() !== '')
+      }
+      blocked={blocked}
+    >
+      <TabList
+        id={`${id}-platform`}
+        items={PLATFORMS.map((value) => ({ value, label: t(`emails.testSend.platform.${value}`) }))}
+        value={platform}
+        variant="segmented"
+        size="sm"
+        fill
+        panel={false}
+        label={t('emails.testSend.device')}
+        onChange={(next) => {
+          setPlatform(next);
+          if (!mutation.isPending) mutation.reset();
+        }}
+      />
+      {platform !== 'web' && (
+        <Field id={`${id}-token`} label={t('emails.testSend.token')}>
+          <Textarea
+            id={`${id}-token`}
+            rows={2}
+            spellCheck={false}
+            className="font-mono text-xs"
+            value={tokens[platform]}
+            onChange={(event) => setTokens((all) => ({ ...all, [platform]: event.target.value }))}
+          />
+        </Field>
+      )}
+      {status.data === undefined || missing === undefined ? (
+        <Loading error={status.error} />
+      ) : platform === 'web' ? (
+        <Note>
+          <p>{t('emails.testSend.webHint')}</p>
+          <p className="mt-1">
+            {t(status.data.web.own ? 'emails.testSend.webOwnKey' : 'emails.testSend.webStudioKey')}
+          </p>
+        </Note>
+      ) : missing.length > 0 ? (
+        <Note title={t('emails.testSend.pushMissing')}>
+          <Names names={missing} />
+          <p className="mt-1">{t('emails.testSend.pushMissingHint')}</p>
+        </Note>
+      ) : (
+        <Note>
+          <p>
+            {platform === 'ios'
+              ? t('emails.testSend.iosHint', { environment: status.data.ios.environment })
+              : t('emails.testSend.androidHint')}
+          </p>
+        </Note>
+      )}
+    </TestSendPopover>
   );
 }

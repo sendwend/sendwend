@@ -1,0 +1,6 @@
+---
+'@sendwend/studio': minor
+'sendwend': minor
+---
+
+Studio: **Send test** on push, Slack and Discord templates too. Slack and Discord post to the template's own webhook, or to one you paste for that send. A push goes to the browser you are in, as a real Web Push with nothing to set up, or to an iOS or Android device by its token through the project's APNs and FCM credentials; the popover names what is missing. A copy the provider refuses is shown as an error with its reason. `sendwend/node` now also exports `channelsFromConfig` and `http2Fetch`.

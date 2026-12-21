@@ -153,16 +153,20 @@ button.
 
 ## Test send
 
-An email template's page has **Send test** at the top right, the way
-react-email's preview does: give a recipient (remembered in the browser) and
-the dev server renders the template with
-the props on the page — exactly as the Worker's `registryRenderer` would — and
-sends that one copy through a real provider. The page never hands the server
-HTML or a sender: it names a registered template, and the template's own from,
-reply-to and unsubscribe header go out with it.
+Every template's page has **Send test** at the top right, the way react-email's
+preview does. The dev server renders the template with the props on the page,
+exactly as a deployed journey would, and sends that one copy. The page never
+hands the server content or a sender: it names a registered template and who
+receives it. What a send needs comes from the environment beside the project,
+read again on every send (no restart): the process, `.env` / `.env.local` and
+`.dev.vars`. The credentials stay on the dev server, and the endpoints take a
+JSON POST from the studio's own page only. A test copy is not tracked and not
+recorded in reporting.
 
-The provider comes from the environment beside the project, read again on
-every send (no restart): the process, `.env` / `.env.local` and `.dev.vars`.
+### Email
+
+Give a recipient (remembered in the browser). The template's own from, reply-to
+and unsubscribe header go out with it.
 
 | Provider         | Variables                                                                       |
 | ---------------- | ------------------------------------------------------------------------------- |
@@ -185,10 +189,29 @@ kept on react.email's servers; "sent" only means the relay took it; and it
 allows a few sends a minute. `SENDWEND_TEST_RELAY=off` turns it off.
 
 A send uses the provider the popover named: if `.env` changed since, it is
-refused and the popover shows the new one. The credentials
-stay on the dev server — the page only learns which provider a send would use —
-and the endpoint takes a JSON POST from the studio's own page only. A test copy
-is not tracked and not recorded in reporting.
+refused and the popover shows the new one.
+
+### Slack and Discord
+
+The message goes to the template's own `webhook(env)`; the popover names the
+variable it reads, never the URL. Without one, or to use another channel, paste
+an incoming webhook (`https://hooks.slack.com/…`,
+`https://discord.com/api/webhooks/…`): it is used for that send and not stored.
+It is a real message, so everyone in the channel sees it.
+
+### Push
+
+- **This browser** needs no setup. The studio registers a small service worker
+  of its own, subscribes with the browser's push service and sends a real Web
+  Push, signed with the project's VAPID pair (`push.web`, `VAPID_PUBLIC_KEY`,
+  `VAPID_PRIVATE_KEY`) or, without one, with a pair kept in
+  `~/.cache/sendwend-studio`. Where the push service cannot be reached, the
+  browser shows the notification itself and the page says so.
+- **iOS** and **Android** take a device token, and go through APNs and FCM as
+  configured: `push.apns` with `APNS_PRIVATE_KEY_BASE64`, `push.fcm` with
+  `GOOGLE_APPLICATION_CREDENTIALS_BASE64`. The popover names what is missing.
+  APNs is the sandbox, where a build run from Xcode gets its token, unless
+  `ENVIRONMENT` or `push.apns.environment` says otherwise.
 
 ## Views
 
