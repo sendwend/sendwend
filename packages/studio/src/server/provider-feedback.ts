@@ -371,7 +371,8 @@ export async function addFeedback(
   if (provider === null) return report;
   try {
     const list = await cachedList(provider, env, options);
-    const day = dayIn(timeZone);
+    /* The zone the source cut its days in, where it says; the studio's otherwise. */
+    const day = dayIn(report.timeZone ?? timeZone);
     const clock = report.journeyClock;
     /* On a fast-forwarded clock, a real instant is moved to its journey day first. */
     const dayOf =

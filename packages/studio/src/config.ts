@@ -483,6 +483,8 @@ export interface DeliverabilityReport {
    * provider's real timestamps land on the same journey days as the report's own counts.
    */
   journeyClock?: { now: number; anchor: number; scale: number };
+  /** The IANA zone the days were cut in, so the provider's timestamps are cut the same way. */
+  timeZone?: string;
 }
 
 /**

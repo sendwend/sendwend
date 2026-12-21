@@ -360,6 +360,24 @@ describe('addFeedback', () => {
     expect(filled.days.map((row) => row.bouncedHard)).toEqual([1, 1]);
   });
 
+  test('the source’s own time zone cuts the days, not the studio’s', async () => {
+    const fetchStub = (async (input: URL | string) =>
+      json({
+        has_more: false,
+        data:
+          new URL(String(input)).searchParams.get('origin') === 'bounce'
+            ? [{ id: 'a', created_at: '2026-12-02 00:30:00+00' }]
+            : [],
+      })) as typeof fetch;
+    const filled = await addFeedback(
+      { ...report(), timeZone: 'UTC' },
+      { RESEND_API_KEY: 're_source_zone' },
+      'America/Los_Angeles',
+      { fetch: fetchStub, sleep: async () => {} }
+    );
+    expect(filled.days.map((row) => row.bouncedHard)).toEqual([0, 1]);
+  });
+
   test('no provider configured: unchanged', async () => {
     const plain = report();
     expect(await addFeedback(plain, {}, 'UTC')).toBe(plain);

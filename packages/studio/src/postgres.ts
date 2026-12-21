@@ -871,6 +871,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       return {
         totals: Object.assign(read(null), { suppressed, suppressedBounced }),
         days,
+        timeZone,
         ...(clock === undefined ? {} : { journeyClock: clock }),
       };
     },
