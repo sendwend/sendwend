@@ -160,7 +160,7 @@ export function PeopleList({
  * A marker under the last row that reads the next page as it comes within a screen of the view.
  * `scrollMargin` for the shell's scrolling column, which clips the list before the viewport.
  */
-function useNextPage(more: Props['more']) {
+export function useNextPage(more: Props['more']) {
   const ref = useRef<HTMLDivElement>(null);
   const ready = more !== undefined && more.has && more.auto !== false && !more.loading;
   const load = useRef(more?.load);

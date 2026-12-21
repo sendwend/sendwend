@@ -1,6 +1,6 @@
 import * as z from 'zod/mini';
 import type * as core from 'zod/v4/core';
-import { type JourneyConfig, assertPushConfig, compileConfig } from '../config';
+import { type JourneyConfig, assertPushConfig, compileConfig, contentRetentionMs } from '../config';
 import { type Contract, ContractValidationError, checkEvent } from '../contract';
 import type { EmailTransport } from '../email-sender';
 import { RegistryActionInvoker } from '../engine/actions';
@@ -193,6 +193,9 @@ export function createJourneyHost<Env extends JourneyEnv>(
   // A config still on `emails` or top-level `apns`/`fcm`/`webPush` fails here, not at a send
   assertEmailConfig(config, emailIds.values());
   assertPushConfig(config);
+  // A retention that is not a whole number of days fails here, not at the first sweep
+  const retention = contentRetentionMs(config);
+  const maintenance = { contentRetentionMs: retention };
   let compiled: BundleIR | undefined;
   const bundle = () => (compiled ??= compileConfig(config));
   // A journey that emails with nowhere to send fails here too, not at its first email
@@ -251,7 +254,9 @@ export function createJourneyHost<Env extends JourneyEnv>(
   // The host's own observer joins the store's instead of replacing it: the at-most-once claim
   // lives in the store's, and a host that only wanted to hear of sends would lose it unnoticed
   const observer = (env: Env, store: JourneyStore): JourneyObserver => {
-    const reporting = reportingObserver(store.reporting, env.WORKFLOW_ORIGIN);
+    const reporting = reportingObserver(store.reporting, env.WORKFLOW_ORIGIN, {
+      keepContent: retention > 0,
+    });
     if (options.observer === undefined) return reporting;
     const own = options.observer(env, store);
     return decidesDelivery(own) ? own : composeObservers(reporting, own);
@@ -329,14 +334,14 @@ export function createJourneyHost<Env extends JourneyEnv>(
         preview:
           preview === undefined ? undefined : { has: (id) => emailIds.has(id), render: preview },
         tracking: tracking(env, store),
-        sweep: () => sweepSegments(env, store),
+        sweep: () => sweepSegments(env, store, undefined, undefined, maintenance),
       },
     });
 
   const sweep = async (env: Env) => {
     const { store, close } = lease(env);
     try {
-      return await sweepSegments(env, store);
+      return await sweepSegments(env, store, undefined, undefined, maintenance);
     } finally {
       await close();
     }

@@ -1,0 +1,169 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRouteWithContext,
+  createRouter,
+} from '@tanstack/react-router';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import i18next from 'i18next';
+import { afterEach, describe, expect, test } from 'vitest';
+import { PageChromeProvider } from '../src/app/page-chrome';
+import { messageRoute, messagesRoute } from '../src/app/routes/messages';
+import {
+  type MessageDetail,
+  type MessageLogEntry,
+  type MessageLogQuery,
+  type ResolvedStudioConfig,
+  parseMessageLogChannel,
+  parseMessageLogStatus,
+} from '../src/config';
+
+afterEach(cleanup);
+
+const entry = (id: string, extra: Partial<MessageLogEntry>): MessageLogEntry => ({
+  id,
+  at: '2026-12-20T10:00:00.000Z',
+  workflow: 'welcome',
+  workflowName: 'Welcome',
+  template: 'welcome_email',
+  channel: 'email',
+  nodeId: 'n1',
+  person: 'ada',
+  personName: 'Ada Lovelace',
+  recipient: 'ada@example.com',
+  title: 'Welcome, Ada',
+  status: 'delivered',
+  reason: null,
+  openedAt: null,
+  clickedAt: null,
+  hasContent: true,
+  ...extra,
+});
+
+const WELCOME = entry('0193a000-0000-7000-8000-000000000001', {});
+const CODE = entry('0193a000-0000-7000-8000-000000000002', {
+  template: 'sign_in_code',
+  title: null,
+  recipient: null,
+  hasContent: false,
+});
+
+function renderStudio(path: string) {
+  const calls: MessageLogQuery[] = [];
+  const details: Record<string, MessageDetail> = {
+    [WELCOME.id]: {
+      ...WELCOME,
+      deliveredAt: WELCOME.at,
+      providerMessageId: 'ses-1',
+      topic: 'tips',
+      unsubscribedAt: null,
+      content: {
+        channel: 'email',
+        from: 'Acme <hi@acme.test>',
+        subject: 'Welcome, Ada',
+        html: '<p>Hello Ada</p>',
+      },
+    },
+    [CODE.id]: {
+      ...CODE,
+      deliveredAt: CODE.at,
+      providerMessageId: null,
+      topic: null,
+      unsubscribedAt: null,
+      content: null,
+    },
+  };
+  const config: ResolvedStudioConfig = {
+    workflows: {},
+    emails: {},
+    pushes: {},
+    discords: {},
+    slacks: {},
+    segments: [],
+    email: {},
+    stats: {
+      messageLog: (query) => {
+        calls.push(query);
+        const all = [CODE, WELCOME].filter(
+          (candidate) => query.search === undefined || candidate.template.includes(query.search)
+        );
+        return { total: all.length, messages: all.slice(query.offset, query.offset + query.limit) };
+      },
+      message: (id) => details[id] ?? null,
+    },
+  };
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRouteWithContext<{
+    config: ResolvedStudioConfig;
+    queryClient: QueryClient;
+    i18n: typeof i18next;
+  }>()({
+    component: () => (
+      <PageChromeProvider>
+        <Outlet />
+      </PageChromeProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      messagesRoute.update({ getParentRoute: () => root } as never),
+      messageRoute.update({ getParentRoute: () => root } as never),
+    ]),
+    history: createMemoryHistory({ initialEntries: [path] }),
+    context: { config, queryClient, i18n: i18next },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router as never} />
+    </QueryClientProvider>
+  );
+  return { calls, router };
+}
+
+describe('the Messages page', () => {
+  test('lists the copies, with the subject where it is kept and a note where it is not', async () => {
+    renderStudio('/messages');
+    expect((await screen.findAllByText('Welcome, Ada')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Content not kept').length).toBeGreaterThan(0);
+    expect(screen.getByText('2 messages sent. Open one to see what it said.')).toBeTruthy();
+  });
+
+  test('asks the source for what is typed', async () => {
+    const { calls } = renderStudio('/messages');
+    const search = await screen.findByPlaceholderText(
+      'Search by recipient, person, subject or template'
+    );
+    fireEvent.change(search, { target: { value: 'sign_in' } });
+    await waitFor(() => expect(calls.some((call) => call.search === 'sign_in')).toBe(true));
+  });
+
+  test('a copy opens on its own page with what it said', async () => {
+    renderStudio(`/messages/${WELCOME.id}`);
+    expect(await screen.findByText('Acme <hi@acme.test>')).toBeTruthy();
+    expect(screen.getByTitle('Welcome, Ada').tagName).toBe('IFRAME');
+    expect(screen.getByText('ses-1')).toBeTruthy();
+  });
+
+  test('a copy whose content is not kept says why', async () => {
+    renderStudio(`/messages/${CODE.id}`);
+    expect(await screen.findByText(/its template is sensitive/)).toBeTruthy();
+  });
+
+  test('an unknown id says there is no such message', async () => {
+    renderStudio('/messages/0193a000-0000-7000-8000-00000000ffff');
+    expect(await screen.findByText('No such message')).toBeTruthy();
+  });
+});
+
+describe('the Messages filters as they arrive', () => {
+  test('take a value, or all / nothing; refuse anything else', () => {
+    expect(parseMessageLogStatus('all')).toBeUndefined();
+    expect(parseMessageLogStatus('skipped')).toBe('skipped');
+    expect(() => parseMessageLogStatus('lost')).toThrow(/status must be one of/);
+    expect(parseMessageLogChannel(undefined)).toBeUndefined();
+    expect(parseMessageLogChannel('push')).toBe('push');
+    expect(() => parseMessageLogChannel('sms')).toThrow(/channel must be/);
+  });
+});

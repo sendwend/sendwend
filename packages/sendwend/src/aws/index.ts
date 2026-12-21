@@ -5,6 +5,7 @@ import {
   type DurableExecutionInvocationOutput,
   withDurableExecution,
 } from '@aws/durable-execution-sdk-js';
+import { contentRetentionMs } from '../config';
 import { longestJourneyMs } from '../engine/duration';
 import type { JourneyOutcome } from '../engine/ports';
 import { PermanentError } from '../engine/retry';
@@ -288,7 +289,9 @@ export function journeyLambda<Env extends JourneyLambdaEnv = JourneyLambdaEnv>(
       async () => {
         const { store, env } = open(context);
         await host.applyOwnBundle(env, bundleVersion());
-        await sweepMaintenance(env, store);
+        await sweepMaintenance(env, store, {
+          contentRetentionMs: contentRetentionMs(host.config),
+        });
       },
       once
     );

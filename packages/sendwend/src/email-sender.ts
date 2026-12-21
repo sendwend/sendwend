@@ -90,7 +90,14 @@ export class EmailSender implements MessageSender {
     );
     const tracked =
       message.tracking === undefined ? html : trackEmail(html, message.tracking, unsubscribeUrl);
-    await message.tracking?.commit?.();
+    await message.tracking?.commit?.({
+      channel: 'email',
+      recipient: message.recipient,
+      from: formatAddress(from),
+      ...(replyTo === undefined ? {} : { replyTo: formatAddress(replyTo) }),
+      subject,
+      html,
+    });
     const headers = unsubscribeHeaders(unsubscribeUrl, message.tracking?.unsubscribe);
     const sent = await this.options.transport.send({
       from,
@@ -105,6 +112,14 @@ export class EmailSender implements MessageSender {
       return { delivered: true, providerMessageId: sent.providerMessageId };
     }
   }
+}
+
+/** An address as a person reads it: `Name <user@host>`, or the bare address. */
+function formatAddress(address: EmailAddress): string {
+  if (typeof address === 'string') return address;
+  return address.name === undefined || address.name === ''
+    ? address.email
+    : `${address.name} <${address.email}>`;
 }
 
 /**

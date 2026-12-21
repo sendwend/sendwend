@@ -1,3 +1,4 @@
+import type { MessageContent } from '../engine/ports';
 import { SubjectMergedError, UserErasedError } from './erasure';
 import type {
   ClickContext,
@@ -330,6 +331,19 @@ export class PostgresReporting implements JourneyReporting {
       await tx.query(
         `INSERT INTO ${this.t.messageLink} (message_id, position, url, purpose) VALUES ${values} ON CONFLICT DO NOTHING`,
         [messageId, ...urls, ...purposes]
+      );
+    });
+  }
+
+  async recordContent(messageId: string, content: MessageContent): Promise<void> {
+    const { recipient, ...rest } = content;
+    await this.withOwnerRetry(async (tx) => {
+      // No copy (or one being erased): nothing to keep it under
+      if ((await this.lockMessage(tx, messageId)) === undefined) return;
+      await tx.query(
+        `INSERT INTO ${this.t.messageContent} (message_id, recipient, content) VALUES ($1, $2, $3::jsonb)
+         ON CONFLICT (message_id) DO UPDATE SET recipient = EXCLUDED.recipient, content = EXCLUDED.content`,
+        [messageId, recipient, JSON.stringify(rest)]
       );
     });
   }

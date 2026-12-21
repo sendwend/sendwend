@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import type { TFunction } from 'i18next';
 import {
   AlertTriangle,
@@ -131,6 +132,8 @@ interface Described {
   subject: string;
   /** What the entry carried, shown as a key / value table when it is opened. */
   rows: [string, string | null][];
+  /** A message copy that can be opened on its own page (the Messages page). */
+  messageId?: string;
 }
 
 function Entry({ item, last }: { item: TimelineItem; last: boolean }) {
@@ -201,6 +204,16 @@ function Entry({ item, last }: { item: TimelineItem; last: boolean }) {
               </div>
             ))}
           </dl>
+        )}
+        {open && described.messageId !== undefined && (
+          <Link
+            to="/messages/$id"
+            params={{ id: described.messageId }}
+            className="mb-2 inline-flex items-center gap-1 text-xs font-medium text-accent-text hover:underline"
+          >
+            {t('timeline.viewMessage')}
+            <ChevronRight className="size-3.5" aria-hidden />
+          </Link>
         )}
       </div>
     </li>
@@ -285,6 +298,9 @@ function describe(item: TimelineItem, t: TFunction): Described {
           row('workflow', item.workflow),
           row('step', item.nodeId),
         ],
+        ...(item.messageId === undefined || item.status === 'skipped'
+          ? {}
+          : { messageId: item.messageId }),
       };
     case 'opened':
       return {

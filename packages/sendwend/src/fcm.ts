@@ -1,7 +1,7 @@
 import type { MessageSender, OutboundMessage, SendResult } from './engine';
 import { PermanentError, awaitAnswer, isRetryableStatus } from './engine/retry';
 import { base64ToText, base64url, pemToDer } from './jwt';
-import type { PushRenderer } from './push';
+import { type PushRenderer, pushContent } from './push';
 
 /**
  * `sendwend/fcm` — push delivery through Firebase Cloud Messaging's
@@ -147,7 +147,9 @@ export class FcmPushSender implements MessageSender {
     if (message.recipient === undefined) {
       throw new Error(`FcmPushSender: no push token for '${message.subject}'`);
     }
-    const { title, body, image, url } = await this.options.render(message.template, message.props);
+    const rendered = await this.options.render(message.template, message.props);
+    const { title, body, image, url } = rendered;
+    await message.tracking?.commit?.(pushContent(message.recipient, rendered));
     const { credentials, android, apns } = this.options;
     const doFetch = this.options.fetch ?? fetch;
 

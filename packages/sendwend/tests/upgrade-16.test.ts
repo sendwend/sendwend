@@ -27,7 +27,9 @@ describe('upgrading from 15.x', () => {
   test('leaves the schema 16.0 checks for, and everyone where they were', async () => {
     await pg.exec(UPGRADE);
 
-    expect(await store.checkSchema()).toEqual([]);
+    // The 16.0 tables, all there; `message_content` came in 16.2, and the host's own migration
+    // (the regenerated drizzle file) creates it
+    expect(await store.checkSchema()).toEqual(['table "workflow"."message_content" is missing']);
     const user = await store.findSubject({ userId: 'u1' });
     expect(user).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
     expect(await store.userIdOf(user ?? '')).toBe('u1');

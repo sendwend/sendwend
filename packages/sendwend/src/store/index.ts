@@ -1,4 +1,4 @@
-import type { LinkPurpose, PushDevice } from '../engine/ports';
+import type { LinkPurpose, MessageContent, PushDevice } from '../engine/ports';
 import type { BundleIR, ConditionIR, ReentryIR, ScalarIR, WorkflowIR } from '../ir';
 
 /**
@@ -391,6 +391,13 @@ export interface JourneyReporting {
    */
   recordLinks(messageId: string, links: readonly (string | TrackedLink)[]): Promise<void>;
   /**
+   * Keep what the copy said (`message_content`), as its sender reported it just before the
+   * transport took it: a retried send writes it again, so the row holds the last attempt's. A
+   * copy that is gone, or whose owner is being erased, records nothing. Optional: a reporting of
+   * the host's own that keeps no content leaves it out.
+   */
+  recordContent?(messageId: string, content: MessageContent): Promise<void>;
+  /**
    * Record an open of the copy, judged by `judge` against the copy (its recipient and when it was
    * delivered — when it was sent, before the transport answered); `undefined` from the judge
    * records nothing. Read and written in one transaction. False for an unknown copy. The copy's
@@ -617,9 +624,22 @@ export interface JourneyStore {
   userIdOf(subject: string): Promise<string | undefined>;
   /**
    * Forget anonymous subjects last heard from before `before`, with no device and no journey
-   * running: up to `limit` of them, with their ids. Answers how many.
+   * running: up to `limit` of them, with their ids and everything recorded about them. Answers
+   * how many. The engine never calls it: a visitor is kept, as a user is, so their history is
+   * there when they sign in. A host that wants idle visitors gone calls it itself.
    */
   pruneAnonymous(before: number, limit: number): Promise<number>;
+  /**
+   * Forget subjects merged into a user (a visitor who signed in as one) before `before`: up to
+   * `limit` of them. They hold nothing; they stay a while only to refuse a write that was on its
+   * way. Answers how many.
+   */
+  pruneMerged?(before: number, limit: number): Promise<number>;
+  /**
+   * Forget what copies sent before `before` said (`message_content`): up to `limit` of them, the
+   * oldest first. Answers how many. The copies themselves, and their opens and clicks, stay.
+   */
+  pruneMessageContent?(before: number, limit: number): Promise<number>;
   /** Who an instance's entry belongs to now. */
   entryOwner(instanceId: string): Promise<string | undefined>;
 

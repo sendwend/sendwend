@@ -1,4 +1,4 @@
-import type { JourneyObserver, MessageTracking, OutboundMessage } from '../engine';
+import type { JourneyObserver, MessageContent, MessageTracking, OutboundMessage } from '../engine';
 import type { JourneyReporting, TrackedLink } from '../store';
 
 /**
@@ -16,9 +16,20 @@ import type { JourneyReporting, TrackedLink } from '../store';
  */
 export function reportingObserver(
   reporting: JourneyReporting,
-  origin: string | undefined
+  origin: string | undefined,
+  options: ReportingObserverOptions = {}
 ): JourneyObserver {
   const base = origin?.replace(/\/$/, '');
+  const keepContent = options.keepContent !== false;
+  /** What the copy said, kept unless the template is sensitive or the host keeps none. */
+  const recordContent = async (
+    message: OutboundMessage,
+    id: string,
+    content: MessageContent | undefined
+  ): Promise<void> => {
+    if (!keepContent || message.sensitive === true || content === undefined) return;
+    await reporting.recordContent?.(id, content);
+  };
 
   return {
     started: (event) => reporting.instanceStarted(event),
@@ -47,7 +58,9 @@ export function reportingObserver(
         sentAt: Date.now(),
       });
       if (message.channel === 'email') {
-        if (base === undefined) return { messageId: id };
+        if (base === undefined) {
+          return { messageId: id, commit: (content) => recordContent(message, id, content) };
+        }
         const links: TrackedLink[] = [];
         return {
           messageId: id,
@@ -58,7 +71,10 @@ export function reportingObserver(
           pixel: `${base}/t/o/${id}`,
           unsubscribe: `${base}/t/u/${id}`,
           // Before the transport takes it, so no click can reach a link not yet recorded
-          commit: () => reporting.recordLinks(id, links),
+          commit: async (content) => {
+            await reporting.recordLinks(id, links);
+            await recordContent(message, id, content);
+          },
         };
       }
       if (message.channel === 'push') {
@@ -71,6 +87,7 @@ export function reportingObserver(
               ? {}
               : { delivered_url: `${base}/t/d/${id}`, opened_url: `${base}/t/p/${id}` }),
           },
+          commit: (content) => recordContent(message, id, content),
         };
       }
       return undefined;
@@ -103,6 +120,15 @@ export function reportingObserver(
 
     finished: (event) => reporting.instanceFinished(event),
   };
+}
+
+export interface ReportingObserverOptions {
+  /**
+   * Whether what each copy said is kept (`message_content`, for the Studio): true by default,
+   * false when the config keeps none (`messages.contentRetentionDays: 0`). A sensitive template's
+   * copies are never kept.
+   */
+  keepContent?: boolean;
 }
 
 /**
@@ -180,9 +206,9 @@ function mergeTracking(
   const first = base.commit;
   const second = extra.commit;
   if (first !== undefined && second !== undefined) {
-    merged.commit = async () => {
-      await first();
-      await second();
+    merged.commit = async (content) => {
+      await first(content);
+      await second(content);
     };
   } else if (second !== undefined) {
     merged.commit = second;

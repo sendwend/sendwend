@@ -526,6 +526,18 @@ export const TABLES = {
     primaryKey: ['messageId', 'position'],
     references: [{ columns: ['messageId'], table: 'message', foreignColumns: ['id'] }],
   }),
+  messageContent: table({
+    name: 'message_content',
+    doc: "What a sent copy said, kept for a while (`messages.contentRetentionDays`, 30 by default) so the Studio can show it: an email's sender, subject and HTML as rendered (before tracking), a push's title and body. None for a sensitive template's copies. The copy's id is a UUID v7, so the retention sweep deletes by its range and needs no time column.",
+    columns: {
+      messageId: uuid,
+      recipient: text,
+      content: jsonb,
+    },
+    primaryKey: ['messageId'],
+    indexes: [['recipient']],
+    references: [{ columns: ['messageId'], table: 'message', foreignColumns: ['id'] }],
+  }),
   messageOpen: table({
     name: 'message_open',
     doc: "Every open-pixel load or push tap, classified when recorded: `machine` when no person caused it, with the deciding rule in `reason`; the request's network (never its address) kept for revisiting the rules.",

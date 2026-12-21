@@ -150,6 +150,11 @@ export interface OutboundMessage {
    * the template's `redelivery` option.
    */
   redelivery?: 'skip' | 'resend' | undefined;
+  /**
+   * The template says what the copy contains must not be kept (`sensitive: true`): the sender
+   * still reports what it sent (`MessageTracking.commit`), and the observer keeps none of it.
+   */
+  sensitive?: true | undefined;
   /** What the host's observer asked the sender to add for measuring this copy (see `MessageTracking`). */
   tracking?: MessageTracking | undefined;
 }
@@ -187,10 +192,35 @@ export interface MessageTracking {
   /**
    * Called by the sender once the links are rewritten and before the transport takes the copy:
    * what the tracking URLs resolve to is stored before anyone can click one. A throw stops the
-   * send, and the step retries it.
+   * send, and the step retries it. The built-in senders pass what the copy says (`content`), so
+   * the observer can keep it for a while (the Studio shows it); a sender of the host's own may
+   * pass nothing.
    */
-  commit?: () => Promise<void>;
+  commit?: (content?: MessageContent) => Promise<void>;
 }
+
+/**
+ * What one copy said, as its sender handed it to the transport: an email as rendered (its HTML
+ * before tracking was applied, so reading it back loads no pixel and follows no tracked link),
+ * or a push's notification. `recipient` is where it went: the address, or the device token.
+ */
+export type MessageContent =
+  | {
+      channel: 'email';
+      recipient: string;
+      from: string;
+      replyTo?: string | undefined;
+      subject: string;
+      html: string;
+    }
+  | {
+      channel: 'push';
+      recipient: string;
+      title: string;
+      body: string;
+      image?: string | undefined;
+      url?: string | undefined;
+    };
 
 /**
  * Why a message step sent nothing to a user it reached: they have no device for a push
@@ -312,6 +342,8 @@ export interface MessagePolicy {
   /** The subscription topic; null for a transactional message; absent for a channel without topics. */
   topic?: string | null;
   redelivery?: 'resend';
+  /** The template keeps no copy of what it says (`sensitive: true`). */
+  sensitive?: true;
 }
 
 /** send_event's outlet: feeds back into ingest (the event edge between workflows). */

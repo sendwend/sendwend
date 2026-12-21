@@ -225,6 +225,8 @@ export const STATS_METHODS = [
   'people',
   'person',
   'timeline',
+  'messageLog',
+  'message',
   'nodeStats',
   'metrics',
   'links',

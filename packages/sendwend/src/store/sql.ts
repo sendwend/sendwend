@@ -39,3 +39,9 @@ export function uuidv7(now = Date.now()): string {
   const hex = Buffer.from(bytes).toString('hex');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/** The smallest UUID v7 of the millisecond `at`: every id minted earlier sorts below it. */
+export function uuidFloor(at: number): string {
+  const ms = Math.max(0, Math.floor(at)).toString(16).padStart(12, '0').slice(-12);
+  return `${ms.slice(0, 8)}-${ms.slice(8, 12)}-0000-0000-000000000000`;
+}
