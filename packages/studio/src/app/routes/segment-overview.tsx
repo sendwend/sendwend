@@ -3,13 +3,13 @@ import { Link, createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card } from '../../components/card';
+import { ConditionRules } from '../../components/condition';
 import { lastDays } from '../../components/date-range';
 import { PeopleList } from '../../components/people-list';
 import { ProfileDrawer } from '../../components/profile-drawer';
 import { SeriesChart } from '../../components/series-chart';
 import { Stat } from '../../components/stat';
 import type { PeoplePage, Profile, SegmentTotals } from '../../config';
-import { conditionText } from '../../utils/condition-text';
 import { displayName } from '../../utils/label';
 import { LoadError, Missing, Retry, SourceNotice } from '../empty';
 import { DEFAULT_RANGE, Trends, percent } from '../trends';
@@ -140,44 +140,53 @@ function SegmentOverview() {
     <>
       <div className="flex-1 space-y-8 px-6 pt-2 pb-6">
         <div className="space-y-3">
-          <Card>
-            <dl className="grid gap-x-6 gap-y-4 px-4 py-4 sm:px-5 md:grid-cols-2">
-              <div className="min-w-0">
-                <dt className="text-xs text-secondary">{t('segments.definition')}</dt>
-                <dd className="mt-1.5 font-mono text-sm wrap-anywhere">
-                  {definition === undefined ? (
-                    <span className="font-sans text-amber-700 dark:text-amber-300">
-                      {t('segments.notDefined')}
-                    </span>
-                  ) : (
-                    conditionText(definition.condition)
-                  )}
-                </dd>
-                {definition?.meta?.description !== undefined && (
-                  <dd className="mt-1 text-sm text-secondary">{definition.meta.description}</dd>
+          <dl className="grid gap-3 md:grid-cols-2">
+            <Card className="px-4 py-4 sm:px-5">
+              <dt className="text-xs text-secondary">{t('segments.definition')}</dt>
+              {/* What it means, then exactly what it checks. */}
+              {definition?.meta?.description !== undefined && (
+                <dd className="mt-1 text-sm">{definition.meta.description}</dd>
+              )}
+              <dd className="mt-2">
+                {definition === undefined ? (
+                  <span className="text-sm text-amber-700 dark:text-amber-300">
+                    {t('segments.notDefined')}
+                  </span>
+                ) : (
+                  <ConditionRules
+                    /* Groups folded on one segment's page do not stay folded on the next one's. */
+                    key={id}
+                    condition={definition.condition}
+                    segmentName={(segment) =>
+                      displayName(
+                        config.segments.find((other) => other.id === segment)?.meta?.name,
+                        segment
+                      )
+                    }
+                  />
                 )}
-              </div>
-              <div className="min-w-0">
-                <dt className="text-xs text-secondary">{t('segments.usedBy')}</dt>
-                <dd className="mt-1 flex flex-wrap gap-1.5">
-                  {usedBy.length === 0 ? (
-                    <span className="mt-0.5 text-sm text-secondary">{t('segments.unused')}</span>
-                  ) : (
-                    usedBy.map(([key, ir]) => (
-                      <Link
-                        key={key}
-                        to="/workflows/$id/workflow"
-                        params={{ id: key }}
-                        className="rounded-md bg-selected px-2 py-1 text-xs font-medium text-secondary transition-colors outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
-                      >
-                        {displayName(ir.meta?.name, ir.id)}
-                      </Link>
-                    ))
-                  )}
-                </dd>
-              </div>
-            </dl>
-          </Card>
+              </dd>
+            </Card>
+            <Card className="px-4 py-4 sm:px-5">
+              <dt className="text-xs text-secondary">{t('segments.usedBy')}</dt>
+              <dd className="mt-1 flex flex-wrap gap-1.5">
+                {usedBy.length === 0 ? (
+                  <span className="mt-0.5 text-sm text-secondary">{t('segments.unused')}</span>
+                ) : (
+                  usedBy.map(([key, ir]) => (
+                    <Link
+                      key={key}
+                      to="/workflows/$id/workflow"
+                      params={{ id: key }}
+                      className="rounded-md bg-selected px-2 py-1 text-xs font-medium text-secondary transition-colors outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
+                    >
+                      {displayName(ir.meta?.name, ir.id)}
+                    </Link>
+                  ))
+                )}
+              </dd>
+            </Card>
+          </dl>
 
           {unconnected && (
             <SourceNotice

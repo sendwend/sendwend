@@ -185,6 +185,9 @@ function Segments() {
         ) : (
           <SegmentList
             items={filtered}
+            segmentName={(id) =>
+              displayName(config.segments.find((segment) => segment.id === id)?.meta?.name, id)
+            }
             {...(reports !== undefined ? { reports } : {})}
             onOpen={(id) => void navigate({ to: '/segments/$id', params: { id } })}
           />
