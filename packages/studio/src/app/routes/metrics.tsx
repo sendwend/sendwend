@@ -551,10 +551,10 @@ function MetricsTab() {
 
       {config.stats.messages !== undefined && (
         <Panel title={t('metrics.messages.title')}>
-          <table className="w-full border-separate border-spacing-0 text-sm">
+          <table className="w-full border-separate border-spacing-0 text-sm [&_tr>*:last-child]:pr-5">
             <thead>
               <tr className="text-left text-xs font-semibold">
-                <th className="border-b border-border px-4 py-2.5">
+                <th className="border-b border-border px-5 py-2.5">
                   <button
                     type="button"
                     className="inline-flex items-center gap-1"
@@ -583,7 +583,7 @@ function MetricsTab() {
             <tbody>
               {messagesStatus !== 'ready' ? (
                 <tr>
-                  <td className="px-4 py-4" colSpan={columnCount + 1}>
+                  <td className="px-5 py-4" colSpan={columnCount + 1}>
                     <StatsNotice
                       status={messagesStatus}
                       query={messagesQuery}
@@ -599,7 +599,7 @@ function MetricsTab() {
               ) : (
                 <>
                   <tr>
-                    <td className="border-b border-border px-4 py-3 align-top font-semibold">
+                    <td className="border-b border-border px-5 py-3 align-top font-semibold">
                       {t(
                         onlyTeam || toPeople.length === rows.length
                           ? 'metrics.messages.allMessages'
@@ -645,7 +645,7 @@ function MetricsTab() {
                         key={`${row.nodeId}:${row.template}:${row.channel}`}
                         className="last:[&>td]:border-b-0"
                       >
-                        <td className="border-b border-border px-4 py-3 align-top">
+                        <td className="border-b border-border px-5 py-3 align-top">
                           <span className="flex items-center gap-2">
                             <RowGlyph
                               size={14}
