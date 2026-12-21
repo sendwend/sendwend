@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createRoute, redirect } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 import { Stat } from '../../components/stat';
+import { Deliverability } from '../deliverability';
 import { FirstRun, LoadError, MissingSource } from '../empty';
 import { PageHeader } from '../page-header';
 import { Performance } from '../performance';
@@ -100,6 +101,12 @@ function Home() {
                   }
                 : {})}
             />
+          </div>
+        )}
+
+        {(config.stats?.deliverability !== undefined || Object.keys(config.emails).length > 0) && (
+          <div className="mt-10">
+            <Deliverability source={config.stats?.deliverability} emails={config.emails} />
           </div>
         )}
 

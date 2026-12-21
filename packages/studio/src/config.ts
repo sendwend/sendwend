@@ -425,6 +425,70 @@ export interface PerformanceReport {
   days: (PerformanceTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
 }
 
+/**
+ * How email is landing, over a whole range or in one day of it: what the mailbox providers sent
+ * back after the transport accepted a message, and the list of addresses the engine no longer
+ * emails because of it. Bounces and complaints arrive later than the send, from the provider's
+ * feedback (SES through SNS, Resend's webhooks), and are counted against the day the message was
+ * sent, so a day's rates are a share of that day's mail.
+ */
+export interface DeliverabilityTotals {
+  /** Emails handed to the transport. */
+  sent: number;
+  /** Of those, the ones it accepted. */
+  delivered: number;
+  /** Permanent bounces: the address does not exist or refuses mail for good. Each suppresses it. */
+  bouncedHard: number;
+  /** Temporary bounces: a full mailbox, a server that was down. The address stays. */
+  bouncedSoft: number;
+  /** Recipients who marked the message as spam. Each suppresses the address. */
+  complained: number;
+  /** Recipients who unsubscribed from the message (its topic, or all email). */
+  unsubscribed: number;
+  /**
+   * People the engine will not email at the end of the day or range: opted out of all email, an
+   * address that bounced hard, or a spam complaint. A stock, not a flow.
+   */
+  suppressed: number;
+}
+
+/** The range as a whole and day by day, every day present, oldest first. */
+export interface DeliverabilityReport {
+  totals: DeliverabilityTotals;
+  days: (DeliverabilityTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
+}
+
+/**
+ * One of a sending domain's DNS checks. `unknown` is a check that could not decide (no DKIM key
+ * under any selector tried), which is not a failure.
+ */
+export interface DomainCheck {
+  status: 'pass' | 'warn' | 'fail' | 'unknown';
+  /** Why it is not a pass. */
+  reason?:
+    | 'missing'
+    | 'multiple'
+    | 'allowsAnyone'
+    | 'neutral'
+    | 'monitorOnly'
+    | 'invalid'
+    | 'noSelector';
+  /** The record found, as published. */
+  record?: string;
+  /** DKIM: the selector whose key was found. */
+  selector?: string;
+}
+
+/** How a domain the email templates send from is set up in DNS (the dev server looks it up). */
+export interface DomainAuth {
+  domain: string;
+  spf: DomainCheck;
+  dkim: DomainCheck;
+  dmarc: DomainCheck;
+  /** ISO time of the lookup. */
+  checkedAt: string;
+}
+
 /** A segment over a range, or on one day of it. Everything is about its current members. */
 export interface SegmentTotals {
   /** Its size at the end of the day or range; null before the first one was recorded. */
@@ -616,6 +680,10 @@ export interface StatsSource {
   performance?: (
     range: Pick<StatsRange, 'from' | 'to'>
   ) => Promise<PerformanceReport> | PerformanceReport;
+  /** Bounces, complaints, unsubscribes and the suppression list (Home's Deliverability cards). */
+  deliverability?: (
+    range: Pick<StatsRange, 'from' | 'to'>
+  ) => Promise<DeliverabilityReport> | DeliverabilityReport;
   /** Size per segment. */
   segments?: () => Promise<SegmentReport[]> | SegmentReport[];
   /** One segment's numbers (its page): who can be reached, who is joining, how they respond. */

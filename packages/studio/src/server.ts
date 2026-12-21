@@ -14,6 +14,8 @@ import {
 } from 'vite';
 import svgr from 'vite-plugin-svgr';
 import { readCloudflareConfig } from './cloudflare-config';
+import type { DomainAuth } from './config';
+import { checkDomain, isDomain } from './server/domain-auth';
 import {
   STATS_METHODS,
   type StatsMethod,
@@ -424,6 +426,9 @@ export function studioRequestRejection(req: Pick<IncomingMessage, 'headers'>): s
  * write routes earlier versions served (`/__studio/envelope`,
  * `/__studio/addresses`, POST `/__studio/node`) are gone rather than hidden.
  */
+/** How long a domain's DNS answer is reused. */
+const DOMAIN_AUTH_TTL_MS = 5 * 60_000;
+
 export function studioApiPlugin(cwd: string): Plugin {
   const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
     res.statusCode = status;
@@ -459,6 +464,46 @@ export function studioApiPlugin(cwd: string): Plugin {
           return;
         }
         sendJson(res, 200, { file: relative(cwd, found.file), line: found.line });
+      });
+
+      /*
+       * SPF, DKIM and DMARC of a domain the templates send from, for Home's Deliverability
+       * section. A DNS read, nothing else; answers are kept a few minutes so every visit to Home
+       * does not ask again.
+       */
+      const domainAuth = new Map<string, { at: number; answer: Promise<DomainAuth> }>();
+      server.middlewares.use('/__studio/domain-auth', (req, res) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.setHeader('allow', 'GET, HEAD');
+          sendJson(res, 405, { error: 'the studio is read-only: GET only' });
+          return;
+        }
+        const rejection = studioRequestRejection(req);
+        if (rejection !== undefined) {
+          sendJson(res, 403, { error: rejection });
+          return;
+        }
+        const domain = (
+          new URL(req.url ?? '/', 'http://internal').searchParams.get('domain') ?? ''
+        ).toLowerCase();
+        if (!isDomain(domain)) {
+          sendJson(res, 422, { error: `'${domain}' is not a domain` });
+          return;
+        }
+        let cached = domainAuth.get(domain);
+        if (cached === undefined || Date.now() - cached.at > DOMAIN_AUTH_TTL_MS) {
+          cached = { at: Date.now(), answer: checkDomain(domain) };
+          domainAuth.set(domain, cached);
+        }
+        const { answer } = cached;
+        void (async () => {
+          try {
+            sendJson(res, 200, await answer);
+          } catch (error) {
+            domainAuth.delete(domain);
+            sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+          }
+        })();
       });
 
       /* Registered after the routes above, so it only sees what none of them took. */

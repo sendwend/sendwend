@@ -1,4 +1,6 @@
 import {
+  type DeliverabilityReport,
+  type DeliverabilityTotals,
   type DeviceOwner,
   type Granularity,
   type LinkStat,
@@ -829,6 +831,62 @@ function performanceFor(range: Pick<StatsRange, 'from' | 'to'>): PerformanceRepo
   };
 }
 
+/**
+ * One day of email as the providers answered it: a fraction of a percent bounces, a few in ten
+ * thousand complain, and once in a while a stale list goes out and the hard bounces jump.
+ */
+function deliverabilityDay(date: string): Omit<DeliverabilityTotals, 'suppressed'> {
+  const sent = Math.round(performanceDay(date).messages * 0.68);
+  const stale = pseudoRandom(`deliv:${date}:stale`, 23) === 0;
+  const bouncedHard = Math.round(
+    sent * (stale ? 0.028 : 0.003 + pseudoRandom(`deliv:${date}:h`, 6) / 1000)
+  );
+  const bouncedSoft = Math.round(sent * (0.002 + pseudoRandom(`deliv:${date}:s`, 5) / 1000));
+  const delivered = sent - bouncedHard - bouncedSoft;
+  return {
+    sent,
+    delivered,
+    bouncedHard,
+    bouncedSoft,
+    complained: Math.round(delivered * (0.0002 + pseudoRandom(`deliv:${date}:c`, 5) / 10_000)),
+    unsubscribed: Math.round(delivered * (0.0015 + pseudoRandom(`deliv:${date}:u`, 15) / 10_000)),
+  };
+}
+
+/** Hard bounces and complaints suppress the address; about two in five unsubscribes are from all email. */
+const newlySuppressed = (day: Omit<DeliverabilityTotals, 'suppressed'>) =>
+  day.bouncedHard + day.complained + Math.round(day.unsubscribed * 0.4);
+
+function deliverabilityFor(range: Pick<StatsRange, 'from' | 'to'>): DeliverabilityReport {
+  let suppressed = 1_200;
+  for (
+    const day = parseDay('2026-01-01');
+    isoDay(day) < range.from;
+    day.setDate(day.getDate() + 1)
+  ) {
+    suppressed += newlySuppressed(deliverabilityDay(isoDay(day)));
+  }
+  const days = daysIn(range).map((date) => {
+    const day = deliverabilityDay(date);
+    suppressed += newlySuppressed(day);
+    return Object.assign(day, { date, suppressed });
+  });
+  const sum = (key: Exclude<keyof DeliverabilityTotals, 'suppressed'>) =>
+    days.reduce((total, day) => total + day[key], 0);
+  return {
+    totals: {
+      sent: sum('sent'),
+      delivered: sum('delivered'),
+      bouncedHard: sum('bouncedHard'),
+      bouncedSoft: sum('bouncedSoft'),
+      complained: sum('complained'),
+      unsubscribed: sum('unsubscribed'),
+      suppressed,
+    },
+    days,
+  };
+}
+
 const messageLog = demoMessages(
   PEOPLE,
   (id) => timelineFor(id),
@@ -840,6 +898,7 @@ const irOf = (workflowName: string): WorkflowIR | undefined =>
 
 export const demoStats: StatsSource = {
   performance: performanceFor,
+  deliverability: deliverabilityFor,
   segment: segmentFor,
   people: peopleFor,
   timeline: timelineFor,

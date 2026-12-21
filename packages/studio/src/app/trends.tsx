@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lastDays, parseIsoDay } from '../components/date-range';
 import { MetricCard, type Trend } from '../components/metric-card';
@@ -47,6 +47,11 @@ interface Props<T> {
   cards: readonly TrendCard<T>[];
   /** The grid's columns from `xl`. */
   columns?: 3 | 4;
+  /**
+   * A line between the heading and the cards, from the range's totals: undefined while they load,
+   * so the line can hold its place.
+   */
+  summary?: (totals: T | undefined) => ReactNode;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -62,6 +67,7 @@ export function Trends<T extends object>({
   source,
   cards,
   columns = 3,
+  summary,
 }: Props<T>) {
   const { t, i18n } = useTranslation();
   const tabsId = useId();
@@ -144,6 +150,10 @@ export function Trends<T extends object>({
           onChange={setDays}
         />
       </div>
+
+      {summary !== undefined && (status === 'ready' || status === 'pending') && (
+        <div className="mb-3">{summary(report?.totals)}</div>
+      )}
 
       {/* While the range loads, the cards stand empty (a dash, no line) in the space they will
           fill, so the page does not jump when the numbers arrive. */}

@@ -39,6 +39,48 @@ export default {
     openRate: 'Open rate',
     clicked: '{{rate}} clicked',
     conversionHint: '{{rate}} of entered',
+    deliverability: {
+      title: 'Deliverability',
+      subtitle:
+        'Whether your email lands: what the mailbox providers sent back, and who you no longer email.',
+      reputation: 'Sender reputation',
+      standing: { good: 'Good', watch: 'Watch', risk: 'At risk' },
+      limits:
+        'Hard bounces {{bounce}} (SES reviews an account from {{bounceLimit}}) · complaints {{complaint}} (Gmail’s limit is {{complaintLimit}})',
+      nothingSent: 'No email sent in this range',
+      bounceRate: 'Bounce rate',
+      bounced: 'All bounces',
+      hard: 'Hard',
+      soft: 'Soft',
+      complaintRate: 'Spam complaint rate',
+      unsubscribeRate: 'Unsubscribe rate',
+      suppressed: 'Suppression list',
+      domains: 'Sending domains',
+      lookingUp: 'Looking up DNS…',
+      lookupFailed: 'Could not look up DNS',
+      checkedAt: 'Checked at {{time}}',
+      selector: 'selector {{selector}}',
+      check: { pass: 'Pass', warn: 'Weak', fail: 'Fail', unknown: 'Not found' },
+      reason: {
+        missing: 'No record',
+        multiple: 'More than one record',
+        allowsAnyone: '+all lets anyone send',
+        neutral: 'Does not end in -all or ~all',
+        monitorOnly: 'p=none: monitors only',
+        invalid: 'Unreadable policy',
+        noSelector: 'No key under the usual selectors',
+      },
+      alerts: {
+        bounce:
+          'Hard bounces are at {{rate}}, past {{limit}}. Check recently imported addresses and stop emailing ones that never engage.',
+        complaint:
+          'Spam complaints are at {{rate}}, past {{limit}}. Make the unsubscribe link easy to find and email inactive people less.',
+        spf: '{{domain}} SPF: {{reason}}. Receivers cannot tell your provider may send as this domain.',
+        dkim: '{{domain}} DKIM: {{reason}}. Gmail and Yahoo require signed mail from bulk senders.',
+        dmarc:
+          '{{domain}} DMARC: {{reason}}. Gmail and Yahoo require a DMARC record from bulk senders.',
+      },
+    },
     performance: {
       notMeasured: 'Nothing measured in this range',
       title: 'Performance',

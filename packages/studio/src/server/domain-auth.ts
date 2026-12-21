@@ -1,0 +1,129 @@
+import { resolveTxt } from 'node:dns/promises';
+import type { DomainAuth, DomainCheck } from '../config';
+
+/**
+ * The TXT records at a name, each joined from its strings: none when the name exists without
+ * any, null when the name does not exist at all (NXDOMAIN). Anything else (no network, a
+ * resolver timing out) throws: it says nothing about the domain.
+ */
+export type TxtLookup = (name: string) => Promise<string[] | null>;
+
+export const systemTxt: TxtLookup = async (name) => {
+  try {
+    return (await resolveTxt(name)).map((parts) => parts.join(''));
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code === 'ENODATA') return [];
+    if (code === 'ENOTFOUND') return null;
+    throw error;
+  }
+};
+
+/**
+ * Where the usual providers publish their DKIM key: Resend (`resend`), Google Workspace
+ * (`google`), Microsoft 365 (`selector1`, `selector2`), SendGrid (`s1`, `s2`), Mailchimp (`k1`),
+ * Postmark (`pm`), Mailgun (`mx`, `smtp`, `mailo`) and the generic names. Amazon SES's Easy DKIM
+ * selectors are tokens of the account's own, which no list can guess: there DKIM reads unknown.
+ */
+export const COMMON_DKIM_SELECTORS = [
+  'resend',
+  'google',
+  'selector1',
+  'selector2',
+  's1',
+  's2',
+  'k1',
+  'pm',
+  'mx',
+  'smtp',
+  'mailo',
+  'default',
+  'dkim',
+  'mail',
+] as const;
+
+const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+
+/** A domain the lookup may be asked about: a plain hostname, never an address or a URL. */
+export function isDomain(value: string): boolean {
+  return HOSTNAME.test(value);
+}
+
+const tag = (record: string, name: string) =>
+  record
+    .split(';')
+    .map((part) => part.trim().split('='))
+    .find(([key]) => key.trim().toLowerCase() === name)?.[1]
+    ?.trim()
+    .toLowerCase();
+
+/**
+ * SPF: exactly one `v=spf1` record (two is a permanent error to every receiver), ending in a
+ * fail (`-all`) or soft fail (`~all`). `+all` lets anyone send as the domain, `?all` says
+ * nothing, and a record with no `all` at all is neutral too.
+ */
+export function checkSpf(records: string[]): DomainCheck {
+  const spf = records.filter((record) => /^v=spf1(\s|$)/i.test(record));
+  if (spf.length === 0) return { status: 'fail', reason: 'missing' };
+  if (spf.length > 1) return { status: 'fail', reason: 'multiple', record: spf.join(' | ') };
+  const [record] = spf as [string];
+  const all = /(^|\s)([-~+?]?)all(\s|$)/i.exec(record)?.[2];
+  if (all === '+') return { status: 'fail', reason: 'allowsAnyone', record };
+  if (all === undefined || all === '?') return { status: 'warn', reason: 'neutral', record };
+  return { status: 'pass', record };
+}
+
+/**
+ * DMARC at `_dmarc.<domain>`: Gmail and Yahoo require one from bulk senders, `p=none` included;
+ * only `quarantine` or `reject` tells receivers to act on a message that fails.
+ */
+export function checkDmarc(records: string[]): DomainCheck {
+  const dmarc = records.filter((record) => /^v=DMARC1(\s*;|$)/i.test(record));
+  if (dmarc.length === 0) return { status: 'fail', reason: 'missing' };
+  if (dmarc.length > 1) return { status: 'fail', reason: 'multiple', record: dmarc.join(' | ') };
+  const [record] = dmarc as [string];
+  const policy = tag(record, 'p');
+  if (policy === 'reject' || policy === 'quarantine') return { status: 'pass', record };
+  if (policy === 'none') return { status: 'warn', reason: 'monitorOnly', record };
+  return { status: 'fail', reason: 'invalid', record };
+}
+
+/** A DKIM key record: `v=DKIM1` or a public key (`p=`), and not a revoked one (an empty `p=`). */
+const isDkimKey = (record: string) => {
+  const key = tag(record, 'p');
+  return (/^v=DKIM1(\s*;|$)/i.test(record) || key !== undefined) && key !== '';
+};
+
+/**
+ * Every domain the project's email templates send from, checked for SPF, DKIM and DMARC. DKIM is
+ * a pass on the first selector that has a key; with none found it is `unknown`, not a failure:
+ * the key may sit under a selector nobody listed.
+ */
+export async function checkDomain(
+  domain: string,
+  options: { selectors?: readonly string[]; lookup?: TxtLookup } = {}
+): Promise<DomainAuth> {
+  const lookup = options.lookup ?? systemTxt;
+  const selectors = [...new Set([...(options.selectors ?? []), ...COMMON_DKIM_SELECTORS])];
+  const [root, dmarc] = await Promise.all([lookup(domain), lookup(`_dmarc.${domain}`)]);
+  /* A domain that does not exist has no records to judge; more likely, this resolver is not
+     reaching the real DNS. Either way, a row of fails would be the wrong answer. */
+  if (root === null) throw new Error(`${domain} does not resolve`);
+  const keys = await Promise.all(
+    selectors.map(async (selector) => ({
+      selector,
+      records: (await lookup(`${selector}._domainkey.${domain}`)) ?? [],
+    }))
+  );
+  const found = keys.find(({ records }) => records.some(isDkimKey));
+  return {
+    domain,
+    spf: checkSpf(root),
+    dkim:
+      found === undefined
+        ? { status: 'unknown', reason: 'noSelector' }
+        : { status: 'pass', selector: found.selector },
+    dmarc: checkDmarc(dmarc ?? []),
+    checkedAt: new Date().toISOString(),
+  };
+}
