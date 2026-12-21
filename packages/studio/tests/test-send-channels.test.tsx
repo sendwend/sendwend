@@ -84,7 +84,11 @@ function capture(answer: () => ReturnType<Sender['send']> = () => Promise.resolv
 describe('Slack and Discord', () => {
   test('the page learns which variable holds the webhook, never its URL', () => {
     const set = webhookStatus('slack', config, 'churn', { WEBHOOK_SLACK_CS: SLACK });
-    expect(set).toEqual({ state: 'ready', variables: ['WEBHOOK_SLACK_CS'] });
+    expect(set).toEqual({
+      state: 'ready',
+      variables: ['WEBHOOK_SLACK_CS'],
+      id: expect.stringMatching(/^[0-9a-f]{16}$/) as string,
+    });
     expect(webhookStatus('slack', config, 'churn', {})).toEqual({
       state: 'missing',
       variables: ['WEBHOOK_SLACK_CS'],
@@ -107,7 +111,7 @@ describe('Slack and Discord', () => {
     });
     const project = defineConfig({ workflows: [], templates: { slack: { chosen } } });
     const env = { TEST: SLACK, LIVE: `${SLACK}-live` };
-    expect(webhookStatus('slack', project, 'chosen', env)).toEqual({
+    expect(webhookStatus('slack', project, 'chosen', env)).toMatchObject({
       state: 'ready',
       variables: ['TEST'],
     });
@@ -133,6 +137,89 @@ describe('Slack and Discord', () => {
         status: 412,
         message: `the template's webhook is not a valid URL: ${name}`,
       });
+    }
+  });
+
+  test('one that could not be read names all it looked at', () => {
+    const checked = slackTemplate({
+      id: 'checked',
+      title: 'Checked',
+      props: z.strictObject({}),
+      preview: {},
+      webhook: (env: Record<string, string | undefined>) =>
+        new URL((env.ENVIRONMENT === 'production' ? env.LIVE : (env.OVER ?? env.TEAM)) ?? '').href,
+      content: () => ({ text: 'Hi' }),
+    });
+    const project = defineConfig({ workflows: [], templates: { slack: { checked } } });
+    const status = (env: Record<string, string>) => webhookStatus('slack', project, 'checked', env);
+    /* The override is optional: naming it alone would point away from the one that is wrong. */
+    expect(status({ TEAM: 'hooks.slack.com/x' })).toEqual({
+      state: 'failed',
+      variables: ['OVER', 'TEAM'],
+    });
+    expect(status({ OVER: 'hooks.slack.com/x' })).toEqual({
+      state: 'invalid',
+      variables: ['OVER'],
+    });
+    expect(status({})).toEqual({ state: 'missing', variables: ['OVER', 'TEAM'] });
+  });
+
+  test('a URL with credentials is refused, not quoted', () => {
+    const env = { WEBHOOK_SLACK_CS: 'https://user:secret@proxy.example/hook' };
+    expect(webhookStatus('slack', config, 'churn', env)).toEqual({
+      state: 'invalid',
+      variables: ['WEBHOOK_SLACK_CS'],
+    });
+  });
+
+  test('does not go to another webhook than the one shown', async () => {
+    const sent: unknown[] = [];
+    const send = (own: string | undefined, url: string) =>
+      sendTestWebhook({
+        channel: 'slack',
+        config,
+        request: parseWebhookRequest('slack', JSON.stringify({ key: 'churn', own })),
+        env: { WEBHOOK_SLACK_CS: url },
+        senders: () => ({
+          send: (message) => {
+            sent.push(message.template);
+            return Promise.resolve(undefined);
+          },
+        }),
+      });
+    const { id } = webhookStatus('slack', config, 'churn', { WEBHOOK_SLACK_CS: SLACK });
+    await expect(send(id, `${SLACK}-live`)).rejects.toMatchObject({ status: 409 });
+    expect(sent).toEqual([]);
+    await send(id, SLACK);
+    expect(sent).toEqual(['churn']);
+  });
+
+  test('asks Discord to answer once the message is saved; a refusal it cannot read stays one', async () => {
+    const original = globalThis.fetch;
+    const urls: string[] = [];
+    let response = new Response('{}', { status: 200 });
+    globalThis.fetch = (input) => {
+      urls.push(input instanceof Request ? input.url : String(input));
+      return Promise.resolve(response);
+    };
+    const send = () =>
+      sendTestWebhook({
+        channel: 'discord',
+        config,
+        request: { key: 'joined' },
+        env: { WEBHOOK_DISCORD: `${DISCORD}?thread_id=7` },
+      });
+    try {
+      await send();
+      expect(urls).toEqual([`${DISCORD}?thread_id=7&wait=true`]);
+      const broken = new ReadableStream({ start: (stream) => stream.error(new Error('cut')) });
+      response = new Response(broken, { status: 400 });
+      await expect(send()).rejects.toMatchObject({
+        status: 502,
+        message: 'not delivered: HTTP 400',
+      });
+    } finally {
+      globalThis.fetch = original;
     }
   });
 

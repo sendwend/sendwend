@@ -510,6 +510,7 @@ export default {
         ready: '发到这个模板自己的 webhook',
         missing: '这个模板的 webhook 还没有设置',
         invalid: '这个模板的 webhook 不是有效的 URL',
+        failed: '读取这个模板的 webhook 失败',
       },
       toGiven: '发到上面填写的 webhook',
       everyoneSees: '这是一条真实消息，频道里的所有人都会看到。',

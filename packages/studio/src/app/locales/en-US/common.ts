@@ -529,6 +529,7 @@ export default {
         ready: 'Posts to this template’s own webhook',
         missing: 'This template’s webhook is not set',
         invalid: 'This template’s webhook is not a valid URL',
+        failed: 'This template’s webhook could not be read',
       },
       toGiven: 'Posts to the webhook above',
       everyoneSees: 'It is a real message: everyone in that channel sees it.',

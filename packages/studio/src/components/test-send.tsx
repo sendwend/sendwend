@@ -424,8 +424,9 @@ const SERVICE = {
 } as const;
 
 interface WebhookStatus {
-  state: 'ready' | 'missing' | 'invalid';
+  state: 'ready' | 'missing' | 'invalid' | 'failed';
   variables: string[];
+  id?: string;
 }
 
 /** Where the message goes: the webhook given above, or the template's own. */
@@ -481,7 +482,8 @@ function WebhookTest({
     send: () => {
       const body = {
         key: templateKey,
-        ...(given === '' ? {} : { webhook: given }),
+        /* The one shown, so that a send does not go to another set meanwhile. */
+        ...(asking ? { webhook: given } : { own: own?.id }),
         ...(props === undefined ? {} : { props }),
       };
       return channel === 'slack'

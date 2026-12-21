@@ -107,13 +107,15 @@ describe('a Slack or Discord template', () => {
   const button = <TestSendButton channel="slack" templateKey="churn" props={{ plan: 'free' }} />;
 
   test("goes to the template's own webhook, named by its variable, and says who sees it", async () => {
-    status = { state: 'ready', variables: ['WEBHOOK_SLACK_CS'] };
+    status = { state: 'ready', variables: ['WEBHOOK_SLACK_CS'], id: 'shown' };
     const user = openOn(button);
     await user.click(toggle());
     expect(await screen.findByText('WEBHOOK_SLACK_CS')).toBeDefined();
     expect(screen.getByText(/everyone in that channel sees it/)).toBeDefined();
     await user.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(posts).toEqual([{ key: 'churn', props: { plan: 'free' } }]));
+    await waitFor(() =>
+      expect(posts).toEqual([{ key: 'churn', own: 'shown', props: { plan: 'free' } }])
+    );
   });
 
   test("asks for a webhook only to replace the template's own, and back", async () => {
