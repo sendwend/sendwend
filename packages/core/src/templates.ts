@@ -90,8 +90,14 @@ export type EmailTemplateTopic<T extends string = string> =
       readonly unsubscribeUrl?: string;
     };
 
-export interface EmailTemplate<S extends PropsSchema = PropsSchema, T extends string = string>
+export interface EmailTemplate<
+  S extends PropsSchema = PropsSchema,
+  T extends string = string,
+  Id extends string = string,
+>
   extends TemplateBase<S>, EmailMetadata, SensitiveOption {
+  /** Wire identity, unique per channel: the literal the definition gave (`'sign_in_code'`). */
+  readonly id: Id;
   readonly kind: 'email-template';
   readonly version: 1;
   /** The subject line: as written, or from the parsed props (see `EmailSubject`). */
@@ -102,8 +108,14 @@ export interface EmailTemplate<S extends PropsSchema = PropsSchema, T extends st
   readonly component: (props: Readonly<core.output<S>>) => unknown;
 }
 
-export interface PushTemplate<S extends PropsSchema = PropsSchema, T extends string = string>
+export interface PushTemplate<
+  S extends PropsSchema = PropsSchema,
+  T extends string = string,
+  Id extends string = string,
+>
   extends TemplateBase<S>, SensitiveOption {
+  /** Wire identity, unique per channel: the literal the definition gave. */
+  readonly id: Id;
   readonly kind: 'push-template';
   readonly version: 1;
   /** The subscription topic the push belongs to; null for a transactional push. */
@@ -122,8 +134,8 @@ export type EmailSubject<P = Record<string, unknown>> = string | ((props: Readon
 /** Strips a Promise return out of the accepted callback types: async content is rejected at the type level. */
 export type Sync<T> = T extends Promise<unknown> ? never : T;
 
-export interface EmailTemplateBase<S extends PropsSchema> {
-  id: string;
+export interface EmailTemplateBase<S extends PropsSchema, Id extends string = string> {
+  id: Id;
   title: string;
   description?: string;
   from: EmailAddress;
@@ -142,10 +154,11 @@ export interface EmailTemplateBase<S extends PropsSchema> {
 export type EmailTemplateDefinition<
   S extends PropsSchema,
   T extends string = string,
-> = EmailTemplateBase<S> & EmailTemplateTopic<T>;
+  Id extends string = string,
+> = EmailTemplateBase<S, Id> & EmailTemplateTopic<T>;
 
-export interface PushTemplateBase<S extends PropsSchema, R> {
-  id: string;
+export interface PushTemplateBase<S extends PropsSchema, R, Id extends string = string> {
+  id: Id;
   title: string;
   description?: string;
   props: S;
@@ -161,11 +174,14 @@ export type PushTemplateDefinition<
   S extends PropsSchema,
   R,
   T extends string = string,
-> = PushTemplateBase<S, R> & TemplateTopic<T>;
+  Id extends string = string,
+> = PushTemplateBase<S, R, Id> & TemplateTopic<T>;
 
-export function emailTemplate<S extends PropsSchema, T extends string = never>(
-  definition: EmailTemplateDefinition<S, T>
-): EmailTemplate<S, T> {
+export function emailTemplate<
+  S extends PropsSchema,
+  T extends string = never,
+  const Id extends string = string,
+>(definition: EmailTemplateDefinition<S, T, Id>): EmailTemplate<S, T, Id> {
   return declareEmail(definition, undefined);
 }
 
@@ -173,7 +189,8 @@ export function pushTemplate<
   S extends PropsSchema,
   R extends PushContent,
   T extends string = never,
->(definition: PushTemplateDefinition<S, R, T>): PushTemplate<S, T> {
+  const Id extends string = string,
+>(definition: PushTemplateDefinition<S, R, T, Id>): PushTemplate<S, T, Id> {
   return declarePush(definition, undefined);
 }
 
@@ -184,12 +201,21 @@ export function pushTemplate<
 export function templatesFor<C extends Contract>(
   contract: C
 ): {
-  emailTemplate: <S extends PropsSchema, T extends Topic<C> = never>(
-    definition: EmailTemplateDefinition<S, T>
-  ) => EmailTemplate<S, T>;
-  pushTemplate: <S extends PropsSchema, R extends PushContent, T extends Topic<C> = never>(
-    definition: PushTemplateDefinition<S, R, T>
-  ) => PushTemplate<S, T>;
+  emailTemplate: <
+    S extends PropsSchema,
+    T extends Topic<C> = never,
+    const Id extends string = string,
+  >(
+    definition: EmailTemplateDefinition<S, T, Id>
+  ) => EmailTemplate<S, T, Id>;
+  pushTemplate: <
+    S extends PropsSchema,
+    R extends PushContent,
+    T extends Topic<C> = never,
+    const Id extends string = string,
+  >(
+    definition: PushTemplateDefinition<S, R, T, Id>
+  ) => PushTemplate<S, T, Id>;
 } {
   return {
     emailTemplate: (definition) => declareEmail(definition, contract),
@@ -197,10 +223,10 @@ export function templatesFor<C extends Contract>(
   };
 }
 
-function declareEmail<S extends PropsSchema, T extends string>(
-  definition: EmailTemplateDefinition<S, T>,
+function declareEmail<S extends PropsSchema, T extends string, Id extends string>(
+  definition: EmailTemplateDefinition<S, T, Id>,
   contract: Contract | undefined
-): EmailTemplate<S, T> {
+): EmailTemplate<S, T, Id> {
   assertTemplateId(definition.id, 'emailTemplate');
   const where = `emailTemplate('${definition.id}')`;
   assertEmailMetadata(definition, where);
@@ -209,7 +235,7 @@ function declareEmail<S extends PropsSchema, T extends string>(
   parsePreview(definition.props, definition.preview, 'email', definition.title);
   assertEmailSubject(definition, where);
   assertSensitive(definition, where);
-  const { topic, transactional, ...rest } = definition as EmailTemplateBase<S> & {
+  const { topic, transactional, ...rest } = definition as EmailTemplateBase<S, Id> & {
     topic?: T;
     transactional?: true;
     unsubscribeUrl?: string;
@@ -218,10 +244,15 @@ function declareEmail<S extends PropsSchema, T extends string>(
   return { kind: 'email-template', version: 1, ...rest, topic: topic ?? null };
 }
 
-function declarePush<S extends PropsSchema, R extends PushContent, T extends string>(
-  definition: PushTemplateDefinition<S, R, T>,
+function declarePush<
+  S extends PropsSchema,
+  R extends PushContent,
+  T extends string,
+  Id extends string,
+>(
+  definition: PushTemplateDefinition<S, R, T, Id>,
   contract: Contract | undefined
-): PushTemplate<S, T> {
+): PushTemplate<S, T, Id> {
   assertTemplateId(definition.id, 'pushTemplate');
   const where = `pushTemplate('${definition.id}')`;
   assertTemplateTopic(definition, where, 'push');
@@ -229,7 +260,7 @@ function declarePush<S extends PropsSchema, R extends PushContent, T extends str
   assertSupportedSchema(definition.props, definition.title);
   parsePreview(definition.props, definition.preview, 'push', definition.title);
   assertSensitive(definition, where);
-  const { topic, transactional, ...rest } = definition as PushTemplateBase<S, R> & {
+  const { topic, transactional, ...rest } = definition as PushTemplateBase<S, R, Id> & {
     topic?: T;
     transactional?: true;
   };
@@ -239,7 +270,7 @@ function declarePush<S extends PropsSchema, R extends PushContent, T extends str
     version: 1,
     ...rest,
     topic: topic ?? null,
-  } as unknown as PushTemplate<S, T>;
+  } as unknown as PushTemplate<S, T, Id>;
 }
 
 function assertSensitive(definition: { sensitive?: unknown }, where: string): void {

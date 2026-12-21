@@ -34,6 +34,7 @@ import {
 } from './ingest';
 import type { JourneyEnv } from './platform';
 import { changeSubscriptions, parseSubscriptionEntries } from './subscriptions';
+import { type TransactionalParts, sendTransactional } from './transactional';
 
 /**
  * The HTTP surface, as one route table: the bare ingest API (`handleRequest`) and the routes
@@ -67,6 +68,11 @@ export interface HostParts {
   tracking?: TrackingOptions | undefined;
   /** `POST /segments/sweep`. */
   sweep?: (() => Promise<SweepResult>) | undefined;
+  /**
+   * `POST /messages/email` and `POST /messages/push`: the host's sender, observer and templates,
+   * made when such a request arrives.
+   */
+  transactional?: (() => Omit<TransactionalParts, 'store'>) | undefined;
 }
 
 export interface ServeContext {
@@ -157,6 +163,8 @@ function safeDecodeSegment(raw: string): string | undefined {
 async function userSubject(store: JourneyStore, userId: string): Promise<string> {
   return (await store.resolveSubject({ userId }, Date.now())).subject;
 }
+
+const TRANSACTIONAL = /^\/messages\/(email|push)$/;
 
 const SUBSCRIPTIONS = /^\/subscriptions\/[^/]+$/;
 const subscriptionsUser = (url: URL) =>
@@ -273,6 +281,37 @@ const routes: readonly Route[] = [
       const recorded =
         subject !== undefined && (await recordPushOpen(store.reporting, subject, messageId));
       return json({ ok: true, recorded });
+    },
+  },
+  {
+    method: 'POST',
+    path: TRANSACTIONAL,
+    auth: 'api',
+    async handle({ request, url, store, host }) {
+      if (host.transactional === undefined) return notFound();
+      const channel = url.pathname === '/messages/email' ? 'email' : 'push';
+      const body = await readJson(request);
+      if (!isPlainObject(body)) {
+        return json({ error: 'the body must be a JSON object', code: 'invalid_request' }, 400);
+      }
+      try {
+        const result = await sendTransactional(
+          channel,
+          body,
+          request.headers.get('idempotency-key'),
+          { ...host.transactional(), store }
+        );
+        return json(result.body, result.status);
+      } catch (error) {
+        // Every refusal says its code, so a caller can branch on it rather than on the message
+        if (error instanceof TemplateValidationError) {
+          return json({ error: error.message, code: 'invalid_props', issues: error.issues }, 400);
+        }
+        if (error instanceof UserErasedError) {
+          return json({ error: 'user is erased', code: 'recipient_erased' }, 410);
+        }
+        throw error;
+      }
     },
   },
   {

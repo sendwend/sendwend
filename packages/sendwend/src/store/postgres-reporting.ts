@@ -4,6 +4,7 @@ import type {
   ClickContext,
   Engagement,
   JourneyReporting,
+  MessageOutcome,
   MessageRecord,
   MessageSummary,
   TrackedLink,
@@ -315,6 +316,37 @@ export class PostgresReporting implements JourneyReporting {
         [idempotencyKey, result.reason]
       );
     }
+  }
+
+  async messagesByKey(idempotencyKey: string): Promise<MessageOutcome[]> {
+    // In a transaction, so Hyperdrive answers from the database (see messageSettled)
+    const rows = await this.sql.transaction((tx) =>
+      tx.query<{
+        id: string;
+        idempotency_key: string;
+        template: string;
+        channel: string;
+        claimed_at: number | null;
+        delivered_at: number | null;
+        undelivered_reason: string | null;
+      }>(
+        `SELECT id, idempotency_key, template, channel, ${MS('claimed_at')} AS claimed_at,
+           ${MS('delivered_at')} AS delivered_at, undelivered_reason
+         FROM ${this.t.message}
+         WHERE idempotency_key = $1 OR starts_with(idempotency_key, $1 || '#')
+         ORDER BY idempotency_key`,
+        [idempotencyKey]
+      )
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      idempotencyKey: row.idempotency_key,
+      template: row.template,
+      channel: row.channel,
+      claimedAt: row.claimed_at ?? undefined,
+      deliveredAt: row.delivered_at ?? undefined,
+      undeliveredReason: row.undelivered_reason ?? undefined,
+    }));
   }
 
   async recordLinks(messageId: string, links: readonly (string | TrackedLink)[]): Promise<void> {

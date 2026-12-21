@@ -230,7 +230,10 @@ async function reached(node: NodeIR, ir: WorkflowIR, ctx: JourneyContext): Promi
  * delivery record is the source of truth, no resend on uncertainty). Do not "fix" this back to
  * at-least-once: set `redelivery: 'resend'` on the templates that need it instead.
  */
-async function deliver(message: OutboundMessage, ctx: JourneyContext): Promise<void> {
+export async function deliver(
+  message: OutboundMessage,
+  ctx: Pick<JourneyContext, 'observer' | 'messages'>
+): Promise<void> {
   const observer = ctx.observer;
   // A replayed step whose copy an earlier run already settled: the transport took it once
   if (await observer?.messageSettled?.(message)) return;
@@ -331,7 +334,7 @@ async function reportSkip(
 async function settleUncertain(
   copy: OutboundMessage,
   reason: 'no_answer' | 'unconfirmed',
-  ctx: JourneyContext
+  ctx: Pick<JourneyContext, 'observer'>
 ): Promise<void> {
   try {
     await ctx.observer?.messageSent?.(copy, { delivered: false, reason });

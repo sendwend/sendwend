@@ -307,4 +307,67 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     ]);
     expect(calls).toEqual([]);
   });
+  test('messages.sendEmail posts the template, recipient and props with the Idempotency-Key', async () => {
+    const answer = { replayed: false, messages: [{ messageId: 'm1', status: 'sent' }] };
+    const { calls, fetchFn } = stub(200, answer);
+    const client = new JourneyClient({ origin: 'https://wf.example', token: 't', fetch: fetchFn });
+
+    const result = await client.messages.sendEmail('sign_in_code', {
+      to: { visitorId: 'v1', email: 'new@acme.test' },
+      props: { code: '482913' },
+      idempotencyKey: 'signup-v1',
+      tag: 'sign_up',
+    });
+
+    expect(result).toEqual(answer);
+    expect(calls[0]?.url).toBe('https://wf.example/messages/email');
+    expect(calls[0]?.init.headers).toMatchObject({
+      authorization: 'Bearer t',
+      'idempotency-key': 'signup-v1',
+    });
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
+      template: 'sign_in_code',
+      to: { visitorId: 'v1', email: 'new@acme.test' },
+      props: { code: '482913' },
+      tag: 'sign_up',
+    });
+  });
+
+  test('messages.sendPush without props or a key sends empty props and no header', async () => {
+    const { calls, fetchFn } = stub(200, { replayed: false, messages: [] });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    await client.messages.sendPush('ping', { to: { userId: 'u1' } });
+
+    expect(calls[0]?.url).toBe('https://wf.example/messages/push');
+    expect(calls[0]?.init.headers).not.toHaveProperty('idempotency-key');
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
+      template: 'ping',
+      to: { userId: 'u1' },
+      props: {},
+    });
+  });
+
+  test("a refusal carries the host's code", async () => {
+    const { fetchFn } = stub(400, { error: 'has a topic', code: 'template_not_transactional' });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    const error = await client.messages
+      .sendEmail('digest', { to: { userId: 'u1' } })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(JourneyClientError);
+    expect((error as JourneyClientError).status).toBe(400);
+    expect((error as JourneyClientError).code).toBe('template_not_transactional');
+  });
+
+  test('messages.opened reports a push tapped open', async () => {
+    const { calls, fetchFn } = stub(200, { ok: true, recorded: true });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    await client.messages.opened('u1', 'm1');
+
+    expect(calls[0]?.url).toBe('https://wf.example/messages/opened');
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ userId: 'u1', messageId: 'm1' });
+  });
 });

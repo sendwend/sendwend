@@ -319,6 +319,7 @@ export function sqsQueue(options: SqsQueueOptions): BatchQueueSend {
 export interface JourneyClientOptions<
   C extends Contract | undefined = undefined,
   Q extends QueueSend | undefined = undefined,
+  R extends ClientTemplates | undefined = undefined,
 > {
   /**
    * The shared `defineContract(...)`: types `ingest` / `queue` (the event name picks the payload
@@ -340,11 +341,137 @@ export interface JourneyClientOptions<
    * `client.queue([batch, ...])`.
    */
   queue?: Q;
+  /**
+   * The host's template registry (the config's `templates`), for the types of
+   * `messages.sendEmail` / `messages.sendPush`: only a transactional template's id is accepted, with
+   * its props. Never read at runtime, so a service that should not bundle the templates passes
+   * `templateTypes<typeof templates>()` instead. Left out, any id and props compile.
+   */
+  templates?: R;
   /** Fetch implementation (defaults to the global one). */
   fetch?: typeof fetch;
 }
 
+/** What `templates` takes: a registry by channel, as the config's `templates` is. */
+export interface ClientTemplates {
+  readonly email?: Readonly<Record<string, unknown>> | undefined;
+  readonly push?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/**
+ * The registry's type alone, for `JourneyClientOptions.templates` when the templates must not be
+ * bundled: `templates: templateTypes<typeof templates>()` (import them with `import type`).
+ * Returns undefined.
+ */
+export function templateTypes<R extends ClientTemplates>(): R {
+  return undefined as unknown as R;
+}
+
+type TransactionalChannel = 'email' | 'push';
+
+/** The registry's transactional templates on a channel: the ones whose topic is null. */
+type TransactionalOf<R, K extends TransactionalChannel> = R extends {
+  readonly [P in K]?: infer E;
+}
+  ? Extract<NonNullable<E>[keyof NonNullable<E>], { readonly topic: null; readonly id: string }>
+  : never;
+
+/** A template's literal id; a template typed with a wide `string` id cannot be named. */
+type LiteralId<X> = X extends { readonly id: infer Id extends string }
+  ? string extends Id
+    ? never
+    : Id
+  : never;
+
+/** The ids `messages.sendEmail` / `sendPush` accept: any string without `templates`. */
+export type TransactionalId<R, K extends TransactionalChannel> = [R] extends [undefined]
+  ? string
+  : LiteralId<TransactionalOf<R, K>>;
+
+/** The props of the template `Id`, as the caller writes them (the schema's input). */
+export type TransactionalProps<R, K extends TransactionalChannel, Id> = [R] extends [undefined]
+  ? Record<string, unknown>
+  : Extract<TransactionalOf<R, K>, { readonly id: Id }> extends {
+        readonly props: infer S extends core.$ZodType;
+      }
+    ? core.input<S>
+    : never;
+
+/** Omit `props` only when `{}` satisfies the template's props (no required field). */
+type PropsField<P> = Record<string, never> extends P ? { props?: P } : { props: P };
+
+/** Who a transactional message goes to: one user, or one visitor who has not signed in. */
+export type TransactionalRecipient =
+  | { userId: string; visitorId?: undefined }
+  | { userId?: undefined; visitorId: string };
+
+interface TransactionalOptions {
+  /**
+   * Sent as the `Idempotency-Key` header: a request repeated with the same key (a retry after a
+   * timeout or a 503) sends nothing again and answers with the first one's copies. Pass one for
+   * every message that must not arrive twice, such as the order id of a receipt.
+   */
+  idempotencyKey?: string;
+  /** Names the call site in the message log (`sign_in`, `checkout`); the template id by default. */
+  tag?: string;
+}
+
+export type SendEmailOptions<P> = PropsField<P> &
+  TransactionalOptions & {
+    /** The recipient; `email` sends to that address instead of the profile's. */
+    to: TransactionalRecipient & { email?: string };
+  };
+
+export type SendPushOptions<P> = PropsField<P> &
+  TransactionalOptions & {
+    /** The recipient: every device registered to them gets a copy. */
+    to: TransactionalRecipient;
+  };
+
+/** One copy a transactional request sent. */
+export interface TransactionalCopy {
+  messageId: string;
+  /**
+   * `sent`: the provider took it. `undelivered`: settled without delivery, under `reason`
+   * (`no_recipient`, `no_device`, `no_answer`, or the provider's refusal). `pending`: an earlier
+   * attempt handed it over and never heard back.
+   */
+  status: 'sent' | 'undelivered' | 'pending';
+  reason?: string;
+}
+
+export interface TransactionalResult {
+  /** True when an earlier request with the same idempotency key had already sent it. */
+  replayed: boolean;
+  messages: TransactionalCopy[];
+}
+
+/** `JourneyClient.messages`: messages sent by API, outside any journey, and their opens. */
+export interface JourneyMessages<R = undefined> {
+  /**
+   * Send a transactional email now (`POST /messages/email`): a sign-in code, a receipt. Only a
+   * template declared `transactional: true` is accepted; opt-outs never hold it back.
+   */
+  sendEmail<const Id extends TransactionalId<R, 'email'>>(
+    template: Id,
+    options: SendEmailOptions<TransactionalProps<R, 'email', Id>>
+  ): Promise<TransactionalResult>;
+  /** Send a transactional push now (`POST /messages/push`), one copy per registered device. */
+  sendPush<const Id extends TransactionalId<R, 'push'>>(
+    template: Id,
+    options: SendPushOptions<TransactionalProps<R, 'push', Id>>
+  ): Promise<TransactionalResult>;
+  /** Report a push tapped open (recorded as a human open on the copy). */
+  opened(userId: string, messageId: string): Promise<{ ok: true; recorded: boolean }>;
+}
+
 export class JourneyClientError extends Error {
+  /**
+   * The refusal's code, when the host gave one (`template_not_transactional`,
+   * `idempotency_key_in_flight`, `provider_unavailable`, ...).
+   */
+  readonly code: string | undefined;
+
   constructor(
     readonly path: string,
     readonly status: number,
@@ -352,6 +479,18 @@ export class JourneyClientError extends Error {
   ) {
     super(`journey ${path} failed: ${status} ${body}`);
     this.name = 'JourneyClientError';
+    this.code = codeOf(body);
+  }
+}
+
+function codeOf(body: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    const { code } = parsed as { code?: unknown };
+    return typeof code === 'string' ? code : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -577,6 +716,7 @@ export interface JourneySubscriptions<T extends string = string> {
 export class JourneyClient<
   C extends Contract | undefined = undefined,
   Q extends QueueSend | undefined = undefined,
+  R extends ClientTemplates | undefined = undefined,
 > {
   /**
    * Where messages go: the push tokens of a user's devices. An email address is the profile's;
@@ -592,7 +732,18 @@ export class JourneyClient<
    */
   readonly subscriptions: JourneySubscriptions<ClientTopic<C>>;
 
-  constructor(private readonly options: JourneyClientOptions<C, Q>) {
+  /**
+   * Messages sent by API, outside any journey: `sendEmail` / `sendPush` for a transactional
+   * template, `opened` for a push tapped open.
+   */
+  readonly messages: JourneyMessages<R>;
+
+  constructor(private readonly options: JourneyClientOptions<C, Q, R>) {
+    this.messages = {
+      sendEmail: (template, options) => this.sendTransactional('email', template, options),
+      sendPush: (template, options) => this.sendTransactional('push', template, options),
+      opened: (userId, messageId) => this.post('/messages/opened', { userId, messageId }),
+    };
     this.devices = {
       register: (device) => this.post('/devices', device),
       unbind: (token) => this.post('/devices/unbind', { token }),
@@ -633,7 +784,7 @@ export class JourneyClient<
    * Each batch is still its own queue message and is consumed exactly as if sent alone.
    */
   async queue(
-    this: JourneyClient<C, QueueSend>,
+    this: JourneyClient<C, QueueSend, R>,
     input: BatchInput<C> | readonly BatchInput<C>[]
   ): Promise<void> {
     const send = this.options.queue;
@@ -674,7 +825,10 @@ export class JourneyClient<
     return this.post('/devices', device);
   }
 
-  /** Report a journey push tapped open (recorded as a human open on the copy). */
+  /**
+   * Report a journey push tapped open (recorded as a human open on the copy).
+   * @deprecated Use `messages.opened`; removed in 15.0.
+   */
   messageOpened(userId: string, messageId: string): Promise<{ ok: true; recorded: boolean }> {
     return this.post('/messages/opened', { userId, messageId });
   }
@@ -833,6 +987,25 @@ export class JourneyClient<
     return this.post<DeployResult>('/deploy', bundle);
   }
 
+  private sendTransactional(
+    channel: TransactionalChannel,
+    template: string,
+    options: {
+      to: { userId?: string; visitorId?: string; email?: string };
+      props?: unknown;
+      idempotencyKey?: string;
+      tag?: string;
+    }
+  ): Promise<TransactionalResult> {
+    const { to, props, idempotencyKey, tag } = options;
+    return this.request<TransactionalResult>(
+      'POST',
+      `/messages/${channel}`,
+      { template, to, props: props ?? {}, ...(tag === undefined ? {} : { tag }) },
+      idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }
+    );
+  }
+
   private post<T>(path: string, body: unknown): Promise<T> {
     return this.request<T>('POST', path, body);
   }
@@ -840,9 +1013,10 @@ export class JourneyClient<
   private async request<T>(
     method: 'GET' | 'POST' | 'PUT',
     path: string,
-    body?: unknown
+    body?: unknown,
+    extraHeaders: Record<string, string> = {}
   ): Promise<T> {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...extraHeaders };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (this.options.token !== undefined) headers.authorization = `Bearer ${this.options.token}`;
     const doFetch = this.options.fetch ?? fetch;

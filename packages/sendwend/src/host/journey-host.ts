@@ -264,6 +264,8 @@ export function createJourneyHost<Env extends JourneyEnv>(
 
   /** One for the host's life: every run of a version after the first reads its body from here. */
   const workflows = new WorkflowCache();
+  // Built once: the registry does not change while the code serves
+  const templates = registryValidator(config.templates ?? {});
   const runParts = (env: Env, store: JourneyStore, params: JourneyParams): JourneyRunParts => ({
     store,
     env,
@@ -273,7 +275,7 @@ export function createJourneyHost<Env extends JourneyEnv>(
     // An action ref is a registered action structurally: the same object carries name, code and hash
     actions: new RegistryActionInvoker(config.actions ?? []),
     contract: config.contract,
-    validator: registryValidator(config.templates ?? {}),
+    validator: templates,
     observer: observer(env, store),
     workflows,
   });
@@ -334,6 +336,11 @@ export function createJourneyHost<Env extends JourneyEnv>(
         preview:
           preview === undefined ? undefined : { has: (id) => emailIds.has(id), render: preview },
         tracking: tracking(env, store),
+        transactional: () => ({
+          messages: messages(env, store),
+          observer: observer(env, store),
+          templates,
+        }),
         sweep: () => sweepSegments(env, store, undefined, undefined, maintenance),
       },
     });

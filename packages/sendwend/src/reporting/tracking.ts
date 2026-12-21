@@ -212,7 +212,7 @@ async function confirmUnsubscribe(
 }
 
 /**
- * A journey push tapped open, as the app reports it (`JourneyClient.messageOpened`): an open on
+ * A journey push tapped open, as the app reports it (`JourneyClient.messages.opened`): an open on
  * the copy — only the recipient's own, and never a machine, since no proxy or scanner taps a
  * notification. False when the message is unknown or not the user's.
  */
