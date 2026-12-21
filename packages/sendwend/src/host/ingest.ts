@@ -494,13 +494,7 @@ const MERGED_PRUNE_BATCH = 100;
 /** How many users one date-trigger page fans out to: a unit of resumable work (AWS checkpoints each). */
 export const SWEEP_PAGE_SIZE = 500;
 
-/**
- * What the sweep does before it looks at any user: the runtime's own upkeep (AWS: unconfirmed
- * starts, executions that ended unseen), the entries whose start or instance was lost, and the
- * erasures left unfinished (an instance would not stop). A failure of any is logged, never
- * fatal: the sweep still runs. A user whose erasure is still pending afterwards is skipped by
- * every segment evaluation (the erasure tombstone).
- */
+/** What the host tells the sweep's upkeep. */
 export interface MaintenanceOptions {
   /**
    * How long what each copy said stays in `message_content` (`contentRetentionMs(config)`);
@@ -514,6 +508,14 @@ export const CONTENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 /** Copies whose content one sweep forgets: the next sweep goes on. */
 const CONTENT_PRUNE_BATCH = 5_000;
 
+/**
+ * What the sweep does before it looks at any user: the runtime's own upkeep (AWS: unconfirmed
+ * starts, executions that ended unseen), the entries whose start or instance was lost, and the
+ * erasures left unfinished (an instance would not stop), merged subjects long past their merge,
+ * and message content past its retention. A failure of any is logged, never
+ * fatal: the sweep still runs. A user whose erasure is still pending afterwards is skipped by
+ * every segment evaluation (the erasure tombstone).
+ */
 export async function sweepMaintenance(
   env: JourneyEnv,
   store: JourneyStore,

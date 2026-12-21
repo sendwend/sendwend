@@ -83,8 +83,15 @@ beforeAll(async () => {
     );
     if (content !== null) {
       await db.pg.query(
-        'insert into workflow.message_content (message_id, recipient, content) values ($1, $2, $3)',
-        [id, content.recipient, JSON.stringify(content.content)]
+        `insert into workflow.message_content (message_id, recipient, title, body, content)
+         values ($1, $2, $3, $4, $5::text::jsonb)`,
+        [
+          id,
+          content.recipient,
+          content.content.subject ?? content.content.title,
+          content.content.body ?? null,
+          JSON.stringify(content.content),
+        ]
       );
     }
   }

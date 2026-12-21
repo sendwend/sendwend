@@ -336,14 +336,20 @@ export class PostgresReporting implements JourneyReporting {
   }
 
   async recordContent(messageId: string, content: MessageContent): Promise<void> {
-    const { recipient, ...rest } = content;
+    const clean = storableContent(content);
+    const { recipient, ...rest } = clean;
+    /* What the Studio lists and searches, in plain columns: reading it out of the JSON would read the whole HTML too. */
+    const title = clean.channel === 'email' ? clean.subject : clean.title;
+    const body = clean.channel === 'push' ? clean.body : null;
     await this.withOwnerRetry(async (tx) => {
       // No copy (or one being erased): nothing to keep it under
       if ((await this.lockMessage(tx, messageId)) === undefined) return;
       await tx.query(
-        `INSERT INTO ${this.t.messageContent} (message_id, recipient, content) VALUES ($1, $2, $3::jsonb)
-         ON CONFLICT (message_id) DO UPDATE SET recipient = EXCLUDED.recipient, content = EXCLUDED.content`,
-        [messageId, recipient, JSON.stringify(rest)]
+        `INSERT INTO ${this.t.messageContent} (message_id, recipient, title, body, content)
+         VALUES ($1, $2, $3, $4, $5::text::jsonb)
+         ON CONFLICT (message_id) DO UPDATE SET recipient = EXCLUDED.recipient,
+           title = EXCLUDED.title, body = EXCLUDED.body, content = EXCLUDED.content`,
+        [messageId, recipient, title, body, JSON.stringify(rest)]
       );
     });
   }
@@ -565,4 +571,21 @@ export class PostgresReporting implements JourneyReporting {
         .sort((a, b) => a.segment.localeCompare(b.segment));
     });
   }
+}
+
+/**
+ * A copy's content as Postgres will take it: text has no NUL (`text` and `jsonb` refuse one) and
+ * no lone surrogate (a title cut through an emoji, which `jsonb` refuses).
+ */
+export function storableContent(content: MessageContent): MessageContent {
+  const clean = (value: string) =>
+    value
+      .replaceAll('\u0000', '')
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD');
+  return Object.fromEntries(
+    Object.entries(content).map(([key, value]) => [
+      key,
+      typeof value === 'string' ? clean(value) : value,
+    ])
+  ) as unknown as MessageContent;
 }

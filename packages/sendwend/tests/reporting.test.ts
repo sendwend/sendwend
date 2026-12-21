@@ -320,6 +320,42 @@ describe('message content', () => {
     expect(rows[0].content).toMatchObject({ subject: 'Welcome back, Ada' });
   });
 
+  test('keeping content never stops a send: a failed write is logged and the copy goes', async () => {
+    const real = reporting();
+    const failing = Object.assign(
+      Object.create(Object.getPrototypeOf(real) as object) as object,
+      real,
+      {
+        recordContent: () =>
+          Promise.reject(new Error('22P05: unsupported Unicode escape sequence')),
+      }
+    ) as typeof real;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const observer = reportingObserver(failing, 'https://wf.example.com');
+    const tracking = await observer.messagePrepared?.(email());
+    tracking?.link?.('https://acme.test/a', 'link');
+    await expect(tracking?.commit?.(content)).resolves.toBeUndefined();
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringContaining('keeping what message'),
+      expect.any(Error)
+    );
+    logged.mockRestore();
+    /* The links were recorded first: a click on them still counts. */
+    const links = await pg.query('SELECT url FROM workflow.message_link');
+    expect(links.rows).toEqual([{ url: 'https://acme.test/a' }]);
+    expect(await stored()).toEqual([]);
+  });
+
+  test('the subject, or a push title and body, also sit in plain columns', async () => {
+    const observer = reportingObserver(reporting(), undefined);
+    const tracking = await observer.messagePrepared?.(email());
+    await tracking?.commit?.({ ...content, subject: `Hi\u0000 Ada ${'🎄'.slice(0, 1)}` });
+    const rows = await pg.query<{ title: string; body: string | null }>(
+      'SELECT title, body FROM workflow.message_content'
+    );
+    expect(rows.rows).toEqual([{ title: 'Hi Ada \uFFFD', body: null }]);
+  });
+
   test('a push keeps its notification and the device it went to', async () => {
     const observer = reportingObserver(reporting(), undefined);
     const push = email({

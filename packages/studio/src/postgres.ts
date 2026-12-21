@@ -430,8 +430,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       return sql`(m.subject_id = ${subjectOf(word)} or m.template ilike ${like}
         or m.workflow ilike ${like} or m.workflow = any(${named})
         or m.id::text = ${word.toLowerCase()} or m.provider_message_id = ${word}
-        or c.recipient ilike ${like} or c.content->>'subject' ilike ${like}
-        or c.content->>'title' ilike ${like} or c.content->>'body' ilike ${like}
+        or c.recipient ilike ${like} or c.title ilike ${like} or c.body ilike ${like}
         or p.props->>'email' ilike ${like} or p.props->>'name' ilike ${like})`;
     };
     const text = searchWords(search).reduce(
@@ -497,7 +496,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     at: (column: postgres.PendingQuery<postgres.Row[]>) => postgres.PendingQuery<postgres.Row[]>
   ) => sql`m.id, ${at(sql`m.sent_at`)} as at, m.workflow, m.template, m.channel, m.node_id,
     ${userIdOf(sql`m.subject_id`)} as person, p.props->>'name' as person_name, c.recipient,
-    coalesce(c.content->>'subject', c.content->>'title') as title,
+    c.title,
     ${reached} is not null as delivered, m.undelivered_reason as reason,
     ${at(sql`m.human_opened_at`)} as opened_at, ${at(sql`m.human_clicked_at`)} as clicked_at,
     (m.opened_at is not null or m.clicked_at is not null) as machine_touched,

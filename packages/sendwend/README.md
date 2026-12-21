@@ -1184,8 +1184,11 @@ Every email and push copy is recorded as it goes (`message`: sent, delivered, op
 clicked), and so is what it said: `message_content` keeps, under the copy's id, where it
 went (the address, the device token, a web subscription's endpoint) and its content — an
 email's sender, subject and HTML as rendered, before tracking, so reading it back loads no
-pixel and follows no tracked link; a push's title, body, image and link. The Studio's
-Messages page lists the copies and opens each one with what it said.
+pixel and follows no tracked link; a push's title, body, image and link. The subject (or
+the push's title) and the push's body also sit in plain `title` and `body` columns, which
+the Studio lists and searches. Keeping content never stops a send: a write that fails is
+logged and the copy still goes. The Studio's Message log lists the copies and opens each
+one with what it said.
 
 Content is kept 30 days (`messages: { contentRetentionDays }` in the config; `0` keeps
 none). The scheduled sweep forgets older content a batch at a time, by the copy's id (a

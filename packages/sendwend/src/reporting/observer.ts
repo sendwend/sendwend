@@ -21,14 +21,21 @@ export function reportingObserver(
 ): JourneyObserver {
   const base = origin?.replace(/\/$/, '');
   const keepContent = options.keepContent !== false;
-  /** What the copy said, kept unless the template is sensitive or the host keeps none. */
+  /**
+   * What the copy said, kept unless the template is sensitive or the host keeps none. Keeping it
+   * is a record, not a part of the send: a failure is logged and the message still goes.
+   */
   const recordContent = async (
     message: OutboundMessage,
     id: string,
     content: MessageContent | undefined
   ): Promise<void> => {
     if (!keepContent || message.sensitive === true || content === undefined) return;
-    await reporting.recordContent?.(id, content);
+    try {
+      await reporting.recordContent?.(id, content);
+    } catch (error) {
+      console.error(`[workflow] keeping what message ${id} said failed`, error);
+    }
   };
 
   return {

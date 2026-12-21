@@ -169,6 +169,22 @@ describe('the Messages page', () => {
     expect((await screen.findAllByText('Welcome', { selector: 'mark' })).length).toBeGreaterThan(0);
   });
 
+  test('a link to the plain list, like the sidebar, clears the search box', async () => {
+    const { router } = renderStudio('/messages?q=welcome');
+    const search = await screen.findByPlaceholderText<HTMLInputElement>(
+      'Search by person, address, subject, push text, template or workflow'
+    );
+    expect(search.value).toBe('welcome');
+    await router.navigate({ to: '/messages' } as never);
+    await waitFor(() => expect(search.value).toBe(''));
+    /* And it stays clear: the old text is not written back. */
+    await new Promise((resolve) => {
+      setTimeout(resolve, 400);
+    });
+    expect(search.value).toBe('');
+    expect(router.state.location.search).toEqual({});
+  });
+
   test('a copy opens on its own page with what it said', async () => {
     renderStudio(`/messages/${WELCOME.id}`);
     expect(await screen.findByText('Acme <hi@acme.test>')).toBeTruthy();

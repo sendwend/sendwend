@@ -240,14 +240,24 @@ function Messages() {
 
   const search = useDebounced(query.trim());
   const shownQ = params.q ?? '';
+  /* The text this page last put in the address: anything else there came from outside. */
+  const [followed, setFollowed] = useState(shownQ);
+  if (shownQ !== followed) {
+    /*
+     * The address changed. When it is not what the box asked for, a link to the list (the
+     * sidebar, a shared address) set the search, and the box follows it.
+     */
+    setFollowed(shownQ);
+    if (shownQ !== search) setQuery(shownQ);
+  }
   useEffect(() => {
-    if (shownQ === search) return;
+    if (shownQ === search || search !== query.trim()) return;
     void navigate({
       to: '/messages',
       search: drop({ ...params, q: search === '' ? undefined : search }),
       replace: true,
     });
-  }, [search, shownQ, navigate, params]);
+  }, [search, query, shownQ, navigate, params]);
   const words = useMemo(() => searchWords(search), [search]);
   const logQuery = useInfiniteQuery({
     queryKey: ['messageLog', search, channel, status],

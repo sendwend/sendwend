@@ -528,10 +528,12 @@ export const TABLES = {
   }),
   messageContent: table({
     name: 'message_content',
-    doc: "What a sent copy said, kept for a while (`messages.contentRetentionDays`, 30 by default) so the Studio can show it: an email's sender, subject and HTML as rendered (before tracking), a push's title and body. None for a sensitive template's copies. The copy's id is a UUID v7, so the retention sweep deletes by its range and needs no time column.",
+    doc: "What a sent copy said, kept for a while (`messages.contentRetentionDays`, 30 by default) so the Studio can show it: an email's sender, subject and HTML as rendered (before tracking), a push's title and body. `title` (the subject or the push's title) and `body` (the push's) repeat what the Studio lists and searches, so neither reads the HTML. None for a sensitive template's copies. The copy's id is a UUID v7, so the retention sweep deletes by its range and needs no time column.",
     columns: {
       messageId: uuid,
       recipient: text,
+      title: text,
+      body: nullable(text),
       content: jsonb,
     },
     primaryKey: ['messageId'],
