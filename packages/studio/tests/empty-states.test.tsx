@@ -117,11 +117,11 @@ describe('no source: how to connect one, by the function the view needs', () => 
   test('lists keep their definitions and say the numbers are missing', async () => {
     open('/segments');
     expect(await screen.findByText('Sizes are not connected.')).toBeTruthy();
-    expect(screen.getByText('Buyers')).toBeTruthy();
+    expect(screen.getAllByText('Buyers')[0]).toBeTruthy();
     cleanup();
     open('/segments/buyers');
     expect(await screen.findByText('Numbers and members are not connected.')).toBeTruthy();
-    expect(screen.getByText(/performed\(purchased\)/)).toBeTruthy();
+    expect(screen.getByText('purchased').closest('dd')?.textContent).toBe('Did purchased');
   });
 });
 
@@ -201,10 +201,10 @@ describe('a source that fails', () => {
       segments: () => (up ? [{ id: 'buyers', size: 42 }] : down()),
     });
     const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.getByText('Buyers')).toBeTruthy();
+    expect(screen.getAllByText('Buyers')[0]).toBeTruthy();
     up = true;
     fireEvent.click(retry);
-    expect(await screen.findByText('42')).toBeTruthy();
+    expect(await screen.findAllByText('42')).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 });

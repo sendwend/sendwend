@@ -3,13 +3,13 @@ import { Link, createRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card } from '../../components/card';
+import { ConditionRules } from '../../components/condition';
 import { lastDays } from '../../components/date-range';
 import { PeopleList } from '../../components/people-list';
 import { ProfileDrawer } from '../../components/profile-drawer';
 import { SeriesChart } from '../../components/series-chart';
 import { Stat } from '../../components/stat';
 import type { PeoplePage, Profile, SegmentTotals } from '../../config';
-import { conditionText } from '../../utils/condition-text';
 import { displayName } from '../../utils/label';
 import { LoadError, Missing, Retry, SourceNotice } from '../empty';
 import { DEFAULT_RANGE, Trends, percent } from '../trends';
@@ -144,18 +144,27 @@ function SegmentOverview() {
             <dl className="grid gap-x-6 gap-y-4 px-4 py-4 sm:px-5 md:grid-cols-2">
               <div className="min-w-0">
                 <dt className="text-xs text-secondary">{t('segments.definition')}</dt>
-                <dd className="mt-1.5 font-mono text-sm wrap-anywhere">
+                {/* What it means, then exactly what it checks. */}
+                {definition?.meta?.description !== undefined && (
+                  <dd className="mt-1 text-sm">{definition.meta.description}</dd>
+                )}
+                <dd className="mt-2">
                   {definition === undefined ? (
-                    <span className="font-sans text-amber-700 dark:text-amber-300">
+                    <span className="text-sm text-amber-700 dark:text-amber-300">
                       {t('segments.notDefined')}
                     </span>
                   ) : (
-                    conditionText(definition.condition)
+                    <ConditionRules
+                      condition={definition.condition}
+                      segmentName={(segment) =>
+                        displayName(
+                          config.segments.find((other) => other.id === segment)?.meta?.name,
+                          segment
+                        )
+                      }
+                    />
                   )}
                 </dd>
-                {definition?.meta?.description !== undefined && (
-                  <dd className="mt-1 text-sm text-secondary">{definition.meta.description}</dd>
-                )}
               </div>
               <div className="min-w-0">
                 <dt className="text-xs text-secondary">{t('segments.usedBy')}</dt>
