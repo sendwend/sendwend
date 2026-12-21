@@ -1,4 +1,5 @@
 import {
+  type BroadcastRunReport,
   type DeviceOwner,
   type Granularity,
   type LinkStat,
@@ -23,6 +24,7 @@ import {
   parseEmailStatusFilter,
 } from '@sendwend/studio/config';
 import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from 'sendwend';
+import { newYearSale, productUpdate } from './broadcasts';
 import { demoMessageId, demoMessages } from './demo-messages';
 import {
   activationNudge,
@@ -51,6 +53,8 @@ const WORKFLOWS: WorkflowBuilder[] = [
   onboarding,
   christmasPromo,
   activationNudge,
+  newYearSale,
+  productUpdate,
 ];
 
 const pseudoRandom = (seed: string, max: number) => {
@@ -870,6 +874,24 @@ export const demoStats: StatsSource = {
     };
   },
   reports: (): WorkflowReport[] => WORKFLOWS.map((builder) => reportFor(builder.toIR().id)),
+  /* Made-up launches: the monthly update ran three times, the sale is scheduled for New Year. */
+  broadcastRuns: (id): BroadcastRunReport[] => {
+    const at = (days: number, hour = 9) => {
+      const day = new Date(Date.now() + days * DAY_MS);
+      day.setUTCHours(hour, 0, 0, 0);
+      return day.toISOString();
+    };
+    if (id === 'new_year_sale') {
+      return [{ at: '2027-01-01T01:00:00.000Z', status: 'scheduled', entered: 0 }];
+    }
+    if (id !== 'product_update') return [];
+    return [
+      { at: at(-3), status: 'sending', entered: 3_412 },
+      { at: at(-33), status: 'done', entered: 9_870, finishedAt: at(-33, 11) },
+      { at: at(-40), status: 'canceled', entered: 1_204, finishedAt: at(-40, 9) },
+      { at: at(-63), status: 'done', entered: 9_518, finishedAt: at(-63, 10) },
+    ];
+  },
   metrics: (workflowName, query) => metricsFor(workflowName, query),
   links: (workflowName, query) => linksFor(workflowName, query),
   messages: (workflowName, query) => {

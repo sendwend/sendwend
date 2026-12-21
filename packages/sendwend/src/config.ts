@@ -3,6 +3,7 @@ import type * as core from 'zod/v4/core';
 import type { Contract, Topic } from './contract';
 import {
   type ActionRef,
+  type BroadcastBuilder,
   type EventRef,
   type SegmentRef,
   type WorkflowBuilder,
@@ -150,6 +151,8 @@ export interface JourneyConfigDefinition<C extends Contract | undefined = Contra
   /** The shared `defineContract(...)` the Worker validates ingest against. */
   contract?: C;
   workflows: readonly WorkflowBuilder[];
+  /** The `broadcast()` definitions: sends a person launches (`sendwend broadcast`, the client). */
+  broadcasts?: readonly BroadcastBuilder[];
   segments?: readonly SegmentRef[];
   actions?: readonly ActionRef[];
   /**
@@ -222,15 +225,17 @@ export function compileConfig(config: JourneyConfig): BundleIR {
   const index = registryIndex(config);
   const bundle = compileBundle({
     workflows: config.workflows,
+    ...(config.broadcasts === undefined ? {} : { broadcasts: config.broadcasts }),
     ...(config.segments === undefined ? {} : { segments: config.segments }),
     ...(config.actions === undefined ? {} : { actions: config.actions }),
     templates: TEMPLATE_CHANNELS.flatMap((channel) => [...index[channel].values()]),
     subscriptions: { topics: config.contract?.topics ?? [] },
   });
+  const builders = [...config.workflows, ...(config.broadcasts ?? [])];
   bundle.workflows.forEach((workflow, i) => {
     checkTriggerRefs(workflow, config);
     checkMessages(workflow, workflow.flow, index, config);
-    checkUses(workflow, config.workflows[i], index, config);
+    checkUses(workflow, builders[i], index, config);
   });
   return bundle;
 }

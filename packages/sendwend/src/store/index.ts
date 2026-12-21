@@ -489,7 +489,7 @@ export interface JourneyReporting {
 }
 
 /**
- * One launch of a broadcast (`trigger.broadcast`): its time and how far its fan-out got. A launch
+ * One launch of a broadcast (`broadcast()`): its time and how far its fan-out got. A launch
  * is a date trigger's run, kept in the same table; its time names it.
  */
 /** What a broadcast's audience is counted with: its workflow, and the segments its filter reads. */

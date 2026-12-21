@@ -82,7 +82,7 @@ const HELP = `
     plan                 Check the bundle against the journeys still running in the database
     check-env            Verify required vars and secrets from workflow.config.ts (and --env)
     vapid-keys           Generate a P-256 VAPID key pair for Web Push
-    broadcast            Preview, launch, follow or cancel a trigger.broadcast workflow on
+    broadcast            Preview, launch, follow or cancel a broadcast() on
                          the host (--origin or $WORKFLOW_ORIGIN, bearer $API_TOKEN)
 
   Options

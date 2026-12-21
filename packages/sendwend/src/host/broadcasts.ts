@@ -3,7 +3,7 @@ import type { BundleIR, ConditionIR, WorkflowIR } from '../ir';
 import type { BroadcastRevision, BroadcastRun, JourneyStore } from '../store/index';
 
 /**
- * Broadcasts (`trigger.broadcast`) by API: preview the audience, launch it now or later,
+ * Broadcasts (`broadcast()`) by API: preview the audience, launch it now or later,
  * follow it, cancel it. A launch is a date trigger's run: the scheduled sweep fans it out page
  * by page, and the entry ledger starts each person once per launch.
  */

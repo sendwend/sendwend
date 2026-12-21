@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Link, createRoute } from '@tanstack/react-router';
+import { Link, createRoute, useParams } from '@tanstack/react-router';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -31,6 +31,7 @@ import { cn } from '../../utils/cn';
 import { lookup } from '../../utils/lookup';
 import { lookupTemplate } from '../../utils/template-content';
 import { MissingSource, Retry } from '../empty';
+import { Route as rootRoute } from './__root';
 import { workflowDetailRoute } from './workflows';
 
 /** Sentinel for "no channel filter" — a `<select>` value cannot be undefined. */
@@ -329,9 +330,9 @@ function totalsOf(rows: readonly MessageStat[]) {
  * because three panels disagreeing about which fortnight they cover is worse
  * than no panels at all.
  */
-function MetricsTab() {
-  const { id } = workflowDetailRoute.useParams();
-  const { config } = workflowDetailRoute.useRouteContext();
+export function MetricsTab() {
+  const { id = '' } = useParams({ strict: false });
+  const { config } = rootRoute.useRouteContext();
   const { t, i18n } = useTranslation();
 
   const [range, setRange] = useState<DateRange>(() => lastDays(30));

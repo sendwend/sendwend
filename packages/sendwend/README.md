@@ -440,7 +440,6 @@ trigger.event(e.purchase_failed, (p) => notInArray(p.code, ['CHECKOUT_CANCELED']
 trigger.event(e.sign_up, { filter: exists(u.email) });
 trigger.enters(dormant7d);
 trigger.date('2026-12-25 09:00:00', { filter: purchaser });
-trigger.broadcast({ filter: purchaser });
 trigger.webhook();
 ```
 
@@ -455,8 +454,6 @@ trigger.webhook();
   re-checks it then. (`trigger.segment` is its earlier name, still accepted.)
 - `date` starts a journey, once, for every known user its `filter` holds for
   when the time comes (below).
-- `broadcast` does the same each time a person launches it, at the time the
-  launch names (below).
 - `webhook` compiles and deploys, but is not routed by the runtime yet: deploy
   lists it in `unrouted`.
 
@@ -502,15 +499,22 @@ Visitors do not.
 #### A send someone launches
 
 ```ts
-workflow({
+// src/broadcasts/product-update.ts
+export const productUpdate = broadcast({
   id: 'product_update',
-  reentry: { mode: 'after_exit' }, // each launch reaches everyone again
-  trigger: trigger.broadcast({ filter: purchaser }),
-}).email(email.product_update, { name: u.name });
+  audience: purchaser, // every known user without one
+}).email(email.product_update, { name: u.name, code: 'XMAS25' });
+
+// sendwend.config.ts
+defineConfig({ workflows: [welcomeSeries], broadcasts: [productUpdate], segments: [purchaser] });
 ```
 
-A broadcast is a `trigger.date` whose time is chosen after the deploy. Deploying it sends
-nothing. The content and the audience stay in the code, reviewed like any other change; when to
+A broadcast is defined like a workflow, with the same steps after it, but it has no trigger: a
+person starts it. It goes under the config's `broadcasts`, not `workflows` (the compile refuses
+one in the other's list), and its id is unique across both. Its `reentry` is `{ mode:
+'after_exit' }` unless it says otherwise: each launch reaches everyone again, except someone
+still on the journey of an earlier one. Underneath, a launch runs as a `trigger.date` whose time
+is chosen after the deploy. Deploying it sends nothing. The content and the audience stay in the code, reviewed like any other change; when to
 send is an operation:
 
 ```ts
@@ -1308,21 +1312,22 @@ Discord; supply anything else with `journeyWorker({ messages })`.
 
 `defineConfig` takes:
 
-| Field       | Holds                                                                                     |
-| ----------- | ----------------------------------------------------------------------------------------- |
-| `title`     | The Studio title                                                                          |
-| `contract`  | The `defineContract(...)` every `/ingest` is validated against                            |
-| `workflows` | The workflows to deploy                                                                   |
-| `segments`  | Named segments                                                                            |
-| `actions`   | Custom actions `.run()` uses                                                              |
-| `templates` | The registries: `{ email?, push?, discord?, slack? }`; topics typed by the contract       |
-| `email`     | `{ unsubscribeUrl?, preferencesUrl?, tracking? }`: what every topic email template shares |
-| `runtime`   | Per mode (`development`, `production`, …): `{ timeScale?, logMessages? }`                 |
-| `apns`      | `{ topic, keyId, teamId, environment? }`                                                  |
-| `fcm`       | `{ androidChannelId? }`                                                                   |
-| `webPush`   | `{ subject, openedEvent?, pushServices? }`                                                |
-| `database`  | `{ schema? }`: the Postgres schema, `workflow` by default                                 |
-| `messages`  | `{ contentRetentionDays? }`: how long what each copy said is kept, 30 by default          |
+| Field        | Holds                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| `title`      | The Studio title                                                                          |
+| `contract`   | The `defineContract(...)` every `/ingest` is validated against                            |
+| `workflows`  | The workflows to deploy                                                                   |
+| `broadcasts` | The `broadcast()` definitions: sends a person launches                                    |
+| `segments`   | Named segments                                                                            |
+| `actions`    | Custom actions `.run()` uses                                                              |
+| `templates`  | The registries: `{ email?, push?, discord?, slack? }`; topics typed by the contract       |
+| `email`      | `{ unsubscribeUrl?, preferencesUrl?, tracking? }`: what every topic email template shares |
+| `runtime`    | Per mode (`development`, `production`, …): `{ timeScale?, logMessages? }`                 |
+| `apns`       | `{ topic, keyId, teamId, environment? }`                                                  |
+| `fcm`        | `{ androidChannelId? }`                                                                   |
+| `webPush`    | `{ subject, openedEvent?, pushServices? }`                                                |
+| `database`   | `{ schema? }`: the Postgres schema, `workflow` by default                                 |
+| `messages`   | `{ contentRetentionDays? }`: how long what each copy said is kept, 30 by default          |
 
 The `ENVIRONMENT` var picks the `runtime` entry (production when unset).
 `timeScale` fast-forwards every duration: 600 turns "1 day" into 2.4 minutes. Time windows are

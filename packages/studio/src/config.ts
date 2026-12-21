@@ -19,6 +19,17 @@ import type {
 export type NodeStats = Record<string, number>;
 
 /** Per-workflow totals for the list and metrics views. */
+/** One launch of a broadcast, as the host's `GET /broadcasts/:id` describes it. */
+export interface BroadcastRunReport {
+  /** When it starts (or started), ISO 8601. */
+  at: string;
+  status: 'scheduled' | 'sending' | 'done' | 'canceled' | 'missed';
+  /** Journeys started so far. */
+  entered: number;
+  /** When it ended, ISO 8601: done, canceled or missed. */
+  finishedAt?: string;
+}
+
 export interface WorkflowReport {
   /** The workflow's id, matching `WorkflowIR.id`. */
   id: string;
@@ -637,6 +648,8 @@ export interface StatsSource {
   message?: (id: string) => Promise<MessageDetail | null> | MessageDetail | null;
   /** Who is in one segment right now, a page at a time. */
   profiles?: (segmentName: string, query: ProfileQuery) => Promise<ProfilePage> | ProfilePage;
+  /** One broadcast's launches, latest first (its page's Launches card). */
+  broadcastRuns?: (id: string) => Promise<BroadcastRunReport[]> | BroadcastRunReport[];
   /** Users waiting on each node of one workflow (drives the canvas badges). */
   nodeStats?: (workflowName: string) => Promise<NodeStats> | NodeStats;
   /** Time series behind the Overview's chart cards, bucketed as asked. */

@@ -1,7 +1,7 @@
 import { type BroadcastRunStatus, JourneyClient } from 'sendwend/client';
 
 /**
- * `sendwend broadcast <preview|launch|status|cancel> <id>`: a broadcast (`trigger.broadcast`)
+ * `sendwend broadcast <preview|launch|status|cancel> <id>`: a broadcast (`broadcast()`)
  * driven from the terminal, through the host's `/broadcasts` routes. A launch needs
  * `--confirm <n>`, the audience the preview printed, so nobody launches one blind.
  */

@@ -2,6 +2,7 @@ import postgres from 'postgres';
 import { type JourneyConfig, resolveRuntime } from 'sendwend';
 import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
+  type BroadcastRunReport,
   type DeviceOwner,
   type EmailSubscriptionStatus,
   type Granularity,
@@ -358,7 +359,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
 
   /** Workflow id → display name, for the timeline's sentences. */
   const workflowNames = new Map(
-    options.config.workflows.map((builder) => {
+    [...options.config.workflows, ...(options.config.broadcasts ?? [])].map((builder) => {
       const ir = builder.toIR();
       return [ir.id, ir.meta?.name ?? ir.id] as const;
     })
@@ -813,6 +814,33 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         return Object.assign(row, { date, eventsTotal });
       });
       return { totals: { ...read(null), eventsTotal }, days };
+    },
+
+    async broadcastRuns(id) {
+      const rows = await sql<
+        { at: Date; entered: number; finished_at: Date | null; skipped: string | null }[]
+      >`select at, entered, finished_at, skipped from ${t('date_run')}
+        where workflow = ${id} order by at desc`;
+      const now = Date.now();
+      return rows.map((row) => {
+        const run: BroadcastRunReport = {
+          at: row.at.toISOString(),
+          // As the host's describeRun says it
+          status:
+            row.skipped === 'canceled'
+              ? 'canceled'
+              : row.skipped !== null
+                ? 'missed'
+                : row.finished_at !== null
+                  ? 'done'
+                  : row.at.getTime() > now
+                    ? 'scheduled'
+                    : 'sending',
+          entered: row.entered,
+        };
+        if (row.finished_at !== null) run.finishedAt = row.finished_at.toISOString();
+        return run;
+      });
     },
 
     async nodeStats(workflow) {

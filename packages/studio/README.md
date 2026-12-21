@@ -146,8 +146,8 @@ journey from a template change. See `sendwend`'s README, "Versioning".
 
 ## broadcast
 
-`sendwend broadcast <preview|launch|status|cancel> <id>` drives a `trigger.broadcast`
-workflow on the host (`--origin <url>` or `WORKFLOW_ORIGIN`, the bearer from `API_TOKEN`).
+`sendwend broadcast <preview|launch|status|cancel> <id>` drives a `broadcast()` on the
+host (`--origin <url>` or `WORKFLOW_ORIGIN`, the bearer from `API_TOKEN`).
 `preview` prints the audience and the command that launches it; `launch` needs
 `--confirm <audience>`, the number the preview printed, and takes `--at <ISO time>` to start
 later; `status` lists the launches; `cancel` stops the one under way. See `sendwend`'s README,

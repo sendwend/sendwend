@@ -1,13 +1,21 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { serve } from '../src/host/http';
 import { deployBundle, sweepDateTriggers } from '../src/host/ingest';
-import { compileBundle, performed, segment, trigger, workflow } from '../src/index';
+import {
+  type WorkflowBuilder,
+  broadcast,
+  compileBundle,
+  performed,
+  segment,
+  trigger,
+  workflow,
+} from '../src/index';
 import { makeEnv } from './fake-cloudflare';
 import { e, plainEmail } from './fixtures';
 import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
 
 /**
- * `trigger.broadcast({ filter })`: deployed, it sends nothing; launched (with the audience the
+ * `broadcast({ audience })`: deployed, it sends nothing; launched (with the audience the
  * preview gave confirmed), it runs as a date trigger at the launch's time — the sweep fans it
  * out page by page, each person once per launch. One launch at a time; one under way can be
  * cancelled.
@@ -30,12 +38,13 @@ const clock = (time: string) => vi.useFakeTimers({ now: at(time), toFake: ['Date
 
 const purchaser = segment({ id: 'purchaser', condition: performed(e.purchase) });
 const update = (reentry: 'concurrent' | 'never' = 'concurrent') =>
-  workflow({
-    id: 'monthly_update',
-    reentry: { mode: reentry },
-    trigger: trigger.broadcast({ filter: purchaser }),
-  }).email(plainEmail('update'));
-const bundleOf = (w = update()) => compileBundle({ workflows: [w], segments: [purchaser] });
+  broadcast({ id: 'monthly_update', reentry: { mode: reentry }, audience: purchaser }).email(
+    plainEmail('update')
+  );
+const bundleOf = (w: WorkflowBuilder = update()) =>
+  'kind' in w
+    ? compileBundle({ broadcasts: [w as ReturnType<typeof update>], segments: [purchaser] })
+    : compileBundle({ workflows: [w], segments: [purchaser] });
 
 const buyer = async (userId: string) => {
   await database.store.insertEvent({
@@ -79,12 +88,25 @@ describe('the DSL', () => {
       type: 'broadcast',
       filter: { type: 'segment', segment: 'purchaser' },
     });
-    expect(
-      workflow({ id: 'all', reentry: { mode: 'never' }, trigger: trigger.broadcast() })
-        .email(plainEmail('hi'))
-        .toIR().trigger
-    ).toEqual({ type: 'broadcast' });
-    expect(() => compileBundle({ workflows: [update()], segments: [] })).toThrow(/purchaser/);
+    const all = broadcast({ id: 'all' }).email(plainEmail('hi')).toIR();
+    expect(all.trigger).toEqual({ type: 'broadcast' });
+    // Each launch reaches everyone again unless it says otherwise
+    expect(all.reentry).toEqual({ mode: 'after_exit' });
+    expect(() => compileBundle({ broadcasts: [update()], segments: [] })).toThrow(/purchaser/);
+  });
+
+  test('broadcasts and workflows each go in their own list', () => {
+    expect(() => compileBundle({ workflows: [update()], segments: [purchaser] })).toThrow(
+      "broadcast 'monthly_update' is listed under `workflows`: list it under `broadcasts`"
+    );
+    const dated = workflow({
+      id: 'dated',
+      reentry: { mode: 'never' },
+      trigger: trigger.date('2026-12-05 00:00:00'),
+    }).email(plainEmail('hi'));
+    expect(() =>
+      compileBundle({ broadcasts: [dated as ReturnType<typeof update>], segments: [purchaser] })
+    ).toThrow('`broadcasts` takes what broadcast() builds');
   });
 });
 
@@ -210,11 +232,9 @@ describe('a broadcast', () => {
     const { env, store, call, entered } = await setup();
     await buyer('a');
     // A newer deploy is live while this process still serves the older bundle
-    const newer = workflow({
-      id: 'monthly_update',
-      reentry: { mode: 'concurrent' },
-      trigger: trigger.broadcast(),
-    }).email(plainEmail('update, to everyone'));
+    const newer = broadcast({ id: 'monthly_update', reentry: { mode: 'concurrent' } }).email(
+      plainEmail('update, to everyone')
+    );
     await deployBundle(env, bundleOf(newer), store);
     const refused = await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
     expect(refused).toMatchObject({ status: 409, body: { code: 'broadcast_changed' } });
@@ -229,7 +249,7 @@ describe('a broadcast', () => {
     await buyer('a');
     // The same workflow, its segment broadened: the workflow's hash alone does not change
     const everyone = segment({ id: 'purchaser', condition: performed(e.sign_up) });
-    await deployBundle(env, compileBundle({ workflows: [update()], segments: [everyone] }), store);
+    await deployBundle(env, compileBundle({ broadcasts: [update()], segments: [everyone] }), store);
     const refused = await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
     expect(refused).toMatchObject({ status: 409, body: { code: 'broadcast_changed' } });
     await sweepDateTriggers(env, store);
@@ -240,14 +260,12 @@ describe('a broadcast', () => {
     clock('2026-12-01 00:00:00');
     const named = (condition: Parameters<typeof segment>[0]['condition']) =>
       segment({ id: 'constructor', condition });
-    const broadcast = (s: ReturnType<typeof named>) =>
-      workflow({
-        id: 'monthly_update',
-        reentry: { mode: 'concurrent' },
-        trigger: trigger.broadcast({ filter: s }),
-      }).email(plainEmail('update'));
+    const sending = (s: ReturnType<typeof named>) =>
+      broadcast({ id: 'monthly_update', reentry: { mode: 'concurrent' }, audience: s }).email(
+        plainEmail('update')
+      );
     const before = named(performed(e.purchase));
-    const served = compileBundle({ workflows: [broadcast(before)], segments: [before] });
+    const served = compileBundle({ broadcasts: [sending(before)], segments: [before] });
     const { env } = makeEnv({ ENVIRONMENT: 'development' });
     const store = database.store;
     await deployBundle(env, served, store);
@@ -255,7 +273,7 @@ describe('a broadcast', () => {
     const after = named(performed(e.sign_up));
     await deployBundle(
       env,
-      compileBundle({ workflows: [broadcast(after)], segments: [after] }),
+      compileBundle({ broadcasts: [sending(after)], segments: [after] }),
       store
     );
     const response = await serve(
