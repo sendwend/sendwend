@@ -75,10 +75,11 @@ function revisionOf(bundle: BundleIR, workflow: BroadcastWorkflow): BroadcastRev
   const byId = new Map(bundle.segments.map((segment) => [segment.id, segment]));
   const pending = new Set<string>();
   if (workflow.trigger.filter !== undefined) collectConditionRefs(workflow.trigger.filter, pending);
-  const segments: Record<string, string> = {};
+  // No prototype: a segment may be named `constructor` or `__proto__`
+  const segments = Object.create(null) as Record<string, string>;
   for (const id of pending) {
     const segment = byId.get(id);
-    if (segment === undefined || id in segments) continue;
+    if (segment === undefined || Object.hasOwn(segments, id)) continue;
     segments[id] = segment.contentHash;
     // A Set visits what is added while it is iterated
     collectConditionRefs(segment.condition, pending);

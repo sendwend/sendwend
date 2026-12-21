@@ -236,6 +236,40 @@ describe('a broadcast', () => {
     expect(await entered()).toEqual([]);
   });
 
+  test('a segment named like an Object property is checked too', async () => {
+    clock('2026-12-01 00:00:00');
+    const named = (condition: Parameters<typeof segment>[0]['condition']) =>
+      segment({ id: 'constructor', condition });
+    const broadcast = (s: ReturnType<typeof named>) =>
+      workflow({
+        id: 'monthly_update',
+        reentry: { mode: 'concurrent' },
+        trigger: trigger.broadcast({ filter: s }),
+      }).email(plainEmail('update'));
+    const before = named(performed(e.purchase));
+    const served = compileBundle({ workflows: [broadcast(before)], segments: [before] });
+    const { env } = makeEnv({ ENVIRONMENT: 'development' });
+    const store = database.store;
+    await deployBundle(env, served, store);
+    await buyer('a');
+    const after = named(performed(e.sign_up));
+    await deployBundle(
+      env,
+      compileBundle({ workflows: [broadcast(after)], segments: [after] }),
+      store
+    );
+    const response = await serve(
+      new Request('https://worker.test/broadcasts/monthly_update/launch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: 1 }),
+      }),
+      { env, store, host: { bundle: () => served } }
+    );
+    expect(response.status).toBe(409);
+    expect(((await response.json()) as { code: string }).code).toBe('broadcast_changed');
+  });
+
   test("a cancel from an older bundle leaves the date trigger's run that replaced it", async () => {
     clock('2026-12-01 00:00:00');
     const { env, store, call, entered } = await setup();

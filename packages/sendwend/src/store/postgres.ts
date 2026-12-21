@@ -1249,7 +1249,11 @@ export class PostgresJourneyStore implements JourneyStore {
         );
         if (
           live.length !== ids.length ||
-          live.some((segment) => revision.segments[segment.id] !== segment.hash)
+          live.some(
+            (segment) =>
+              !Object.hasOwn(revision.segments, segment.id) ||
+              revision.segments[segment.id] !== segment.hash
+          )
         ) {
           return 'changed';
         }
