@@ -153,7 +153,7 @@ describe('the Messages page', () => {
   test('asks the source for what is typed', async () => {
     const { calls } = renderStudio('/messages');
     const search = await screen.findByPlaceholderText(
-      'Search by person, address, subject, content, template or workflow'
+      'Search by person, address, subject, push text, template or workflow'
     );
     fireEvent.change(search, { target: { value: 'sign_in' } });
     await waitFor(() => expect(calls.some((call) => call.search === 'sign_in')).toBe(true));
@@ -162,7 +162,7 @@ describe('the Messages page', () => {
   test('the search lives in the address and marks what it matched', async () => {
     const { calls } = renderStudio('/messages?q=welcome');
     const search = await screen.findByPlaceholderText(
-      'Search by person, address, subject, content, template or workflow'
+      'Search by person, address, subject, push text, template or workflow'
     );
     expect((search as HTMLInputElement).value).toBe('welcome');
     await waitFor(() => expect(calls.some((call) => call.search === 'welcome')).toBe(true));

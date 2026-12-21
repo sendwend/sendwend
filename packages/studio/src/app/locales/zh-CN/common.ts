@@ -222,7 +222,7 @@ export default {
     notFound: '没有这条消息',
     notFoundHint: '数据源里没有这个 id 的消息。',
     backTo: '返回发送记录',
-    searchPlaceholder: '按用户、地址、标题、内容、模板或流程搜索',
+    searchPlaceholder: '按用户、地址、标题、推送内容、模板或流程搜索',
     channelFilter: '渠道',
     statusFilter: '状态',
     channel: { all: '全部渠道', email: '邮件', push: '推送' },
