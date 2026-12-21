@@ -13,7 +13,7 @@ import { collectTemplates } from '../../components/template-refs';
 import { TemplatesPage } from '../../components/templates-page';
 import { TestSendButton } from '../../components/test-send';
 import { displayName } from '../../utils/label';
-import { type Props, lookupTemplate } from '../../utils/template-content';
+import { type Props, lookupTemplate, resolvePush } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { DocsLink, Missing, NoMatches } from '../empty';
 import { useTheme } from '../integrations/theme/root-provider';
@@ -196,6 +196,8 @@ function EmailView() {
   /* Only email renders a document; every other channel's content is data. */
   const found = lookupTemplate(config, activeChannel, key);
   const selected = found?.channel === 'email' ? found.entry : undefined;
+  /* A push's content is data, produced here as the preview below produces it. */
+  const push = found?.channel === 'push' ? resolvePush(found.entry, previewProps) : undefined;
   const { data, error, isPending } = useEmailPreview(selected, key, config.email, previewProps);
 
   /* Neither registered nor sent by any workflow; one only referenced still has its own page. */
@@ -218,13 +220,18 @@ function EmailView() {
         title={displayName(found?.entry.title, key)}
       >
         {/* Undefined, not false: the header hides its row on a phone only without children. */}
-        {selected === undefined ? undefined : (
+        {found?.channel !== 'email' && found?.channel !== 'push' ? undefined : (
           <TestSendButton
             /* Its state is this template's, not the last one's. */
             key={id}
+            channel={found.channel}
             templateKey={key}
             props={previewProps}
-            blocked={invalidFor === id || data?.status === 'invalid'}
+            blocked={
+              invalidFor === id ||
+              (found.channel === 'email' ? data?.status === 'invalid' : push?.ok !== true)
+            }
+            push={push?.ok === true ? push.push : undefined}
           />
         )}
       </PageHeader>

@@ -1,4 +1,5 @@
 import {
+  type DeviceOwner,
   type Granularity,
   type LinkStat,
   type MessageStat,
@@ -845,6 +846,20 @@ export const demoStats: StatsSource = {
   messageLog: (query) => messageLog.messageLog(query),
   message: (id) => messageLog.message(id),
   person: (id) => PEOPLE.find((person) => person.id === id) ?? null,
+  /* Made-up tokens, for the test send's lookup: no provider knows them. */
+  devices: (emailOrId) =>
+    PEOPLE.filter(
+      (person) => person.id === emailOrId || person.email === emailOrId.toLowerCase()
+    ).map((person): DeviceOwner => ({
+      id: person.id,
+      name: String(person.properties?.name),
+      email: person.email ?? '',
+      devices: Array.from({ length: pseudoRandom(`${person.id}:devices`, 4) }, (_, i) => ({
+        token: `demo-${person.id}-${i}-${pseudoRandom(`${person.id}:token:${i}`, 1_000_000)}`,
+        platform: i % 2 === 0 ? 'ios' : 'android',
+        updatedAt: new Date(Date.now() - (i * 9 + 1) * DAY_MS).toISOString(),
+      })),
+    })),
   segments: (): SegmentReport[] => SEGMENT_NAMES.map(segmentReportFor),
   profiles: (segmentName, { limit, offset }): ProfilePage => {
     const total = segmentReportFor(segmentName).size;

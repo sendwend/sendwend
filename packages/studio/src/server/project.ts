@@ -214,7 +214,10 @@ export async function loadSnapshot(options: {
 
 /* ------------------------------ Virtual module ----------------------------- */
 
-/** The `StatsSource` methods, the only names the stats endpoint answers. */
+/**
+ * The `StatsSource` methods the page may call, the only names the stats endpoint answers. Not
+ * `devices`: its tokens stay on the server, where the test send reads them.
+ */
 export const STATS_METHODS = [
   'reports',
   'performance',

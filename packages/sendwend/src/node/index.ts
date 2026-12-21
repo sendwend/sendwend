@@ -29,6 +29,11 @@ import { NodeRuntime, type StepRetryPolicy, type TurnResult } from './runtime';
  */
 
 export { EnvValidationError } from '../host/journey-host';
+/* The config's push, Slack and Discord senders on their own, for a Node process that sends one
+   message outside a journey (the Studio's test send). APNs needs the HTTP/2 fetch, and its token
+   reused from one send to the next (`createProviderCache`). */
+export { channelsFromConfig, createProviderCache } from '../host/channels';
+export { http2Fetch } from '../http2-client';
 export { NodeRuntime, DEFAULT_LEASE_MS, DEFAULT_STEP_RETRY } from './runtime';
 export type { NodeRuntimeOptions, StepRetryPolicy, TurnParts, TurnResult } from './runtime';
 export { RunStore } from './runs';

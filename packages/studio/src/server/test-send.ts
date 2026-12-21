@@ -2,13 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname, resolve } from 'node:path';
-import {
-  type EmailTemplate,
-  PREVIEW_MESSAGE_ID,
-  type TemplateValidationError,
-  isConfig,
-  isEmailTemplate,
-} from 'sendwend';
+import { type EmailTemplate, PREVIEW_MESSAGE_ID, isConfig, isEmailTemplate } from 'sendwend';
 import { registryRenderer } from 'sendwend/react-email';
 import {
   type EmailTransport,
@@ -19,6 +13,17 @@ import {
 } from 'sendwend/transports';
 import { type Plugin, type ViteDevServer, loadEnv } from 'vite';
 import { parseDevVars } from '../cloudflare-config';
+export { TestSendError } from './test-send-request';
+import {
+  PUSH_WORKER,
+  findDevices,
+  parseDevicesRequest,
+  parsePushRequest,
+  pushStatus,
+  sendTestPush,
+  studioVapidKeys,
+} from './test-send-channels';
+import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
 
 /**
  * Test send: one email template, rendered on the dev server exactly as the Worker renders it
@@ -64,8 +69,6 @@ type OwnProvider = (typeof PROVIDERS)[number];
 export const REACT_EMAIL_RELAY = 'https://react.email/api/send/test';
 
 const OFF = new Set(['0', 'off', 'false', 'no']);
-
-type Env = Record<string, string | undefined>;
 
 const has = (env: Env, name: string): boolean => (env[name] ?? '').trim() !== '';
 
@@ -193,16 +196,6 @@ export function isRecipient(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 254 && ADDRESS.test(value);
 }
 
-export class TestSendError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly issues?: readonly { path: string; message: string }[]
-  ) {
-    super(message);
-  }
-}
-
 interface SendRequest {
   key: string;
   to: string;
@@ -212,33 +205,12 @@ interface SendRequest {
 }
 
 function parseRequest(body: string): SendRequest {
-  let value: unknown;
-  try {
-    value = JSON.parse(body);
-  } catch {
-    throw new TestSendError(400, 'the body must be JSON');
-  }
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new TestSendError(400, 'the body must be a JSON object');
-  }
-  const { key, to, provider, props } = value as Record<string, unknown>;
-  if (typeof key !== 'string' || key === '')
-    throw new TestSendError(400, 'expected a template key');
+  const { rest, ...common } = parseBody(body);
+  const { to, provider } = rest;
   if (!isRecipient(to)) throw new TestSendError(400, 'expected one email address to send to');
   if (typeof provider !== 'string' || provider === '')
     throw new TestSendError(400, 'expected the provider the page shows');
-  if (
-    props !== undefined &&
-    (typeof props !== 'object' || props === null || Array.isArray(props))
-  ) {
-    throw new TestSendError(400, 'props must be a JSON object');
-  }
-  return {
-    key,
-    to,
-    provider,
-    ...(props === undefined ? {} : { props: props as Record<string, unknown> }),
-  };
+  return { ...common, to, provider };
 }
 
 type RendererFactory = typeof registryRenderer;
@@ -260,10 +232,6 @@ export async function projectRenderer(
   const mod = await dev.ssrLoadModule(rendererModule(configPath));
   return mod.registryRenderer as RendererFactory;
 }
-
-/** By name: the project's `sendwend` may be another instance, whose class is not this one's. */
-const isValidationError = (error: unknown): error is TemplateValidationError =>
-  error instanceof Error && error.name === 'TemplateValidationError' && 'issues' in error;
 
 /** Render and send one test copy. Throws TestSendError with what to fix. */
 export async function sendTestEmail(options: {
@@ -356,16 +324,19 @@ function readBody(req: IncomingMessage, limit = 1_000_000): Promise<string> {
 }
 
 /**
- * `GET /__studio/test-send` answers which provider a send would use; `POST
- * /__studio/test-send/email` sends. `rejection` is the studio's own-origin check
- * (`studioRequestRejection`), passed in so this module does not import the server's.
+ * `GET /__studio/test-send` answers which provider an email would go through; with `?channel=push`,
+ * what a push can be sent to. `POST /__studio/test-send/<channel>`
+ * sends. `rejection` is the studio's own-origin check (`studioRequestRejection`), passed in so this
+ * module does not import the server's.
  */
 export function testSendPlugin(options: {
   cwd: string;
   configPath: string;
   rejection: (req: IncomingMessage) => string | undefined;
+  /** The studio's stats source, if it has one: who has which devices. */
+  stats: (dev: ViteDevServer) => Promise<object | undefined>;
 }): Plugin {
-  const { cwd, configPath, rejection } = options;
+  const { cwd, configPath, rejection, stats } = options;
   const envDirs = [cwd, dirname(configPath)];
   const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
     res.statusCode = status;
@@ -375,6 +346,60 @@ export function testSendPlugin(options: {
   };
   let server: ViteDevServer | undefined;
 
+  /** One request's work: its answer, or the reason and the field paths of what it refused. */
+  const answer = async (res: ServerResponse, work: (dev: ViteDevServer) => Promise<unknown>) => {
+    try {
+      if (server === undefined) throw new TestSendError(503, 'the studio is starting');
+      sendJson(res, 200, await work(server));
+    } catch (error) {
+      const failure =
+        error instanceof TestSendError
+          ? error
+          : new TestSendError(500, error instanceof Error ? error.message : String(error));
+      server?.config.logger.error(`[sendwend] test send failed: ${failure.message}`);
+      sendJson(res, failure.status, {
+        error: failure.message,
+        ...(failure.issues === undefined ? {} : { issues: failure.issues }),
+      });
+    }
+  };
+  const projectConfig = async (dev: ViteDevServer): Promise<unknown> =>
+    (await dev.ssrLoadModule(configPath)).default;
+
+  const senders: Record<string, (dev: ViteDevServer, body: string) => Promise<unknown>> = {
+    '/email': async (dev, body) => {
+      const request = parseRequest(body);
+      const result = await sendTestEmail({
+        config: await projectConfig(dev),
+        request,
+        env: readProjectEnv(envDirs),
+        renderer: await projectRenderer(dev, configPath),
+      });
+      dev.config.logger.info(
+        `[sendwend] test email '${request.key}' sent to ${result.to} via ${result.provider}`
+      );
+      return result;
+    },
+    '/push': async (dev, body) => {
+      const request = parsePushRequest(body);
+      const result = await sendTestPush({
+        config: await projectConfig(dev),
+        request,
+        env: readProjectEnv(envDirs),
+        vapid: studioVapidKeys,
+        stats: () => stats(dev),
+      });
+      dev.config.logger.info(
+        `[sendwend] test push '${request.key}' sent to one ${request.platform} device`
+      );
+      return result;
+    },
+  };
+  /* A POST, though it only reads: an email address does not belong in a URL. */
+  senders['/devices'] = async (dev, body) => {
+    const { who, platform } = parseDevicesRequest(body);
+    return findDevices(await stats(dev), who, platform);
+  };
   return {
     name: 'sendwend-studio:test-send',
     resolveId: (id) => (id === rendererModule(configPath) ? id : undefined),
@@ -385,28 +410,44 @@ export function testSendPlugin(options: {
     configureServer(dev) {
       server = dev;
       dev.middlewares.use('/__studio/test-send', (req, res, next) => {
-        const path = (req.url ?? '/').split('?')[0];
+        const url = new URL(req.url ?? '/', 'http://studio');
         const refused = rejection(req);
         if (refused !== undefined) {
           sendJson(res, 403, { error: refused });
           return;
         }
-        if (path === '/' || path === '') {
+        if (url.pathname === '/push-worker.js') {
+          res.setHeader('content-type', 'text/javascript');
+          res.setHeader('cache-control', 'no-store');
+          res.end(PUSH_WORKER);
+          return;
+        }
+        if (url.pathname === '/') {
           if (req.method !== 'GET' && req.method !== 'HEAD') {
             res.setHeader('allow', 'GET, HEAD');
             sendJson(res, 405, { error: 'GET only' });
             return;
           }
-          const env = readProjectEnv(envDirs);
-          const reason = testSendUnavailable(env);
-          const status: TestSendStatus = {
-            provider: testSendProvider(env),
-            ...(reason === undefined ? {} : { reason }),
-          };
-          sendJson(res, 200, status);
+          const channel = url.searchParams.get('channel') ?? 'email';
+          void answer(res, async (dev) => {
+            const env = readProjectEnv(envDirs);
+            if (channel === 'email') {
+              const reason = testSendUnavailable(env);
+              const status: TestSendStatus = {
+                provider: testSendProvider(env),
+                ...(reason === undefined ? {} : { reason }),
+              };
+              return status;
+            }
+            const config = await projectConfig(dev);
+            if (channel === 'push')
+              return pushStatus(config, env, studioVapidKeys, () => stats(dev));
+            throw new TestSendError(404, `no test send for '${channel}'`);
+          });
           return;
         }
-        if (path !== '/email') {
+        const send = Object.hasOwn(senders, url.pathname) ? senders[url.pathname] : undefined;
+        if (send === undefined) {
           next();
           return;
         }
@@ -420,34 +461,7 @@ export function testSendPlugin(options: {
           sendJson(res, 415, { error: 'the body must be application/json' });
           return;
         }
-        void (async () => {
-          try {
-            const request = parseRequest(await readBody(req));
-            const dev = server;
-            if (dev === undefined) throw new TestSendError(503, 'the studio is starting');
-            const mod = await dev.ssrLoadModule(configPath);
-            const result = await sendTestEmail({
-              config: mod.default,
-              request,
-              env: readProjectEnv(envDirs),
-              renderer: await projectRenderer(dev, configPath),
-            });
-            dev.config.logger.info(
-              `[sendwend] test email '${request.key}' sent to ${result.to} via ${result.provider}`
-            );
-            sendJson(res, 200, result);
-          } catch (error) {
-            const failure =
-              error instanceof TestSendError
-                ? error
-                : new TestSendError(500, error instanceof Error ? error.message : String(error));
-            server?.config.logger.error(`[sendwend] test send failed: ${failure.message}`);
-            sendJson(res, failure.status, {
-              error: failure.message,
-              ...(failure.issues === undefined ? {} : { issues: failure.issues }),
-            });
-          }
-        })();
+        void answer(res, async (dev) => send(dev, await readBody(req)));
       });
     },
   };

@@ -2,6 +2,7 @@ import postgres from 'postgres';
 import { type JourneyConfig, resolveRuntime } from 'sendwend';
 import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
+  type DeviceOwner,
   type EmailSubscriptionStatus,
   type Granularity,
   type MessageContentView,
@@ -1116,6 +1117,53 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       const { onJourneyClock } = await openClock();
       const rows = await personRows(onJourneyClock, sql`p.subject_id = ${subjectOf(id)}`, 1, 0);
       return rows.at(0) ?? null;
+    },
+
+    async devices(emailOrId) {
+      const { onJourneyClock } = await openClock();
+      const wanted = emailOrId.trim();
+      const rows = await sql<
+        {
+          id: string;
+          name: string | null;
+          email: string | null;
+          token: string | null;
+          platform: string | null;
+          updated_at: Date | null;
+        }[]
+      >`
+        with owner as (
+          select ui.subject_id from ${t('identity')} ui where ui.kind = 'user' and ui.value = ${wanted}
+          union
+          select p.subject_id from ${t('profile')} p where lower(p.props->>'email') = lower(${wanted})
+          union
+          -- A visitor nobody signed in as is shown by their subject id, and found by it
+          select p.subject_id from ${t('profile')} p where p.subject_id = ${subjectOf(wanted)}
+        )
+        select ${userIdOf(sql`o.subject_id`)} as id, p.props->>'name' as name,
+          p.props->>'email' as email, d.token, d.platform,
+          ${onJourneyClock(sql`d.updated_at`)} as updated_at
+        from owner o
+        left join ${t('profile')} p on p.subject_id = o.subject_id
+        left join ${t('device')} d on d.subject_id = o.subject_id
+        order by d.updated_at desc nulls last, d.token`;
+      const owners = new Map<string, DeviceOwner>();
+      for (const row of rows) {
+        const owner = owners.get(row.id) ?? {
+          id: row.id,
+          ...(row.name === null ? {} : { name: row.name }),
+          ...(row.email === null ? {} : { email: row.email }),
+          devices: [],
+        };
+        owners.set(row.id, owner);
+        if (row.token === null || row.platform === null) continue;
+        owner.devices.push({
+          token: row.token,
+          platform: row.platform,
+          ...(row.updated_at === null ? {} : { updatedAt: new Date(row.updated_at).toISOString() }),
+        });
+      }
+      return [...owners.values()];
     },
 
     async messageLog({ limit, offset, search, channel, status }) {

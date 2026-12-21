@@ -170,6 +170,34 @@ export interface BuiltinStatsOptions {
   keepWarm?: boolean;
 }
 
+/** The stats source in use, read each time so an edit applies: the project's own, else Postgres. */
+function activeStatsLoader(
+  configPath: string,
+  statsPath: string | undefined,
+  builtinStats: BuiltinStatsOptions | undefined
+) {
+  return async (
+    dev: ViteDevServer
+  ): Promise<
+    Partial<Record<StatsMethod | 'devices', (...args: unknown[]) => unknown>> | undefined
+  > => {
+    if (statsPath !== undefined) return loadStats(dev, statsPath);
+    if (builtinStats === undefined) return undefined;
+    const mod = await dev.ssrLoadModule(configPath);
+    if (!isConfig(mod.default)) {
+      throw new Error(`sendwend: ${configPath} must \`export default defineConfig({...})\``);
+    }
+    const { postgresStats } = await import('./postgres');
+    return postgresStats({
+      config: mod.default,
+      connectionString: builtinStats.connectionString,
+      ...(builtinStats.environment === undefined ? {} : { environment: builtinStats.environment }),
+      ...(builtinStats.timeZone === undefined ? {} : { timeZone: builtinStats.timeZone }),
+      keepWarm: builtinStats.keepWarm === true,
+    }) as Partial<Record<StatsMethod | 'devices', (...args: unknown[]) => unknown>>;
+  };
+}
+
 /** Resolve built-in Postgres stats from `--database-url`, `STATS_DATABASE_URL`, or `--cf-config`. */
 export async function resolveBuiltinStats(
   cwd: string,
@@ -229,24 +257,7 @@ export function projectPlugin(
   let server: ViteDevServer | undefined;
   let evaluated = new Set<string>([resolve(configPath)]);
 
-  const loadActiveStats = async (
-    dev: ViteDevServer
-  ): Promise<Partial<Record<StatsMethod, (...args: unknown[]) => unknown>> | undefined> => {
-    if (statsPath !== undefined) return loadStats(dev, statsPath);
-    if (builtinStats === undefined) return undefined;
-    const mod = await dev.ssrLoadModule(configPath);
-    if (!isConfig(mod.default)) {
-      throw new Error(`sendwend: ${configPath} must \`export default defineConfig({...})\``);
-    }
-    const { postgresStats } = await import('./postgres');
-    return postgresStats({
-      config: mod.default,
-      connectionString: builtinStats.connectionString,
-      ...(builtinStats.environment === undefined ? {} : { environment: builtinStats.environment }),
-      ...(builtinStats.timeZone === undefined ? {} : { timeZone: builtinStats.timeZone }),
-      keepWarm: builtinStats.keepWarm === true,
-    }) as Partial<Record<StatsMethod, (...args: unknown[]) => unknown>>;
-  };
+  const loadActiveStats = activeStatsLoader(configPath, statsPath, builtinStats);
 
   return {
     name: 'sendwend-studio:project',
@@ -707,7 +718,12 @@ export async function startStudio(options: StartOptions = {}): Promise<ViteDevSe
       tailwindcss(),
       projectPlugin(configPath, statsPath, builtinStats),
       /* Before the studio API: its catch-all answers 404 for every other /__studio path. */
-      testSendPlugin({ cwd, configPath, rejection: studioRequestRejection }),
+      testSendPlugin({
+        cwd,
+        configPath,
+        rejection: studioRequestRejection,
+        stats: activeStatsLoader(configPath, statsPath, builtinStats),
+      }),
       studioApiPlugin(cwd),
     ],
     server: {
