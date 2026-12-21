@@ -232,12 +232,54 @@ describe('readSuppressions', () => {
     const list = await readSuppressions(
       'ses',
       { AWS_REGION: 'eu-west-1', AWS_ACCESS_KEY_ID: 'AKIA', AWS_SECRET_ACCESS_KEY: 's' },
-      { fetch: fetchStub }
+      { fetch: fetchStub, sleep: async () => {} }
     );
     expect(auth[0]).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIA\//);
     expect(reasons).toEqual(['BOUNCE', 'COMPLAINT']);
     expect(list.entries.map((entry) => entry.reason)).toEqual(['hard_bounce', 'complaint']);
     expect(list.entries[0]?.at).toBe('2025-12-01T00:00:00.000Z');
+  });
+
+  test('SES: a second between requests, and a 429 waited out', async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    const fetchStub = (async () => {
+      calls += 1;
+      if (calls === 2) return json({ message: 'Rate exceeded' }, 429);
+      return json({ SuppressedDestinationSummaries: [] });
+    }) as typeof fetch;
+    const list = await readSuppressions(
+      'ses',
+      { AWS_REGION: 'eu-west-1', AWS_ACCESS_KEY_ID: 'AKIA', AWS_SECRET_ACCESS_KEY: 's' },
+      {
+        fetch: fetchStub,
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+      }
+    );
+    expect(list.entries).toEqual([]);
+    expect(calls).toBe(3);
+    expect(waits).toEqual([1000, 2000]);
+  });
+
+  test('Cloudflare: manual and policy entries are on the list, as neither kind', async () => {
+    const fetchStub = (async (input: URL | string) => {
+      const reason = new URL(String(input)).searchParams.get('reason');
+      return json({
+        result:
+          reason === 'manual' || reason === 'policy'
+            ? [{ created_at: '2026-12-01T00:00:00Z', reason }]
+            : [],
+        result_info: { next_cursor: null },
+      });
+    }) as typeof fetch;
+    const list = await readSuppressions(
+      'cloudflare',
+      { CLOUDFLARE_ACCOUNT_ID: 'acc', CLOUDFLARE_API_TOKEN: 't' },
+      { fetch: fetchStub }
+    );
+    expect(list.entries.map((entry) => entry.reason)).toEqual(['manual', 'manual']);
   });
 
   test('a list of bounces past the cap still lets complaints be read', async () => {

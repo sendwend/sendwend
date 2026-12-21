@@ -143,7 +143,8 @@ async function cloudflareList(env: Env, options: Options): Promise<SuppressionLi
   const entries: Suppression[] = [];
   let truncated = false;
   const account = encodeURIComponent(value(env, 'CLOUDFLARE_ACCOUNT_ID'));
-  for (const reason of ['hard_bounce', 'soft_bounce', 'complaint'] as const) {
+  // `manual` and `policy` entries block sending too: on the list, but no bounce or complaint
+  for (const reason of ['hard_bounce', 'soft_bounce', 'complaint', 'manual', 'policy'] as const) {
     let cursor: string | undefined;
     let read = 0;
     for (;;) {
@@ -164,7 +165,9 @@ async function cloudflareList(env: Env, options: Options): Promise<SuppressionLi
         result_info?: { next_cursor?: string | null };
       };
       for (const row of page.result ?? []) {
-        if (row.reason === reason) entries.push({ at: row.created_at, reason });
+        if (row.reason === reason) {
+          entries.push({ at: row.created_at, reason: reason === 'policy' ? 'manual' : reason });
+        }
       }
       read += page.result?.length ?? 0;
       const next = page.result_info?.next_cursor;
@@ -179,8 +182,22 @@ async function cloudflareList(env: Env, options: Options): Promise<SuppressionLi
   return { entries, truncated, softBounces: true };
 }
 
+/** SES allows one request a second for actions other than sending; a 429 is waited out. */
+const SES_PACE_MS = 1000;
+const SES_RETRIES = 3;
+
 async function sesList(env: Env, options: Options): Promise<SuppressionList> {
   const fetchImpl = options.fetch ?? fetch;
+  const sleep = options.sleep ?? wait;
+  let requests = 0;
+  const paced = async (url: URL, headers: Record<string, string>) => {
+    for (let attempt = 0; ; attempt += 1) {
+      if (requests > 0) await sleep(SES_PACE_MS * 2 ** attempt);
+      requests += 1;
+      const response = await fetchImpl(url, { headers });
+      if (response.status !== 429 || attempt >= SES_RETRIES) return response;
+    }
+  };
   const region = value(env, 'AWS_REGION') || value(env, 'AWS_DEFAULT_REGION');
   const sessionToken = value(env, 'AWS_SESSION_TOKEN');
   const credentials = {
@@ -206,7 +223,7 @@ async function sesList(env: Env, options: Options): Promise<SuppressionList> {
         region,
         service: 'ses',
       });
-      const page = (await readJson(await fetchImpl(url, { headers }), 'SES')) as {
+      const page = (await readJson(await paced(url, headers), 'SES')) as {
         SuppressedDestinationSummaries?: { LastUpdateTime: number | string; Reason: string }[];
         NextToken?: string;
       };
