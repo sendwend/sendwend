@@ -282,6 +282,16 @@ export interface MessageRecord {
   sentAt: number;
 }
 
+/** What an email provider reported about a copy it sent (see `JourneyReporting.recordEmailFeedback`). */
+export interface EmailFeedback {
+  /** The provider's id for the email: SES's MessageId, Resend's email id. */
+  providerMessageId: string;
+  /** `bounce`: a permanent (hard) bounce; `complaint`: the recipient marked it as spam. */
+  kind: 'bounce' | 'complaint';
+  /** When the provider saw it, epoch milliseconds. */
+  at: number;
+}
+
 /** Where one copy stands, as a repeated transactional request reads it (`messagesByKey`). */
 export interface MessageOutcome {
   id: string;
@@ -459,6 +469,17 @@ export interface JourneyReporting {
     at: number,
     scope?: 'topic' | 'all'
   ): Promise<{ subject: string; topic: string | null } | undefined>;
+  /**
+   * The email provider reported the copy it knows by `providerMessageId` (the id its send
+   * answered with) as bounced for good, or as marked spam by the recipient. Either one stops every
+   * email with a topic to the copy's owner, the way an unsubscribe from all email does: the
+   * channel-wide suppression row (topic null) is written. Transactional email still goes out.
+   * A complaint also records the copy as unsubscribed; a bounce records it as undelivered
+   * (`undelivered_reason` 'bounced'). In one transaction, under the owner's lock. Repeating a
+   * report changes nothing. Undefined for a copy not on record, or whose owner is being erased.
+   * Optional: a store without it takes no provider feedback.
+   */
+  recordEmailFeedback?(feedback: EmailFeedback): Promise<{ subject: string } | undefined>;
   /** The copy's owner, channel and topic; undefined for an unknown copy. */
   lookupMessage(messageId: string): Promise<MessageSummary | undefined>;
   /** A push copy the device reported it received. False for an unknown copy, or one of another channel. */

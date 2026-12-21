@@ -2,6 +2,7 @@ import type { MessageContent } from '../engine/ports';
 import { SubjectMergedError, UserErasedError } from './erasure';
 import type {
   ClickContext,
+  EmailFeedback,
   Engagement,
   JourneyReporting,
   MessageOutcome,
@@ -580,6 +581,38 @@ export class PostgresReporting implements JourneyReporting {
         [row.subject_id, scope === 'all' ? null : row.topic, at]
       );
       return { subject: row.subject_id, topic: row.topic };
+    });
+  }
+
+  async recordEmailFeedback(feedback: EmailFeedback): Promise<{ subject: string } | undefined> {
+    // Found by the provider's id first, in a transaction of its own: the message-id paths'
+    // opening must be the first statement of theirs, and Hyperdrive answers a transaction from the
+    // database, not from its read cache (a report can follow the send within seconds). Only an
+    // email copy carries an email provider's id
+    const found = await this.sql.transaction((tx) =>
+      tx.query<{ id: string }>(
+        `SELECT id FROM ${this.t.message} WHERE provider_message_id = $1 AND channel = 'email'`,
+        [feedback.providerMessageId]
+      )
+    );
+    const messageId = found.at(0)?.id;
+    if (messageId === undefined) return undefined;
+    return this.withOwnerRetry(async (tx) => {
+      const copy = await this.lockMessage(tx, messageId, true);
+      if (copy === undefined) return undefined;
+      await tx.query(
+        feedback.kind === 'complaint'
+          ? `UPDATE ${this.t.message} SET unsubscribed_at = coalesce(unsubscribed_at, ${TS('$2')}) WHERE id = $1`
+          : `UPDATE ${this.t.message} SET undelivered_reason = 'bounced' WHERE id = $1`,
+        feedback.kind === 'complaint' ? [messageId, feedback.at] : [messageId]
+      );
+      // Every email with a topic stops: the channel-wide row, as an unsubscribe from all email writes
+      await tx.query(
+        `INSERT INTO ${this.t.suppression} (subject_id, channel, topic, ts)
+         VALUES ($1, 'email', NULL, ${TS('$2')}) ON CONFLICT DO NOTHING`,
+        [copy.subject, feedback.at]
+      );
+      return { subject: copy.subject };
     });
   }
 

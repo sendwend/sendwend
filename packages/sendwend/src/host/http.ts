@@ -16,6 +16,7 @@ import { isPushServiceEndpoint, subscriptionEndpoint } from '../webpush';
 import { type Authorize, authorized } from './auth';
 import { identityError, ingestBatch, isNonEmptyString, isPlainObject, parseBatch } from './batch';
 import { journeyMode } from './channels';
+import { type FeedbackRead, readResend, readSes, topicList } from './email-feedback';
 import {
   BundleIntegrityError,
   EventPayloadTooLargeError,
@@ -73,6 +74,17 @@ export interface HostParts {
    * made when such a request arrives.
    */
   transactional?: (() => Omit<TransactionalParts, 'store'>) | undefined;
+  /**
+   * `POST /feedback/resend` and `POST /feedback/ses`, the email providers' bounce and complaint
+   * reports: what the host does once a report stopped a user's email (wakes the waits reading
+   * email reachability), and the fetch SNS certificates and confirmations go through.
+   */
+  feedback?:
+    | {
+        onSuppressed?: ((subject: string) => Promise<void>) | undefined;
+        fetch?: typeof fetch | undefined;
+      }
+    | undefined;
 }
 
 export interface ServeContext {
@@ -315,6 +327,28 @@ const routes: readonly Route[] = [
     },
   },
   {
+    // Signed by Resend (Svix), not by the bearer: served once `RESEND_WEBHOOK_SECRET` is set
+    method: 'POST',
+    path: '/feedback/resend',
+    auth: 'none',
+    async handle({ request, env, store, host }) {
+      const secret = env.RESEND_WEBHOOK_SECRET;
+      if (secret === undefined || secret.trim() === '') return notFound();
+      return recordFeedback(await readResend(request, secret), store, host);
+    },
+  },
+  {
+    // Signed by SNS, and heard only from the topics `SES_FEEDBACK_TOPIC_ARN` lists
+    method: 'POST',
+    path: '/feedback/ses',
+    auth: 'none',
+    async handle({ request, env, store, host }) {
+      const topics = topicList(env.SES_FEEDBACK_TOPIC_ARN);
+      if (topics.length === 0) return notFound();
+      return recordFeedback(await readSes(request, topics, host.feedback?.fetch), store, host);
+    },
+  },
+  {
     method: 'GET',
     path: SUBSCRIPTIONS,
     auth: 'api',
@@ -499,6 +533,48 @@ const routes: readonly Route[] = [
     },
   },
 ];
+
+/**
+ * How long after the provider saw it a report of a copy not on record is answered 503: the
+ * provider's id is written once the send returns, and a fast bounce (an address on the provider's
+ * suppression list bounces at once) can arrive before that. A retry then finds the copy.
+ */
+const UNSETTLED_REPORT_MS = 10 * 60 * 1000;
+
+/**
+ * A verified provider report, recorded: each bounce or complaint for a copy on record stops the
+ * owner's email, then the host hears of it. A report of a copy not on record answers 503 while it
+ * is recent enough to have overtaken its send's settling, so the provider delivers it again; an
+ * older one answers 200 and records nothing (an email sent by another system on the same
+ * account). A failure to record answers 500, which the provider retries too.
+ */
+async function recordFeedback(
+  read: FeedbackRead,
+  store: JourneyStore,
+  host: HostParts
+): Promise<Response> {
+  if (!read.ok) return json({ error: read.error }, read.status);
+  const record = store.reporting.recordEmailFeedback?.bind(store.reporting);
+  if (record === undefined) return notFound();
+  let recorded = 0;
+  let unsettled = false;
+  for (const report of read.reports) {
+    const stopped = await record(report);
+    if (stopped === undefined) {
+      if (Date.now() - report.at < UNSETTLED_REPORT_MS) unsettled = true;
+      continue;
+    }
+    recorded++;
+    try {
+      await host.feedback?.onSuppressed?.(stopped.subject);
+    } catch (error) {
+      // The suppression is recorded; waking the user's waits is the host's extra
+      console.error('[workflow] acting on an email provider report failed', error);
+    }
+  }
+  if (unsettled) return json({ error: 'the email is not on record yet', recorded }, 503);
+  return json({ ok: true, recorded });
+}
 
 function matches(path: Route['path'], pathname: string): boolean {
   if (typeof path === 'string') return path === pathname;

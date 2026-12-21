@@ -1411,6 +1411,51 @@ must be a literal, as `emailTemplate({ id: 'sign_in_code', ... })` gives it.
 - `tag` names the call site in the message log (`sign_in`, `checkout`); the template id
   when left out. Transactional copies are logged under the workflow `$transactional`.
 
+### Bounces and complaints
+
+An address that bounces for good, or a recipient who marks an email as spam, should get no more
+email with a topic: sending on costs the sender's reputation with every mailbox provider. Point
+the provider's reports at the host and it stops them itself:
+
+| Provider | Route                   | Set on the host                                                    | What stops email                                                                  |
+| -------- | ----------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Resend   | `POST /feedback/resend` | `RESEND_WEBHOOK_SECRET` (the webhook's `whsec_...`)                | `email.bounced` with a `Permanent` bounce, `email.suppressed`, `email.complained` |
+| SES      | `POST /feedback/ses`    | `SES_FEEDBACK_TOPIC_ARN` (the SNS topic, comma-separated for more) | a `Permanent` bounce and a complaint (not a `not-spam` one)                       |
+
+- **Resend**: add a webhook for `https://<host>/feedback/resend` with the events above, and set
+  its signing secret. A request not signed with it answers 401.
+- **SES**: publish bounces and complaints to an SNS topic, either as the identity's feedback
+  notifications or from a configuration set's event destination, and subscribe
+  `https://<host>/feedback/ses` to it over HTTPS. The host checks SNS's signature (with the
+  certificate from SNS's own host) and confirms the subscription itself. Only the topics you list
+  are heard: any AWS account can sign an SNS message, so a topic not listed answers 403.
+- Either route is off (404) until its variable is set.
+
+The report names the email by the id the provider's send answered with, which the host keeps on
+the copy. The copy's owner then gets the channel-wide email opt-out, the one "unsubscribe from all
+emails" writes: no email with a topic goes to them, `reachable('email')` turns false, and the
+waits reading it wake. A complaint also records the copy as unsubscribed; a bounce records it
+as undelivered, with the reason `bounced`. Transactional email still goes out, since a receipt or
+a code is not something to opt out of (the provider keeps its own suppression list for the dead
+address). When the user fixes their address, clear that opt-out alone with
+`PUT /subscriptions/:userId` `{ email: { all: true } }`: topics they opted out of one by one
+stay off.
+
+A soft bounce, a delay or a delivery changes nothing. A report can arrive before its send has
+settled (an address already on the provider's suppression list bounces at once): a report of an
+email not on record answers 503 for ten minutes after the provider saw it, so the provider
+delivers it again, and 200 after that, recording nothing (an email sent by something else on the
+same account). Repeating a report changes nothing, so a provider's redelivery is harmless.
+
+The lookup uses the `message_provider_message_id_index` index (partial, on the copies that have
+a provider id). It comes with this version's tables: regenerate the drizzle schema and migrate,
+or create it yourself, without locking the table:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "message_provider_message_id_index"
+  ON "workflow"."message" ("provider_message_id") WHERE "provider_message_id" IS NOT NULL;
+```
+
 ### Visitors and devices
 
 Three ids, with different jobs:
@@ -2416,7 +2461,8 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
 (`development`, `test`; a host's config can name more), everything but `GET /health` and
 `/t/...` answers 503.
 
-- `GET /health` is the only unauthenticated one. Every other route asks the
+- `GET /health` is the only unauthenticated one, besides the provider reports
+  (`/feedback/...`), which are signed by the provider instead. Every other route asks the
   host's `authorize`, or without one the `API_TOKEN` bearer: its scheme is
   matched case-insensitively and the token compared in constant time.
 - `POST /ingest` takes `{ userId?, visitorId?, profile?, at?, events? }` with at
@@ -2445,6 +2491,12 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
   and an optional `Idempotency-Key` header, and send a transactional template now (see
   [Transactional messages](#transactional-messages)). Every refusal answers
   `{ error, code }`. The bare API (`handleRequest`) answers them 404.
+- `POST /feedback/resend` and `POST /feedback/ses` take the email providers' bounce and
+  complaint reports (see [Bounces and complaints](#bounces-and-complaints)) and answer
+  `{ ok: true, recorded }`, the number of copies on record they stopped email for; 401 when the
+  signature does not verify, 403 for an SNS topic not listed, 404 while the route is off, and
+  503 (which the providers retry) while a recent report's email is not on record yet, SNS's
+  certificate cannot be fetched or a subscription confirmation failed.
 - `GET /subscriptions/:userId` answers `{ email: { all, topics }, push: { all, topics } }`
   (`true` is subscribed; each channel's `topics` has one key per topic the
   deployed bundle declares). `PUT /subscriptions/:userId` takes a partial body

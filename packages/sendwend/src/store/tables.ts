@@ -45,6 +45,11 @@ export interface TableSpec<K extends string = string> {
   /** Named `<table>_<columns>_unique`, as drizzle names an unnamed `unique()`. */
   uniqueConstraints?: readonly UniqueConstraintSpec<K>[];
   indexes?: readonly (readonly K[])[];
+  /**
+   * Indexes of the rows whose columns are all set (`WHERE ... IS NOT NULL`): for a nullable
+   * column looked up by value, so the rows without one take no room. Named as `indexes` are.
+   */
+  partialIndexes?: readonly (readonly K[])[];
   /** Foreign keys, to another table's logical key. */
   references?: readonly {
     columns: readonly K[];
@@ -510,6 +515,8 @@ export const TABLES = {
     uuidV7: 'id',
     uniqueIndexes: [['idempotencyKey']],
     indexes: [['workflow', 'sentAt'], ['instanceId'], ['subjectId']],
+    // An email provider's bounce and complaint reports name the copy by its own id
+    partialIndexes: [['providerMessageId']],
   }),
   messageLink: table({
     name: 'message_link',
@@ -667,6 +674,12 @@ export function renderPostgresDdl(schema = DEFAULT_SCHEMA): string {
     };
     (spec.uniqueIndexes ?? []).forEach(index(true));
     (spec.indexes ?? []).forEach(index(false));
+    for (const keys of spec.partialIndexes ?? []) {
+      const cols = keys.map((k) => quote(columnName(k)));
+      out.push(
+        `CREATE INDEX IF NOT EXISTS ${quote(indexName(spec, keys))} ON ${s}.${quote(spec.name)} (${cols.join(', ')}) WHERE ${cols.map((c) => `${c} IS NOT NULL`).join(' AND ')};`
+      );
+    }
   }
   return `${out.join('\n')}\n`;
 }
@@ -703,6 +716,15 @@ function wrapColumn(text: string, indent: string): string {
   );
 }
 
+/**
+ * A partial index's chain, `index().on(...).where(...)`: one call per line, as a formatter breaks
+ * a chain of three calls whose last takes a template literal, whatever its width.
+ */
+function wrapChain(text: string, indent: string): string {
+  if (!text.includes(').where(')) return text;
+  return text.replace(/\)\.(on|where)\(/g, (_, call: string) => `)\n${indent}  .${call}(`);
+}
+
 function renderTable(
   name: string,
   table: string,
@@ -722,7 +744,7 @@ function renderTable(
       .join('\n')}\n${indent}}`;
   const flatExtras = `(table) => [${extras.join(', ')}]`;
   const expandedExtras = (indent: string) =>
-    `(table) => [\n${extras.map((e) => `${indent}  ${e},`).join('\n')}\n${indent}]`;
+    `(table) => [\n${extras.map((e) => `${indent}  ${wrapChain(e, `${indent}  `)},`).join('\n')}\n${indent}]`;
   const fits = (line: string) => line.length <= PRINT_WIDTH;
 
   if (flatColumns !== undefined) {
@@ -732,7 +754,8 @@ function renderTable(
   if (extras.length === 0) return `${head}'${table}', ${expandedColumns('')});`;
   if (flatColumns !== undefined) {
     const first = `${head}'${table}', ${flatColumns}, (table) => [`;
-    if (fits(first)) return `${first}\n${extras.map((e) => `  ${e},`).join('\n')}\n]);`;
+    if (fits(first))
+      return `${first}\n${extras.map((e) => `  ${wrapChain(e, '  ')},`).join('\n')}\n]);`;
   }
   const third = fits(`  ${flatExtras}`) ? flatExtras : expandedExtras('  ');
   return `${head}\n  '${table}',\n  ${expandedColumns('  ')},\n  ${third}\n);`;
@@ -782,6 +805,13 @@ export function renderDrizzleSchema(schema = DEFAULT_SCHEMA): string {
     for (const keys of spec.indexes ?? []) {
       used.add('index');
       extras.push(`index().on(${keys.map((k) => `table.${k}`).join(', ')})`);
+    }
+    for (const keys of spec.partialIndexes ?? []) {
+      used.add('index');
+      needsSql = true;
+      extras.push(
+        `index().on(${keys.map((k) => `table.${k}`).join(', ')}).where(sql\`${keys.map((k) => `\${table.${k}} IS NOT NULL`).join(' AND ')}\`)`
+      );
     }
     for (const ref of spec.references ?? []) {
       used.add('foreignKey');
