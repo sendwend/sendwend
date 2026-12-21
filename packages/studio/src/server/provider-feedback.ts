@@ -21,7 +21,8 @@ export type FeedbackProvider = DeliverabilityFeedback['provider'];
 export interface Suppression {
   /** ISO time it was added. */
   at: string;
-  reason: 'hard_bounce' | 'soft_bounce' | 'complaint';
+  /** `manual`: added by hand (Resend); on the list, but neither a bounce nor a complaint. */
+  reason: 'hard_bounce' | 'soft_bounce' | 'complaint' | 'manual';
 }
 
 export interface SuppressionList {
@@ -99,7 +100,7 @@ async function resendList(env: Env, options: Options): Promise<SuppressionList> 
   const sleep = options.sleep ?? wait;
   const entries: Suppression[] = [];
   let truncated = false;
-  for (const origin of ['bounce', 'complaint'] as const) {
+  for (const origin of ['bounce', 'complaint', 'manual'] as const) {
     let after: string | undefined;
     let read = 0;
     for (;;) {
@@ -117,7 +118,11 @@ async function resendList(env: Env, options: Options): Promise<SuppressionList> 
       for (const row of data) {
         const at = isoOf(row.created_at);
         if (at !== null) {
-          entries.push({ at, reason: origin === 'bounce' ? 'hard_bounce' : 'complaint' });
+          entries.push({
+            at,
+            reason:
+              origin === 'bounce' ? 'hard_bounce' : origin === 'complaint' ? 'complaint' : 'manual',
+          });
         }
       }
       read += data.length;
@@ -252,19 +257,24 @@ export function withFeedback(
   provider: FeedbackProvider,
   dayOf: (iso: string) => string
 ): DeliverabilityReport {
-  const added = new Map<string, { hard: number; soft: number; complaint: number }>();
+  const added = new Map<
+    string,
+    { hard: number; soft: number; complaint: number; manual: number }
+  >();
   for (const entry of list.entries) {
     const day = dayOf(entry.at);
-    const counts = added.get(day) ?? { hard: 0, soft: 0, complaint: 0 };
+    const counts = added.get(day) ?? { hard: 0, soft: 0, complaint: 0, manual: 0 };
     if (entry.reason === 'hard_bounce') counts.hard += 1;
     else if (entry.reason === 'soft_bounce') counts.soft += 1;
-    else counts.complaint += 1;
+    else if (entry.reason === 'complaint') counts.complaint += 1;
+    else counts.manual += 1;
     added.set(day, counts);
   }
   /* Soft bounces leave the list again (Cloudflare keeps them a day), so they are no stock. */
   const lasting = (end: string) => {
     let total = 0;
-    for (const [day, counts] of added) if (day <= end) total += counts.hard + counts.complaint;
+    for (const [day, counts] of added)
+      if (day <= end) total += counts.hard + counts.complaint + counts.manual;
     return total;
   };
   const fill = <T extends DeliverabilityReport['totals']>(

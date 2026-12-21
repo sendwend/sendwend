@@ -120,8 +120,29 @@ describe('withFeedback', () => {
   });
 });
 
+test('an address suppressed by hand is on the list, but neither a bounce nor a complaint', () => {
+  const filled = withFeedback(
+    report(),
+    {
+      entries: [
+        { at: '2026-11-20T00:00:00Z', reason: 'manual' },
+        { at: '2026-12-01T00:00:00Z', reason: 'hard_bounce' },
+        { at: '2026-12-02T00:00:00Z', reason: 'manual' },
+      ],
+      truncated: false,
+      softBounces: false,
+    },
+    'resend',
+    (iso) => iso.slice(0, 10)
+  );
+  expect(filled.totals.bouncedHard).toBe(1);
+  expect(filled.totals.complained).toBe(0);
+  expect(filled.days.map((row) => row.suppressed)).toEqual([12, 13]);
+  expect(filled.totals.suppressed).toBe(13);
+});
+
 describe('readSuppressions', () => {
-  test('Resend: both origins, page by page, with its Postgres-style times', async () => {
+  test('Resend: every origin, page by page, with its Postgres-style times', async () => {
     const urls: string[] = [];
     const fetchStub = (async (input: URL | string) => {
       const url = new URL(String(input));
@@ -138,6 +159,12 @@ describe('readSuppressions', () => {
           data: [{ id: 's2', created_at: '2026-12-02 01:00:00+00' }],
         });
       }
+      if (url.searchParams.get('origin') === 'manual') {
+        return json({
+          has_more: false,
+          data: [{ id: 's4', created_at: '2026-12-02 03:00:00+00' }],
+        });
+      }
       return json({ has_more: false, data: [{ id: 's3', created_at: '2026-12-02 02:00:00+00' }] });
     }) as typeof fetch;
     const list = await readSuppressions(
@@ -149,6 +176,7 @@ describe('readSuppressions', () => {
       { at: '2026-12-01T08:12:03.412Z', reason: 'hard_bounce' },
       { at: '2026-12-02T01:00:00.000Z', reason: 'hard_bounce' },
       { at: '2026-12-02T02:00:00.000Z', reason: 'complaint' },
+      { at: '2026-12-02T03:00:00.000Z', reason: 'manual' },
     ]);
     expect(urls[1]).toContain('after=s1');
   });
@@ -221,6 +249,7 @@ describe('readSuppressions', () => {
       if (url.searchParams.get('origin') === 'complaint') {
         return json({ has_more: false, data: [{ id: 'c', created_at: '2026-12-02 02:00:00+00' }] });
       }
+      if (url.searchParams.get('origin') === 'manual') return json({ has_more: false, data: [] });
       page += 1;
       // A full page every time: the bounces never end
       return json({
@@ -237,7 +266,7 @@ describe('readSuppressions', () => {
       { fetch: fetchStub, sleep: async () => {} }
     );
     expect(list.truncated).toBe(true);
-    expect(origins.at(-1)).toBe('complaint');
+    expect(origins.slice(-2)).toEqual(['complaint', 'manual']);
     expect(list.entries.filter((entry) => entry.reason === 'complaint')).toHaveLength(1);
   });
 });
