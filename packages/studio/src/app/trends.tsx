@@ -99,7 +99,9 @@ export function Trends<T extends object, R extends Report<T> = Report<T>>({
     const format = card.format ?? count;
     const value = report === undefined ? null : card.read(report.totals);
     const was = before === undefined ? null : card.read(before.totals);
-    const delta = value === null || was === null ? undefined : value - was;
+    const raw = value === null || was === null ? undefined : value - was;
+    /* A change too small to show in the card's format is no change: "+0.00%" in red says one. */
+    const delta = raw !== undefined && format(Math.abs(raw)) === format(0) ? 0 : raw;
     return (
       <MetricCard
         key={card.label}
