@@ -29,6 +29,44 @@ const base = () =>
 const bundleOf = (...builders: ReturnType<typeof base>[]) =>
   compileBundle({ workflows: builders, segments: [purchaser, activeSubscriber] });
 
+describe('workflow status', () => {
+  const withStatus = (status?: 'running' | 'stopped') =>
+    workflow({
+      id: 'checkout_recovery',
+      reentry: { mode: 'never' },
+      trigger: trigger.event(e.begin_checkout),
+      goal: purchaser,
+      description: 'Recover abandoned checkouts',
+      status,
+    })
+      .delay('1 hour')
+      .branch([activeSubscriber, (w) => w.email(proTips)], (w) => w.email(gettingStarted));
+
+  test('running is the default and leaves the IR as it was: no field, the same hash', () => {
+    const running = withStatus('running').toIR();
+    expect(running.status).toBeUndefined();
+    expect(running.contentHash).toBe(base().toIR().contentHash);
+    expect(withStatus().toIR().contentHash).toBe(base().toIR().contentHash);
+  });
+
+  test('stopping is a change plan names, and running it again returns to the old hash', () => {
+    const stopped = withStatus('stopped').toIR();
+    expect(stopped.status).toBe('stopped');
+    expect(stopped.contentHash).not.toBe(base().toIR().contentHash);
+
+    const changes = plan(bundleOf(withStatus('stopped')), bundleOf(base()));
+    expect(changes.workflows).toEqual([
+      expect.objectContaining({ id: 'checkout_recovery', status: 'changed', fields: ['status'] }),
+    ]);
+    expect(plan(bundleOf(withStatus()), bundleOf(base())).hasChanges).toBe(false);
+  });
+
+  test('refuses a status it does not know', () => {
+    const paused = withStatus('paused' as unknown as 'stopped');
+    expect(() => paused.toIR()).toThrow(/status must be 'running' or 'stopped'/);
+  });
+});
+
 describe('metadata is excluded from contentHash', () => {
   test('changing the description keeps contentHash stable', () => {
     const before = base().toIR();

@@ -92,6 +92,9 @@ function reentryIR(value: unknown): ReentryIR {
   return { mode, cooldown: positiveDurationIR(cooldown as Duration, 'reentry.cooldown') };
 }
 
+/** `workflow({ status })`: whether a deployed workflow takes new entries. */
+export type WorkflowStatus = 'running' | 'stopped';
+
 export interface WorkflowDefinition {
   /**
    * Wire identity — engine instances, the entry ledger and stats keys are all
@@ -118,6 +121,15 @@ export interface WorkflowDefinition {
 
   /** Plain exit condition: leaving without counting as a conversion (unsubscribed, no longer eligible). Coexists with goal. */
   exitWhen?: Condition;
+
+  /**
+   * Whether new users enter it, `'running'` by default. `'stopped'` deploys the workflow without
+   * its trigger: nobody new enters, and the journeys already in it run on to their end, on the
+   * version they entered on. Set it back (or remove it) and deploy to start it again; nobody who
+   * qualified while it was stopped enters then. To retire a workflow for good, remove it from
+   * the config once nobody is left in it.
+   */
+  status?: WorkflowStatus;
 
   /*
    * Everything below is human-facing metadata: it lands in IR's `meta` field
@@ -231,6 +243,16 @@ class WorkflowBuilderImpl extends FlowBuilderImpl implements WorkflowBuilder {
     };
   }
 
+  private statusIR(): 'stopped' | undefined {
+    // Unknown to the types, not to a caller without them (plain JS, a value cast through `any`)
+    const status: unknown = this.options.status;
+    if (status === undefined || status === 'running') return undefined;
+    if (status === 'stopped') return 'stopped';
+    throw new Error(
+      `workflow(): status must be 'running' or 'stopped', got ${JSON.stringify(status)}`
+    );
+  }
+
   toIR(): WorkflowIR {
     const flowNodes = structuredClone(this.nodes);
     assignIds(flowNodes, '');
@@ -238,10 +260,12 @@ class WorkflowBuilderImpl extends FlowBuilderImpl implements WorkflowBuilder {
     const reentry = reentryIR(this.options.reentry);
     const goal = this.goalIR();
     const meta = this.metaIR();
+    const status = this.statusIR();
     const body = {
       irVersion: IR_VERSION,
       id: this.options.id,
       ...(meta !== undefined ? { meta } : {}),
+      ...(status !== undefined ? { status } : {}),
       trigger: (this.options.trigger as TriggerInternal).ir,
       reentry,
       ...(goal !== undefined ? { goal } : {}),

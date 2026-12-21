@@ -39,8 +39,8 @@ export interface WorkflowChange {
   before?: string;
   /** Local contentHash (absent when removed). */
   after?: string;
-  /** Workflow-level semantic fields that moved (trigger / reentry / goal / exitWhen). */
-  fields: ('trigger' | 'reentry' | 'goal' | 'exitWhen')[];
+  /** Workflow-level semantic fields that moved (status / trigger / reentry / goal / exitWhen). */
+  fields: ('status' | 'trigger' | 'reentry' | 'goal' | 'exitWhen')[];
   /**
    * Node-level detail, matched by structural-path id — so **inserting a node
    * shifts the ids of its later siblings**, and one insert can report as a run
@@ -140,7 +140,7 @@ function diffNodes(local: WorkflowIR, deployed: WorkflowIR): NodeChange[] {
 
 function diffFields(local: WorkflowIR, deployed: WorkflowIR): WorkflowChange['fields'] {
   const fields: WorkflowChange['fields'] = [];
-  for (const field of ['trigger', 'reentry', 'goal', 'exitWhen'] as const) {
+  for (const field of ['status', 'trigger', 'reentry', 'goal', 'exitWhen'] as const) {
     if (fullHash(stripMeta(local[field])) !== fullHash(stripMeta(deployed[field]))) {
       fields.push(field);
     }

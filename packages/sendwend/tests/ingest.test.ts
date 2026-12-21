@@ -190,6 +190,54 @@ describe('deployBundle', () => {
     expect(result.unrouted).toEqual([{ workflow: 'holiday', trigger: 'webhook' }]);
   });
 
+  test('a stopped workflow keeps its body but gets no route, and running it again routes it', async () => {
+    const { env, store, journey } = setup();
+    const recovery = (status?: 'running' | 'stopped') =>
+      workflow({
+        id: 'checkout_recovery',
+        reentry: { mode: 'never' },
+        trigger: trigger.event(e.begin_checkout),
+        status,
+      }).email(firstTimeRecovery);
+    const bundleWith = (status?: 'running' | 'stopped') =>
+      compileBundle({ workflows: [recovery(status)], segments: [] });
+
+    await deployBundle(env, bundleWith('stopped'), store);
+    expect(await rows('trigger')).toBe(0);
+    expect(await rows('ir')).toBe(1);
+    const stopped = await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
+    expect(stopped.started).toEqual([]);
+    expect(journey.created).toEqual([]);
+
+    await deployBundle(env, bundleWith('running'), store);
+    expect(await rows('trigger')).toBe(1);
+    const event = { subject: 'u1', event: 'begin_checkout', id: 'evt-2' };
+    expect((await ingestEvent(env, event, store)).started).toHaveLength(1);
+  });
+
+  test('a stopped segment or date workflow gets no route either', async () => {
+    const { env, store } = setup();
+    const stoppedSegment = workflow({
+      id: 'winback',
+      reentry: { mode: 'never' },
+      trigger: trigger.enters(activeSubscriber),
+      status: 'stopped',
+    }).email(gettingStarted);
+    const stoppedDate = workflow({
+      id: 'holiday',
+      reentry: { mode: 'never' },
+      trigger: trigger.date('2099-12-25 09:00:00'),
+      status: 'stopped',
+    }).email(gettingStarted);
+    const workflows = [stoppedSegment, stoppedDate];
+
+    await deployBundle(env, compileBundle({ workflows, segments: allSegments }), store);
+
+    expect(await rows('segment_trigger')).toBe(0);
+    expect(await rows('date_trigger')).toBe(0);
+    expect(await rows('date_run')).toBe(0);
+  });
+
   test('redeploy swaps the routing tables instead of accumulating', async () => {
     const { env, store } = setup();
     await deployBundle(env, bundle(), store);
