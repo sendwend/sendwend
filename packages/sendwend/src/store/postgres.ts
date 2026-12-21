@@ -11,6 +11,7 @@ import { type BundleIR, ConditionIR, ReentryIR, WorkflowIR } from '../ir';
 import { type ErasureState, SubjectMergedError, UserErasedError } from './erasure';
 import type {
   AdmittedEntry,
+  BroadcastRun,
   BundleVersion,
   DateCandidate,
   DeviceInput,
@@ -91,6 +92,21 @@ async function addressDigest(address: string): Promise<string> {
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 /** A timestamptz column as epoch milliseconds, the inverse of `TS`. */
 const MS = (column: string) => `(extract(epoch FROM ${column}) * 1000)::double precision`;
+
+/** A broadcast's run as `date_run` keeps it. */
+function broadcastRun(row: {
+  at: number | string;
+  entered: number;
+  finished_at: number | string | null;
+  skipped: string | null;
+}): BroadcastRun {
+  return {
+    at: Number(row.at),
+    entered: row.entered,
+    finishedAt: row.finished_at === null ? undefined : Number(row.finished_at),
+    skipped: row.skipped ?? undefined,
+  };
+}
 
 function asJson<T>(value: unknown): T {
   return (typeof value === 'string' ? JSON.parse(value) : value) as T;
@@ -1206,6 +1222,69 @@ export class PostgresJourneyStore implements JourneyStore {
     );
   }
 
+  launchBroadcast(workflow: string, at: number): Promise<'launched' | 'running' | 'not_deployed'> {
+    return this.sql.transaction(async (tx) => {
+      await beginReadCommitted(tx);
+      // The route's row, locked: a deploy rewriting the routes waits for the launch (and then
+      // points the new route at it), or the launch waits for the deploy and finds the new route
+      const routes = await tx.query<{ workflow: string }>(
+        `SELECT workflow FROM ${this.t.dateTrigger} WHERE workflow = $1 FOR UPDATE`,
+        [workflow]
+      );
+      if (routes.length === 0) return 'not_deployed';
+      const running = await tx.query(
+        `SELECT 1 AS x FROM ${this.t.dateRun} WHERE workflow = $1 AND finished_at IS NULL`,
+        [workflow]
+      );
+      if (running.length > 0) return 'running';
+      const written = await tx.query(
+        `INSERT INTO ${this.t.dateRun} (workflow, at, cursor, entered, finished_at, skipped)
+         VALUES ($1, ${TS('$2')}, NULL, 0, NULL, NULL) ON CONFLICT DO NOTHING RETURNING workflow`,
+        [workflow, at]
+      );
+      // The same instant as an earlier launch: that run is over, and a run's time is its identity
+      if (written.length === 0) return 'running';
+      await tx.query(`UPDATE ${this.t.dateTrigger} SET at = ${TS('$2')} WHERE workflow = $1`, [
+        workflow,
+        at,
+      ]);
+      return 'launched';
+    });
+  }
+
+  async broadcastRuns(workflow: string): Promise<BroadcastRun[]> {
+    // In a transaction, so Hyperdrive answers from the database: progress is what is asked for
+    const rows = await this.sql.transaction((tx) =>
+      tx.query<{
+        at: number | string;
+        entered: number;
+        finished_at: number | string | null;
+        skipped: string | null;
+      }>(
+        `SELECT ${MS('at')} AS at, entered, ${MS('finished_at')} AS finished_at, skipped
+         FROM ${this.t.dateRun} WHERE workflow = $1 ORDER BY at DESC`,
+        [workflow]
+      )
+    );
+    return rows.map(broadcastRun);
+  }
+
+  async cancelBroadcast(workflow: string, now: number): Promise<BroadcastRun | undefined> {
+    const rows = await this.sql.query<{
+      at: number | string;
+      entered: number;
+      finished_at: number | string | null;
+      skipped: string | null;
+    }>(
+      `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'canceled'
+       WHERE workflow = $1 AND finished_at IS NULL
+       RETURNING ${MS('at')} AS at, entered, ${MS('finished_at')} AS finished_at, skipped`,
+      [workflow, now]
+    );
+    const row = rows.at(0);
+    return row === undefined ? undefined : broadcastRun(row);
+  }
+
   async putWorkflowIR(workflow: WorkflowIR): Promise<void> {
     await this.sql.query(
       `INSERT INTO ${this.t.ir} (content_hash, ir) VALUES ($1, $2::text::jsonb)
@@ -1383,6 +1462,26 @@ export class PostgresJourneyStore implements JourneyStore {
              CASE WHEN $2::double precision <= $3::double precision THEN 'past' END
            ON CONFLICT DO NOTHING`,
           [workflow.id, at, now]
+        );
+      } else if (workflow.trigger.type === 'broadcast') {
+        // A broadcast's route points at its launch under way, so a deploy while it is scheduled
+        // or sending keeps it going; with none, at a time no run has, so nothing is due. No run
+        // is written here: deploying sends nothing, a launch does (launchBroadcast)
+        await tx.query(
+          `INSERT INTO ${this.t.dateTrigger} (workflow, hash, reentry, at, filter, version)
+           VALUES ($1, $2, $3::text::jsonb,
+             coalesce(
+               (SELECT at FROM ${this.t.dateRun}
+                WHERE workflow = $1 AND finished_at IS NULL ORDER BY at DESC LIMIT 1),
+               to_timestamp(0)),
+             $4::text::jsonb, $5)`,
+          [
+            workflow.id,
+            workflow.contentHash,
+            JSON.stringify(workflow.reentry),
+            workflow.trigger.filter === undefined ? null : JSON.stringify(workflow.trigger.filter),
+            version ?? null,
+          ]
         );
       } else if (workflow.trigger.type === 'segment') {
         await tx.query(

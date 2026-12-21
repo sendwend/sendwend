@@ -153,7 +153,9 @@ export function referencedSegments(workflow: WorkflowIR): Set<string> {
   const refs = new Set<string>();
   if (workflow.trigger.type === 'segment') refs.add(workflow.trigger.segment);
   if (
-    (workflow.trigger.type === 'event' || workflow.trigger.type === 'date') &&
+    (workflow.trigger.type === 'event' ||
+      workflow.trigger.type === 'date' ||
+      workflow.trigger.type === 'broadcast') &&
     workflow.trigger.filter !== undefined
   ) {
     collectConditionRefs(workflow.trigger.filter, refs);
@@ -275,7 +277,10 @@ function assertConditionPlacement(
         });
       }
     }
-    if (workflow.trigger.type === 'date' && workflow.trigger.filter !== undefined) {
+    if (
+      (workflow.trigger.type === 'date' || workflow.trigger.type === 'broadcast') &&
+      workflow.trigger.filter !== undefined
+    ) {
       assertProfileTree(workflow.trigger.filter, `workflow '${workflow.id}' trigger filter`, {
         journey: false,
       });

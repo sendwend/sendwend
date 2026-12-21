@@ -751,6 +751,46 @@ export interface JourneyDevices {
   remove(token: string): Promise<{ ok: true; woke: number }>;
 }
 
+/** Where one launch of a broadcast stands. */
+export interface BroadcastRunStatus {
+  /** When it starts, or started (ISO 8601). */
+  at: string;
+  status: 'scheduled' | 'sending' | 'done' | 'canceled' | 'missed';
+  /** Journeys started so far. */
+  entered: number;
+  /** When its fan-out ended (ISO 8601). */
+  finishedAt?: string;
+}
+
+/** A broadcast request's answer: what it did, or why not (the same shape as a transactional one). */
+export type BroadcastResponse<T> =
+  | { data: T; error?: undefined }
+  | { data?: undefined; error: TransactionalError };
+
+/**
+ * `JourneyClient.broadcasts`: the workflows with `trigger.broadcast`, launched by a person. Their
+ * content and audience are in the code; these say when. Every answer is `{ data }` or `{ error }`:
+ * `broadcast_not_found`, `audience_changed` (preview again), `broadcast_running` (one launch at a
+ * time), `no_launch_under_way`, or the transport's codes.
+ */
+export interface JourneyBroadcasts {
+  /** How many people a launch now would reach (`POST /broadcasts/:id/preview`). */
+  preview(id: string): Promise<BroadcastResponse<{ id: string; audience: number }>>;
+  /**
+   * Launch it, now or at `at` (at most 90 days ahead). `confirm` is the audience the preview
+   * gave: the launch is refused (`audience_changed`) when the audience now differs from it by
+   * more than a tenth.
+   */
+  launch(
+    id: string,
+    options: { confirm: number; at?: Date | string | number }
+  ): Promise<BroadcastResponse<{ id: string; audience: number; run: BroadcastRunStatus }>>;
+  /** Every launch, latest first (`GET /broadcasts/:id`). */
+  get(id: string): Promise<BroadcastResponse<{ id: string; runs: BroadcastRunStatus[] }>>;
+  /** Stop the launch that is scheduled or sending; journeys already started run on. */
+  cancel(id: string): Promise<BroadcastResponse<{ id: string; run: BroadcastRunStatus }>>;
+}
+
 /** `JourneyClient.subscriptions`: whether the user wants a channel, or a topic on it. */
 export interface JourneySubscriptions<T extends string = string> {
   /** The user's subscriptions, topic × channel plus channel-wide (`GET /subscriptions/:userId`). */
@@ -799,11 +839,26 @@ export class JourneyClient<
    */
   readonly messages: JourneyMessages<R>;
 
+  /** One-off sends to an audience (`trigger.broadcast`): preview, launch, follow, cancel. */
+  readonly broadcasts: JourneyBroadcasts;
+
   constructor(private readonly options: JourneyClientOptions<C, Q, R>) {
     this.messages = {
       sendEmail: (template, options) => this.sendTransactional('email', template, options),
       sendPush: (template, options) => this.sendTransactional('push', template, options),
       opened: (userId, messageId) => this.post('/messages/opened', { userId, messageId }),
+    };
+    const path = (id: string, action = '') =>
+      `/broadcasts/${encodeURIComponent(id)}${action === '' ? '' : `/${action}`}`;
+    this.broadcasts = {
+      preview: (id) => this.answer('POST', path(id, 'preview'), {}),
+      launch: (id, { confirm, at }) =>
+        this.answer('POST', path(id, 'launch'), {
+          confirm,
+          ...(at === undefined ? {} : { at: at instanceof Date ? at.toISOString() : at }),
+        }),
+      get: (id) => this.answer('GET', path(id)),
+      cancel: (id) => this.answer('POST', path(id, 'cancel'), {}),
     };
     this.devices = {
       register: (device) => this.post('/devices', device),
@@ -1082,6 +1137,19 @@ export class JourneyClient<
         if (attempt >= retries || !retryable(error)) return { error };
         await sleep(delayMs * 3 ** attempt);
       }
+    }
+  }
+
+  /** One request whose failure is answered rather than thrown, as `{ error }`. */
+  private async answer<T>(
+    method: 'GET' | 'POST',
+    path: string,
+    body?: unknown
+  ): Promise<BroadcastResponse<T>> {
+    try {
+      return { data: await this.request<T>(method, path, body) };
+    } catch (caught) {
+      return { error: transactionalError(caught) };
     }
   }
 

@@ -489,6 +489,21 @@ export interface JourneyReporting {
 }
 
 /**
+ * One launch of a broadcast (`trigger.broadcast`): its time and how far its fan-out got. A launch
+ * is a date trigger's run, kept in the same table; its time names it.
+ */
+export interface BroadcastRun {
+  /** When it starts (or started), epoch milliseconds. */
+  at: number;
+  /** Journeys started so far. */
+  entered: number;
+  /** When its fan-out ended: every page done, cancelled, or missed. */
+  finishedAt: number | undefined;
+  /** Why it ended without finishing: 'canceled', or 'missed' (no sweep ran it within a day). */
+  skipped: string | undefined;
+}
+
+/**
  * A date trigger whose time has come and whose fan-out is not over: the route (what to start, on
  * which version) and how far it got.
  */
@@ -761,6 +776,22 @@ export interface JourneyStore {
       now: number;
     }
   ): Promise<void>;
+  /**
+   * Launch a deployed broadcast at `at`: its run is written and its route points at it, so the
+   * sweep fans it out from then on, as a date trigger's. `running` while another launch of it is
+   * not over (one runs at a time), `not_deployed` when it has no route (not deployed, or
+   * stopped). Optional, with `broadcastRuns` and `cancelBroadcast`: a store without them serves
+   * no broadcasts.
+   */
+  launchBroadcast?(workflow: string, at: number): Promise<'launched' | 'running' | 'not_deployed'>;
+  /** A broadcast's launches, latest first. */
+  broadcastRuns?(workflow: string): Promise<BroadcastRun[]>;
+  /**
+   * End the broadcast's launch that is not over, scheduled or sending: no page after this one
+   * starts anyone, and the journeys already started run on. The run as it ended; undefined when
+   * none was under way.
+   */
+  cancelBroadcast?(workflow: string, now: number): Promise<BroadcastRun | undefined>;
   putWorkflowIR(workflow: WorkflowIR): Promise<void>;
   getWorkflowIR(contentHash: string): Promise<WorkflowIR | undefined>;
   /**

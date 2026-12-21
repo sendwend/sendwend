@@ -25,7 +25,7 @@ export interface DateTriggerOptions {
 
 /** Trigger reference: what trigger.xxx() returns, reusable across workflows. */
 export interface TriggerRef {
-  readonly type: 'event' | 'segment' | 'date' | 'webhook';
+  readonly type: 'event' | 'segment' | 'date' | 'webhook' | 'broadcast';
 }
 
 /**
@@ -124,6 +124,23 @@ export interface TriggerFactory {
 
   /** Webhook trigger: third-party or external code fires it via a URL; the runtime allocates the endpoint. */
   webhook(): TriggerRef;
+
+  /**
+   * Broadcast: a one-off send to everyone the `filter` holds for, started by a person rather
+   * than by the code. Deploying it sends nothing; each launch (`broadcasts.launch` on the
+   * client, `POST /broadcasts/:id/launch`) names a time, now or later, and from then on it runs
+   * as `trigger.date` does: the scheduled sweep starts a journey for every user it holds for,
+   * page by page. A launch must confirm the audience size a preview gave, so a mistaken filter
+   * cannot reach far more people than meant. One launch runs at a time; a launch that is still
+   * scheduled or sending can be cancelled.
+   *
+   *   trigger.broadcast({ filter: paidUsers })
+   *
+   * A user enters once per launch. Whether they enter again at the next launch (a monthly
+   * update) is the workflow's `reentry` policy: `{ mode: 'never' }` sends each person one
+   * launch only.
+   */
+  broadcast(opts?: DateTriggerOptions): TriggerRef;
 }
 
 /**
@@ -168,4 +185,9 @@ export const trigger: TriggerFactory = {
     });
   },
   webhook: () => makeTrigger({ type: 'webhook' }),
+  broadcast: (opts) =>
+    makeTrigger({
+      type: 'broadcast',
+      ...(opts?.filter !== undefined ? { filter: condIR(opts.filter) } : {}),
+    }),
 };

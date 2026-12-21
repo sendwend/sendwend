@@ -256,7 +256,8 @@ export const ConditionIR: z.ZodMiniType<ConditionIR> = z.lazy(() =>
 
 /**
  * Trigger shapes. A date trigger starts a journey for every known user its `filter` holds for,
- * once, when its time comes. The event trigger has two independent gates: `where` tests
+ * once, when its time comes; a broadcast does the same each time it is launched, at the time the
+ * launch names. The event trigger has two independent gates: `where` tests
  * the triggering event's payload (payload-only subtree, evaluated against the
  * incoming event before anything else), `filter` tests the user's profile.
  */
@@ -277,6 +278,11 @@ export const TriggerIR = z.discriminatedUnion('type', [
     filter: z.optional(ConditionIR),
   }),
   z.object({ type: z.literal('webhook') }),
+  z.object({
+    type: z.literal('broadcast'),
+    /** Who enters at a launch: everyone known when absent, else those the condition holds for then. */
+    filter: z.optional(ConditionIR),
+  }),
 ]);
 export type TriggerIR = z.infer<typeof TriggerIR>;
 

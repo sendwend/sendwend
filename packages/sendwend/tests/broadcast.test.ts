@@ -1,0 +1,221 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { serve } from '../src/host/http';
+import { deployBundle, sweepDateTriggers } from '../src/host/ingest';
+import { compileBundle, performed, segment, trigger, workflow } from '../src/index';
+import { makeEnv } from './fake-cloudflare';
+import { e, plainEmail } from './fixtures';
+import { type PgliteDatabase, pgliteDatabase, truncateAll } from './pglite';
+
+/**
+ * `trigger.broadcast({ filter })`: deployed, it sends nothing; launched (with the audience the
+ * preview gave confirmed), it runs as a date trigger at the launch's time — the sweep fans it
+ * out page by page, each person once per launch. One launch at a time; one under way can be
+ * cancelled.
+ */
+
+let database: PgliteDatabase;
+beforeAll(async () => {
+  database = await pgliteDatabase();
+}, 30_000);
+afterAll(async () => {
+  await database.close();
+});
+beforeEach(async () => {
+  await truncateAll(database.pg);
+  vi.useRealTimers();
+});
+
+const at = (time: string) => Date.parse(`${time.replace(' ', 'T')}Z`);
+const clock = (time: string) => vi.useFakeTimers({ now: at(time), toFake: ['Date'] });
+
+const purchaser = segment({ id: 'purchaser', condition: performed(e.purchase) });
+const update = (reentry: 'concurrent' | 'never' = 'concurrent') =>
+  workflow({
+    id: 'monthly_update',
+    reentry: { mode: reentry },
+    trigger: trigger.broadcast({ filter: purchaser }),
+  }).email(plainEmail('update'));
+const bundleOf = (w = update()) => compileBundle({ workflows: [w], segments: [purchaser] });
+
+const buyer = async (userId: string) => {
+  await database.store.insertEvent({
+    id: `p-${userId}`,
+    subject: userId,
+    event: 'purchase',
+    ts: at('2025-01-01 00:00:00'),
+    payload: { value: 10, currency: 'USD' },
+  });
+};
+
+async function setup(w = update()) {
+  const { env, journey } = makeEnv({ ENVIRONMENT: 'development' });
+  const store = database.store;
+  const bundle = bundleOf(w);
+  expect((await deployBundle(env, bundle, store)).unrouted).toEqual([]);
+  const call = async (method: 'GET' | 'POST', path: string, body?: unknown) => {
+    const response = await serve(
+      new Request(`https://worker.test${path}`, {
+        method,
+        ...(body === undefined
+          ? {}
+          : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      }),
+      { env, store, host: { bundle: () => bundle } }
+    );
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+  const entered = async () =>
+    (
+      await database.client.query<{ subject_id: string }>(
+        "SELECT subject_id FROM workflow.entry WHERE workflow = 'monthly_update' ORDER BY subject_id"
+      )
+    ).map((row) => row.subject_id);
+  return { env, store, journey, bundle, call, entered };
+}
+
+describe('the DSL', () => {
+  test('a broadcast carries its filter, and a segment it names must be in the bundle', () => {
+    expect(update().toIR().trigger).toEqual({
+      type: 'broadcast',
+      filter: { type: 'segment', segment: 'purchaser' },
+    });
+    expect(
+      workflow({ id: 'all', reentry: { mode: 'never' }, trigger: trigger.broadcast() })
+        .email(plainEmail('hi'))
+        .toIR().trigger
+    ).toEqual({ type: 'broadcast' });
+    expect(() => compileBundle({ workflows: [update()], segments: [] })).toThrow(/purchaser/);
+  });
+});
+
+describe('a broadcast', () => {
+  test('deploying it sends nothing, and the sweep finds nothing due', async () => {
+    const { env, store, journey, call } = await setup();
+    await buyer('a');
+    expect((await sweepDateTriggers(env, store)).started).toEqual([]);
+    expect(journey.created).toEqual([]);
+    expect(await call('GET', '/broadcasts/monthly_update')).toEqual({
+      status: 200,
+      body: { id: 'monthly_update', runs: [] },
+    });
+  });
+
+  test('preview counts the audience; a launch confirmed with it sends to each of them once', async () => {
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    await buyer('b');
+    await store.mergeProfile('c', { email: 'c@example.com' });
+    expect(await call('POST', '/broadcasts/monthly_update/preview')).toEqual({
+      status: 200,
+      body: { id: 'monthly_update', audience: 2 },
+    });
+    const launched = await call('POST', '/broadcasts/monthly_update/launch', { confirm: 2 });
+    expect(launched).toMatchObject({
+      status: 200,
+      body: { audience: 2, run: { status: 'sending', entered: 0 } },
+    });
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a', 'b']);
+    // A second sweep starts nobody again
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a', 'b']);
+    const status = await call('GET', '/broadcasts/monthly_update');
+    expect(status.body.runs).toEqual([
+      expect.objectContaining({ status: 'done', entered: 2, finishedAt: expect.any(String) }),
+    ]);
+  });
+
+  test('refuses a launch whose audience moved more than a tenth from the one confirmed', async () => {
+    const { call } = await setup();
+    for (const id of ['a', 'b', 'c', 'd', 'e']) await buyer(id);
+    expect(await call('POST', '/broadcasts/monthly_update/launch', { confirm: 2 })).toEqual({
+      status: 409,
+      body: {
+        error: 'the audience is 5 now, not the 2 confirmed: preview again',
+        code: 'audience_changed',
+        audience: 5,
+      },
+    });
+    expect((await call('GET', '/broadcasts/monthly_update')).body.runs).toEqual([]);
+  });
+
+  test('a later launch waits for its time, survives a deploy, and can be cancelled', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, bundle, call, entered } = await setup();
+    await buyer('a');
+    const launched = await call('POST', '/broadcasts/monthly_update/launch', {
+      confirm: 1,
+      at: '2026-12-02T09:00:00Z',
+    });
+    expect(launched.body.run).toEqual({
+      at: '2026-12-02T09:00:00.000Z',
+      status: 'scheduled',
+      entered: 0,
+    });
+    // One launch at a time
+    expect(
+      (await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 })).body.code
+    ).toBe('broadcast_running');
+    // A deploy while it is scheduled keeps it
+    await deployBundle(env, bundle, store);
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual([]);
+    clock('2026-12-02 09:01:00');
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a']);
+  });
+
+  test('a cancelled launch starts nobody, and the next launch runs', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    await call('POST', '/broadcasts/monthly_update/launch', {
+      confirm: 1,
+      at: '2026-12-05T00:00:00Z',
+    });
+    const canceled = await call('POST', '/broadcasts/monthly_update/cancel');
+    expect(canceled.body.run).toMatchObject({ status: 'canceled', entered: 0 });
+    expect((await call('POST', '/broadcasts/monthly_update/cancel')).body.code).toBe(
+      'no_launch_under_way'
+    );
+    clock('2026-12-06 00:00:00');
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual([]);
+    expect((await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 })).status).toBe(
+      200
+    );
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a']);
+    const runs = (await call('GET', '/broadcasts/monthly_update')).body.runs as {
+      status: string;
+    }[];
+    expect(runs.map((run) => run.status)).toEqual(['done', 'canceled']);
+  });
+
+  test('a person enters again at the next launch unless reentry says never', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, journey } = await setup(update('never'));
+    await buyer('a');
+    await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
+    await sweepDateTriggers(env, store);
+    expect(journey.created).toHaveLength(1);
+    clock('2026-12-02 00:00:00');
+    await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
+    await sweepDateTriggers(env, store);
+    expect(journey.created).toHaveLength(1);
+  });
+
+  test('answers 404 for a workflow that is not a broadcast, and checks the launch body', async () => {
+    const { call } = await setup();
+    expect((await call('POST', '/broadcasts/nope/preview')).body.code).toBe('broadcast_not_found');
+    expect((await call('POST', '/broadcasts/monthly_update/launch', {})).body.code).toBe(
+      'invalid_request'
+    );
+    expect(
+      (await call('POST', '/broadcasts/monthly_update/launch', { confirm: 0, at: 'soon' })).status
+    ).toBe(400);
+    expect(
+      (await call('POST', '/broadcasts/monthly_update/launch', { confirm: 0, extra: 1 })).body.error
+    ).toBe("'extra' is not a field of this request");
+  });
+});

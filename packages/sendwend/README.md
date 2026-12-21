@@ -440,6 +440,7 @@ trigger.event(e.purchase_failed, (p) => notInArray(p.code, ['CHECKOUT_CANCELED']
 trigger.event(e.sign_up, { filter: exists(u.email) });
 trigger.enters(dormant7d);
 trigger.date('2026-12-25 09:00:00', { filter: purchaser });
+trigger.broadcast({ filter: purchaser });
 trigger.webhook();
 ```
 
@@ -454,6 +455,8 @@ trigger.webhook();
   re-checks it then. (`trigger.segment` is its earlier name, still accepted.)
 - `date` starts a journey, once, for every known user its `filter` holds for
   when the time comes (below).
+- `broadcast` does the same each time a person launches it, at the time the
+  launch names (below).
 - `webhook` compiles and deploys, but is not routed by the runtime yet: deploy
   lists it in `unrouted`.
 
@@ -495,6 +498,48 @@ Visitors do not.
   nothing in the entry counts. That is the difference from a `filter` step.
 - The journey's entry time is the trigger's, and its trigger carries no
   payload.
+
+#### A send someone launches
+
+```ts
+workflow({
+  id: 'product_update',
+  reentry: { mode: 'after_exit' }, // each launch reaches everyone again
+  trigger: trigger.broadcast({ filter: purchaser }),
+}).email(email.product_update, { name: u.name });
+```
+
+A broadcast is a `trigger.date` whose time is chosen after the deploy. Deploying it sends
+nothing. The content and the audience stay in the code, reviewed like any other change; when to
+send is an operation:
+
+```ts
+const { data } = await journeys.broadcasts.preview('product_update'); // { audience: 12345 }
+await journeys.broadcasts.launch('product_update', {
+  confirm: data.audience, // what the preview said
+  at: '2026-12-02T09:00:00Z', // optional: now when absent, at most 90 days ahead
+});
+await journeys.broadcasts.get('product_update'); // every launch: scheduled, sending, done, canceled
+await journeys.broadcasts.cancel('product_update'); // the launch under way stops
+```
+
+or from the terminal: `sendwend broadcast preview product_update`, then
+`sendwend broadcast launch product_update --confirm 12345` (the host is `--origin` or
+`$WORKFLOW_ORIGIN`, the bearer `$API_TOKEN`).
+
+- **A launch confirms the audience.** It counts the audience again and is refused
+  (`audience_changed`) when it differs from `confirm` by more than a tenth, so a filter that
+  went wrong between the preview and the launch cannot reach far more people than agreed to.
+  The count is everyone the filter holds for, before opt-outs.
+- **From its time it runs as a date trigger does**: the sweep starts a journey for each user
+  the filter holds for then, a page at a time, and the entry ledger starts each person once per
+  launch. A deploy while a launch is scheduled or sending keeps it.
+- **One launch at a time.** Another is refused (`broadcast_running`) until the one under way
+  is done or cancelled. A cancel stops the pages still to come; journeys already started run on.
+- **Each launch is a new occurrence for `reentry`**: `{ mode: 'never' }` sends each person one
+  launch ever, `after_exit` or `concurrent` reaches them at every launch.
+- Launches are kept in the date trigger's run table, so this needs no migration. A launch takes
+  no data of its own yet: what it sends is what the code says.
 
 #### Entering a segment is not being in it
 
@@ -2491,6 +2536,14 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
   and an optional `Idempotency-Key` header, and send a transactional template now (see
   [Transactional messages](#transactional-messages)). Every refusal answers
   `{ error, code }`. The bare API (`handleRequest`) answers them 404.
+- `POST /broadcasts/:id/preview` answers `{ id, audience }`; `POST /broadcasts/:id/launch`
+  takes `{ confirm, at? }` (`at` in epoch milliseconds or ISO 8601) and answers
+  `{ id, audience, run }`; `GET /broadcasts/:id` answers `{ id, runs }`, latest first;
+  `POST /broadcasts/:id/cancel` answers `{ id, run }`. A run is `{ at, status, entered,
+  finishedAt? }`, its status `scheduled`, `sending`, `done`, `canceled` or `missed`. Refusals
+  answer `{ error, code }`: 404 `broadcast_not_found` (not a deployed, running broadcast) or
+  `no_launch_under_way`, 409 `audience_changed` (with the `audience` now) or
+  `broadcast_running`, 400 `invalid_request`.
 - `POST /feedback/resend` and `POST /feedback/ses` take the email providers' bounce and
   complaint reports (see [Bounces and complaints](#bounces-and-complaints)) and answer
   `{ ok: true, recorded }`, the number of copies on record they stopped email for; 401 when the

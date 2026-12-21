@@ -1,0 +1,207 @@
+import type { BundleIR, ConditionIR, WorkflowIR } from '../ir';
+import type { BroadcastRun, JourneyStore } from '../store/index';
+
+/**
+ * Broadcasts (`trigger.broadcast`) by API: preview the audience, launch it now or later,
+ * follow it, cancel it. A launch is a date trigger's run: the scheduled sweep fans it out page
+ * by page, and the entry ledger starts each person once per launch.
+ */
+
+/** How far the audience may have moved between the preview and the launch: a tenth of it. */
+const AUDIENCE_TOLERANCE = 0.1;
+
+/** Users counted per page of a preview. */
+const PREVIEW_PAGE = 5_000;
+
+/** How far ahead a launch may be scheduled. */
+const MAX_SCHEDULE_MS = 90 * 24 * 60 * 60 * 1000;
+
+export type BroadcastErrorCode =
+  | 'broadcast_not_found'
+  | 'not_supported'
+  | 'invalid_request'
+  | 'audience_changed'
+  | 'broadcast_running'
+  | 'no_launch_under_way';
+
+export interface BroadcastAnswer {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const refuse = (
+  status: number,
+  code: BroadcastErrorCode,
+  error: string,
+  extra: Record<string, unknown> = {}
+): BroadcastAnswer => ({ status, body: { error, code, ...extra } });
+
+/** Where a launch stands: its status said in a word, and its counts. */
+export function describeRun(run: BroadcastRun, now: number): Record<string, unknown> {
+  const status =
+    run.skipped === 'canceled'
+      ? 'canceled'
+      : run.skipped !== undefined
+        ? 'missed'
+        : run.finishedAt !== undefined
+          ? 'done'
+          : run.at > now
+            ? 'scheduled'
+            : 'sending';
+  return {
+    at: new Date(run.at).toISOString(),
+    status,
+    entered: run.entered,
+    ...(run.finishedAt === undefined ? {} : { finishedAt: new Date(run.finishedAt).toISOString() }),
+  };
+}
+
+/** The deployed, running workflow `id`, if it is a broadcast. */
+function broadcastOf(
+  bundle: BundleIR | undefined,
+  id: string
+): (WorkflowIR & { trigger: { type: 'broadcast'; filter?: ConditionIR | undefined } }) | undefined {
+  const workflow = bundle?.workflows.find((w) => w.id === id);
+  if (workflow === undefined || workflow.status !== undefined) return undefined;
+  if (workflow.trigger.type !== 'broadcast') return undefined;
+  return workflow as WorkflowIR & {
+    trigger: { type: 'broadcast'; filter?: ConditionIR | undefined };
+  };
+}
+
+/** Everyone the broadcast's filter may enter now, counted page by page as the sweep reads them. */
+async function countAudience(
+  store: JourneyStore,
+  filter: ConditionIR | undefined,
+  now: number
+): Promise<number> {
+  let count = 0;
+  let after: string | undefined;
+  for (;;) {
+    const page = await store.listDateCandidates({ filter, now, after, limit: PREVIEW_PAGE });
+    count += page.length;
+    if (page.length < PREVIEW_PAGE) return count;
+    const last = page.at(-1)?.subject;
+    // A store that ignores `after` would hand back the same page forever
+    if (last === undefined || last === after) return count;
+    after = last;
+  }
+}
+
+const notFound = (id: string) =>
+  refuse(404, 'broadcast_not_found', `'${id}' is not a deployed broadcast`);
+
+/** `POST /broadcasts/:id/preview`: how many people a launch now would reach. */
+export async function previewBroadcast(
+  id: string,
+  bundle: BundleIR | undefined,
+  store: JourneyStore,
+  now = Date.now()
+): Promise<BroadcastAnswer> {
+  const workflow = broadcastOf(bundle, id);
+  if (workflow === undefined) return notFound(id);
+  const audience = await countAudience(store, workflow.trigger.filter, now);
+  return { status: 200, body: { id, audience } };
+}
+
+/** The launch time a request names: epoch milliseconds or an ISO string; now when absent or past. */
+function launchTime(value: unknown, now: number): number | undefined | 'invalid' {
+  if (value === undefined) return now;
+  const at =
+    typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(at)) return 'invalid';
+  if (at - now > MAX_SCHEDULE_MS) return undefined;
+  return Math.max(at, now);
+}
+
+/**
+ * `POST /broadcasts/:id/launch` `{ confirm, at? }`: `confirm` is the audience the preview gave,
+ * and the launch is refused when the audience now differs from it by more than a tenth, so a
+ * filter that went wrong since the preview cannot reach many more people than were agreed to.
+ */
+export async function launchBroadcast(
+  id: string,
+  body: Record<string, unknown>,
+  bundle: BundleIR | undefined,
+  store: JourneyStore,
+  now = Date.now()
+): Promise<BroadcastAnswer> {
+  const launch = store.launchBroadcast?.bind(store);
+  if (launch === undefined) return refuse(501, 'not_supported', 'this store serves no broadcasts');
+  const unknown = Object.keys(body).filter((key) => key !== 'confirm' && key !== 'at');
+  if (unknown.length > 0) {
+    return refuse(400, 'invalid_request', `'${unknown[0]}' is not a field of this request`);
+  }
+  const { confirm } = body;
+  if (typeof confirm !== 'number' || !Number.isInteger(confirm) || confirm < 0) {
+    return refuse(
+      400,
+      'invalid_request',
+      'confirm must be the audience the preview gave (a whole number)'
+    );
+  }
+  const at = launchTime(body.at, now);
+  if (at === 'invalid') {
+    return refuse(400, 'invalid_request', 'at must be a time (epoch milliseconds or ISO 8601)');
+  }
+  if (at === undefined) {
+    return refuse(400, 'invalid_request', 'at may be at most 90 days ahead');
+  }
+  const workflow = broadcastOf(bundle, id);
+  if (workflow === undefined) return notFound(id);
+  const audience = await countAudience(store, workflow.trigger.filter, now);
+  if (Math.abs(audience - confirm) > Math.ceil(confirm * AUDIENCE_TOLERANCE)) {
+    return refuse(
+      409,
+      'audience_changed',
+      `the audience is ${audience} now, not the ${confirm} confirmed: preview again`,
+      { audience }
+    );
+  }
+  const outcome = await launch(id, at);
+  if (outcome === 'not_deployed') return notFound(id);
+  if (outcome === 'running') {
+    return refuse(409, 'broadcast_running', `a launch of '${id}' is under way: cancel it first`);
+  }
+  return { status: 200, body: { id, audience, run: describeRun(launched(at), now) } };
+}
+
+const launched = (at: number): BroadcastRun => ({
+  at,
+  entered: 0,
+  finishedAt: undefined,
+  skipped: undefined,
+});
+
+/** `GET /broadcasts/:id`: every launch, latest first. */
+export async function broadcastStatus(
+  id: string,
+  bundle: BundleIR | undefined,
+  store: JourneyStore,
+  now = Date.now()
+): Promise<BroadcastAnswer> {
+  const runs = store.broadcastRuns?.bind(store);
+  if (runs === undefined) return refuse(501, 'not_supported', 'this store serves no broadcasts');
+  if (broadcastOf(bundle, id) === undefined) return notFound(id);
+  return {
+    status: 200,
+    body: { id, runs: (await runs(id)).map((run) => describeRun(run, now)) },
+  };
+}
+
+/** `POST /broadcasts/:id/cancel`: the launch under way stops; journeys already started run on. */
+export async function cancelBroadcast(
+  id: string,
+  bundle: BundleIR | undefined,
+  store: JourneyStore,
+  now = Date.now()
+): Promise<BroadcastAnswer> {
+  const cancel = store.cancelBroadcast?.bind(store);
+  if (cancel === undefined) return refuse(501, 'not_supported', 'this store serves no broadcasts');
+  if (broadcastOf(bundle, id) === undefined) return notFound(id);
+  const run = await cancel(id, now);
+  if (run === undefined) {
+    return refuse(404, 'no_launch_under_way', `no launch of '${id}' is scheduled or sending`);
+  }
+  return { status: 200, body: { id, run: describeRun(run, now) } };
+}
