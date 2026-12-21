@@ -111,9 +111,7 @@ export function EmailList({ items, onOpen }: EmailListProps) {
                         </span>
                         {item.topic !== undefined && (
                           <Badge tone={item.topic === null ? 'violet' : 'gray'}>
-                            {item.topic === null
-                              ? t('emails.kinds.transactional')
-                              : t('emails.kinds.topicBadge', { topic: item.topic })}
+                            {item.topic === null ? t('emails.kinds.transactional') : item.topic}
                           </Badge>
                         )}
                       </div>

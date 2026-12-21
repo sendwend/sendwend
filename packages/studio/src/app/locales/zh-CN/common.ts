@@ -473,7 +473,6 @@ export default {
       transactional: '事务邮件',
       subscription: '订阅邮件',
       topic: '主题：{{topic}}',
-      topicBadge: '{{topic}}',
     },
     types: { all: '全部类型', email: '邮件', push: '推送', slack: 'Slack', discord: 'Discord' },
     noMatches: '没有匹配“{{query}}”的模板',

@@ -490,7 +490,6 @@ export default {
       transactional: 'Transactional',
       subscription: 'Subscription',
       topic: 'Topic: {{topic}}',
-      topicBadge: '{{topic}}',
     },
     types: { all: 'All types', email: 'Email', push: 'Push', slack: 'Slack', discord: 'Discord' },
     noMatches: 'No templates match “{{query}}”',

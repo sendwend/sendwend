@@ -93,7 +93,11 @@ function EmailsIndex() {
     ];
   }, [items, t]);
 
-  /* The kinds of email this project has: transactional, then its topics in name order. */
+  /*
+   * The kinds of email this project has: transactional, any topic, then each topic in name
+   * order. Each topic gets its own entry only when there are two or more of them; with one,
+   * "Subscription" already is it.
+   */
   const kindOptions = useMemo(() => {
     const topics = new Set<string>();
     let transactional = false;
@@ -110,11 +114,13 @@ function EmailsIndex() {
       ...(topics.size > 0
         ? [{ value: SUBSCRIPTION, label: t('emails.kinds.subscription'), icon: Inbox }]
         : []),
-      ...[...topics].sort().map((topic) => ({
-        value: `${TOPIC_PREFIX}${topic}`,
-        label: t('emails.kinds.topic', { topic }),
-        icon: BellRing,
-      })),
+      ...(topics.size > 1
+        ? [...topics].sort().map((topic) => ({
+            value: `${TOPIC_PREFIX}${topic}`,
+            label: t('emails.kinds.topic', { topic }),
+            icon: BellRing,
+          }))
+        : []),
     ];
   }, [items, t]);
   const emailKind = type === 'email' ? kind : ALL_KINDS;
@@ -173,7 +179,10 @@ function EmailsIndex() {
             setKind(ALL_KINDS);
           }}
         />
-        {/* Only email says whether it is transactional; the filter goes with the type. */}
+        {/*
+         * Only email says whether it is transactional; the filter goes with the type, and
+         * only when the emails are of more than one kind (all, plus at least two others).
+         */}
         {type === 'email' && kindOptions.length > 2 && (
           <Select
             className="sm:w-56"
