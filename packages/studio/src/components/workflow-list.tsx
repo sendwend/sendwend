@@ -11,7 +11,7 @@ import { Spark } from './spark';
  * The workflows list: a card per definition, as many across as fit at 24rem each (the four
  * figures and their 14-day sparks need about that), so a wide screen shows three or four. Each card says what starts
  * the workflow, then its funnel from the stats source (entered, delivered, opened, converted),
- * each figure over a bar spark of its recent daily counts. Badges carry what needs attention:
+ * each figure over a line of its last 14 days. Badges carry what needs attention:
  * runs that failed, and how many people are in flight.
  */
 export interface WorkflowListProps {
@@ -31,13 +31,13 @@ const rate = (part: number | undefined, whole: number | undefined) =>
     ? '—'
     : `${Math.round((part / whole) * 100)}%`;
 
-/** Bars per spark: two weeks fit a quarter of a half-width card. */
+/** Days per spark: two weeks fit a quarter of a half-width card. */
 const SPARK_DAYS = 14;
 
 type Column = 'entered' | 'delivered' | 'opened' | 'converted';
 const COLUMNS: readonly Column[] = ['entered', 'delivered', 'opened', 'converted'];
 
-/** A column's daily series; Opened is the daily open rate, so its bars read like its figure. */
+/** A column's daily series; Opened is the daily open rate, so its line reads like its figure. */
 function sparkOf(report: WorkflowReport | undefined, column: Column): number[] {
   const series = report?.series;
   if (column !== 'opened') return series?.[column] ?? [];
@@ -128,7 +128,12 @@ export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
                     <dd className="mt-0.5 font-semibold tabular-nums" title={whyNone[column]}>
                       {values[column]}
                     </dd>
-                    <Spark values={sparkOf(report, column).slice(-SPARK_DAYS)} className="mt-2" />
+                    <Spark
+                      values={sparkOf(report, column).slice(-SPARK_DAYS)}
+                      /* A day's count or rate jumps about: a tenth more is not a swing. */
+                      minSpan={0.5}
+                      className="mt-2"
+                    />
                   </div>
                 ))}
               </dl>

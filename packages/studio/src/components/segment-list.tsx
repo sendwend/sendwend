@@ -35,7 +35,7 @@ export interface SegmentListProps {
   onOpen?: (id: string) => void;
 }
 
-/** Bars per spark, as on the workflow cards. */
+/** Days per trend, as on the workflow cards. */
 const SPARK_DAYS = 14;
 
 const compact = (value: number) =>

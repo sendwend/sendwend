@@ -1,30 +1,42 @@
 import { cn } from '../utils/cn';
+import { Sparkline } from './sparkline';
 
 /**
- * A row of bars, one per bucket, scaled to the largest. A zero keeps a 4% stub so the bucket
- * still reads as "measured, nothing happened"; no data at all is a dashed baseline instead, so
- * an empty series is told apart from a flat one. Bars take --color-accent-stroke, the accent held
- * dark enough to read as a mark on a white card.
+ * A figure's last days as a small line over a tinted area, for lists and cards. It is scaled to
+ * its own range, not from zero, so a level that moves a little (a segment's size) still shows which
+ * way it goes; a range under `minSpan` stays a slight slope rather than a climb. The tint has a bottom
+ * edge to scan along, and is not an amount.
+ *
+ * No data, or nothing but zeros, is a dashed baseline: nothing happened, which a flat line at some
+ * steady figure is not. The line takes --color-accent-stroke, the accent held dark enough to read
+ * as a mark on a white card.
  */
-export function Spark({ values, className }: { values: readonly number[]; className?: string }) {
-  if (values.every((value) => value === 0)) {
+export function Spark({
+  values,
+  minSpan = 0.1,
+  className,
+}: {
+  values: readonly number[];
+  /** The change that fills the height, as a share of the largest value; more for a noisier figure. */
+  minSpan?: number;
+  className?: string;
+}) {
+  if (values.length < 2 || values.every((value) => value === 0)) {
     return (
       <div className={cn('flex h-6 items-end', className)} aria-hidden>
         <div className="w-[69px] border-t border-dashed border-edge" />
       </div>
     );
   }
-  const max = Math.max(1, ...values);
   return (
-    <div className={cn('flex h-6 items-end gap-px', className)} aria-hidden>
-      {values.map((value, index) => (
-        <div
-          // oxlint-disable-next-line react/no-array-index-key -- buckets are positional
-          key={index}
-          className="w-1 shrink-0 rounded-sm bg-accent-stroke/80"
-          style={{ height: `${Math.max(4, (value / max) * 100)}%` }}
-        />
-      ))}
-    </div>
+    <Sparkline
+      values={values}
+      width={69}
+      height={24}
+      color="var(--color-accent-stroke)"
+      minSpan={minSpan}
+      fill
+      className={cn('block', className)}
+    />
   );
 }
