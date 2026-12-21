@@ -161,6 +161,28 @@ describe('POST /messages/email', () => {
     ]);
   });
 
+  test('without a userId, the copy belongs to the address: the same subject each time', async () => {
+    const { call, sent } = host();
+    const signUp = { template: 'login_code', email: 'New@Acme.test', props: { code: '000111' } };
+    expect((await call('/messages/email', signUp)).status).toBe(200);
+    expect((await call('/messages/email', { ...signUp, email: ' new@acme.test ' })).status).toBe(
+      200
+    );
+    expect(sent.map((message) => message.recipient)).toEqual(['New@Acme.test', ' new@acme.test ']);
+    expect(sent[0]?.subject).toBe(sent[1]?.subject);
+    const subjects = await database.client.query<{ kind: string }>(
+      'SELECT kind FROM workflow.subject WHERE id = $1',
+      [sent[0]?.subject]
+    );
+    expect(subjects).toEqual([{ kind: 'anonymous' }]);
+    // The identity holds a digest, never the address
+    const identities = await database.client.query<{ kind: string; value: string }>(
+      'SELECT kind, value FROM workflow.identity WHERE subject_id = $1',
+      [sent[0]?.subject]
+    );
+    expect(identities).toEqual([{ kind: 'email', value: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+  });
+
   test('ignores opt-outs: a code goes out whatever the user unsubscribed from', async () => {
     const { call, sent, store } = host();
     await store.updateSuppressions('u1', 'email', [{ topic: null, suppressed: true }], Date.now());
@@ -218,7 +240,6 @@ describe('POST /messages/email', () => {
       // no user, no address
       { template: 'login_code', props: { code: '123456' } },
       { template: 'login_code', userId: 'u1', props: { code: '123456' } },
-      { template: 'login_code', email: 'a@acme.test', props: { code: '123456' } },
       { template: 'login_code', visitorId: 'v1', email: 'a@acme.test', props: { code: '1' } },
       { template: 'login_code', userId: '', email: 'a@acme.test', props: { code: '123456' } },
       { template: 'login_code', userId: 'u1', email: 3, props: { code: '123456' } },
@@ -386,12 +407,13 @@ describe('POST /messages/push', () => {
     expect(sent).toEqual([]);
   });
 
-  test('to.email is refused for a push', async () => {
+  test('a push takes a userId and no email', async () => {
     const { call } = host();
-    const response = await call('/messages/push', {
-      ...request,
-      email: 'a@b.test',
-    });
-    expect(response.status).toBe(400);
+    const email = await call('/messages/push', { ...request, email: 'a@b.test' });
+    expect(email.status).toBe(400);
+    const { userId: _, ...nobody } = request;
+    const anonymous = await call('/messages/push', nobody);
+    expect(anonymous.status).toBe(400);
+    expect(anonymous.body.code).toBe('invalid_request');
   });
 });

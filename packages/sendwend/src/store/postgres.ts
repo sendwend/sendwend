@@ -75,6 +75,19 @@ const UDT: Record<ColumnType, string> = {
 };
 
 /** Epoch milliseconds → timestamptz, so the tables keep the database's native type. */
+/**
+ * An identity's kind: a `user` id, a visitor's `anonymous` id, or the `email` digest of an
+ * address a transactional message went to with no user (an anonymous subject of its own).
+ */
+type IdentityKind = 'user' | 'anonymous' | 'email';
+
+/** The address as the `email` identity keys it: trimmed, lower-cased, SHA-256 in hex. */
+async function addressDigest(address: string): Promise<string> {
+  const bytes = new TextEncoder().encode(address.trim().toLowerCase());
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 /** A timestamptz column as epoch milliseconds, the inverse of `TS`. */
 const MS = (column: string) => `(extract(epoch FROM ${column}) * 1000)::double precision`;
@@ -506,7 +519,7 @@ export class PostgresJourneyStore implements JourneyStore {
    * committed yet: the caller asks again.
    */
   private async subjectFor(
-    kind: 'user' | 'anonymous',
+    kind: IdentityKind,
     value: string,
     at: number,
     sql: SqlClientLike = this.sql
@@ -520,7 +533,7 @@ export class PostgresJourneyStore implements JourneyStore {
        ),
        made AS (
          INSERT INTO ${this.t.subject} (id, kind, created_at, seen_at)
-         SELECT subject_id, $1, ${TS('$4')}, ${TS('$4')} FROM mapped
+         SELECT subject_id, $5, ${TS('$4')}, ${TS('$4')} FROM mapped
          RETURNING id, kind
        ),
        touched AS (
@@ -536,13 +549,13 @@ export class PostgresJourneyStore implements JourneyStore {
        SELECT s.id, s.kind FROM ${this.t.identity} i JOIN ${this.t.subject} s ON s.id = i.subject_id
        WHERE i.kind = $1 AND i.value = $2 AND s.kind <> 'anonymous'
          AND NOT EXISTS (SELECT 1 FROM mapped)`,
-      [kind, value, uuidv7(at), at]
+      [kind, value, uuidv7(at), at, kind === 'user' ? 'user' : 'anonymous']
     );
     return rows.at(0);
   }
 
   private async subjectOf(
-    kind: 'user' | 'anonymous',
+    kind: IdentityKind,
     value: string,
     at: number,
     sql: SqlClientLike = this.sql
@@ -574,6 +587,11 @@ export class PostgresJourneyStore implements JourneyStore {
       (await this.subjectFor(kind, value, at, sql));
     if (found === undefined) throw new Error(`no subject for the ${kind} id ${value}`);
     return found;
+  }
+
+  async addressSubject(address: string, at: number): Promise<string> {
+    // Keyed by a digest, so the identity row holds no address: what a copy said is the message's
+    return (await this.subjectOf('email', await addressDigest(address), at)).subject;
   }
 
   async resolveSubject(ids: SubjectIds, at: number): Promise<ResolvedSubject> {

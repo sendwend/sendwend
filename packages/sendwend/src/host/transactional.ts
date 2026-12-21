@@ -97,8 +97,9 @@ const refuse = (
 
 /**
  * One transactional request. The body is untrusted JSON: `template` (the id), `userId` (whom the
- * copy belongs to), `email` (an email's address: the caller's, never the profile's), `props`, and
- * an optional `tag` that names the call site in the message log.
+ * copy belongs to; an email may leave it out, and then belongs to the address's own anonymous
+ * subject), `email` (an email's address: the caller's, never the profile's), `props`, and an
+ * optional `tag` that names the call site in the message log.
  */
 export async function sendTransactional(
   channel: TransactionalChannel,
@@ -119,12 +120,24 @@ export async function sendTransactional(
     );
   }
 
-  const { template, userId, email, props = {}, tag } = body;
+  const { template, userId, email, props = {}, tag, ...rest } = body;
+  // A field this route does not read (a `visitorId`, a `to`) is refused, never ignored
+  const unknown = Object.keys(rest).at(0);
+  if (unknown !== undefined) {
+    return refuse(400, 'invalid_request', `'${unknown}' is not a field of this request`);
+  }
   if (!isNonEmptyString(template)) {
     return refuse(400, 'invalid_request', 'template required');
   }
-  if (!isNonEmptyString(userId)) {
+  if (channel === 'push' && !isNonEmptyString(userId)) {
     return refuse(400, 'invalid_request', 'userId must be a non-empty string');
+  }
+  if (userId !== undefined && !isNonEmptyString(userId)) {
+    return refuse(400, 'invalid_request', 'userId must be a non-empty string');
+  }
+  const addressSubject = store.addressSubject?.bind(store);
+  if (channel === 'email' && userId === undefined && addressSubject === undefined) {
+    return refuse(501, 'not_supported', 'this store sends no email without a userId');
   }
   if (channel === 'email' && !isNonEmptyString(email)) {
     return refuse(400, 'invalid_request', 'email must be a non-empty string');
@@ -174,7 +187,11 @@ export async function sendTransactional(
     );
   }
 
-  const { subject } = await store.resolveSubject({ userId }, now);
+  // No user (a sign-up code before the account exists): the address's own anonymous subject
+  // (refused above when the store has no such subject, and a push always names its user)
+  const subject = isNonEmptyString(userId)
+    ? (await store.resolveSubject({ userId }, now)).subject
+    : await (addressSubject as NonNullable<typeof addressSubject>)(email as string, now);
   const base = {
     workflow: TRANSACTIONAL_WORKFLOW,
     instanceId: key,

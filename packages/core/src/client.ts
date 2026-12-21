@@ -408,8 +408,6 @@ export type TransactionalProps<R, K extends TransactionalChannel, Id> = [R] exte
 type PropsField<P> = Record<string, never> extends P ? { props?: P } : { props: P };
 
 interface TransactionalOptions {
-  /** Whom the copy belongs to: their timeline and message log show it, and `forgetUser` erases it. */
-  userId: string;
   /**
    * Sent as the `Idempotency-Key` header: a request repeated with the same key sends nothing
    * again and answers with the first one's copies. The client's own retries reuse it (and make
@@ -424,14 +422,23 @@ interface TransactionalOptions {
 export type SendEmailOptions<P> = PropsField<P> &
   TransactionalOptions & {
     /**
+     * Whom the copy belongs to: their timeline and message log show it, and `forgetUser` erases
+     * it. Leave it out when there is no user yet (a sign-up code): the copy then belongs to the
+     * address alone, and stays off the timeline of whoever signs up with it.
+     */
+    userId?: string;
+    /**
      * Where the email goes. Always the caller's: the profile's address is never read, so a
      * sign-up's `ingest` still on its way, or an address just changed, cannot misdirect it.
      */
     email: string;
   };
 
-/** Every device registered to `userId` gets a copy. */
-export type SendPushOptions<P> = PropsField<P> & TransactionalOptions;
+export type SendPushOptions<P> = PropsField<P> &
+  TransactionalOptions & {
+    /** Every device registered to the user gets a copy. */
+    userId: string;
+  };
 
 /** One copy a transactional request sent. */
 export interface TransactionalCopy {
@@ -1045,7 +1052,7 @@ export class JourneyClient<
     channel: TransactionalChannel,
     template: string,
     options: {
-      userId: string;
+      userId?: string;
       email?: string;
       props?: unknown;
       idempotencyKey?: string;
@@ -1057,7 +1064,7 @@ export class JourneyClient<
     const idempotencyKey = options.idempotencyKey ?? crypto.randomUUID();
     const body = {
       template,
-      userId,
+      ...(userId === undefined ? {} : { userId }),
       ...(email === undefined ? {} : { email }),
       props: props ?? {},
       ...(tag === undefined ? {} : { tag }),
