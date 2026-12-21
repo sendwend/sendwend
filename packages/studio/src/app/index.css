@@ -192,6 +192,9 @@
   /* The studio's additions: chart lines held to L 0.7 and a hover tint. */
   --color-accent-stroke: oklch(from var(--color-accent) min(l, 0.7) c h);
   --color-accent-hover: oklch(from var(--color-accent) l c h / 0.1);
+  /* The accent turned down for a column of badges: a faint wash, text with less colour. */
+  --color-accent-soft: oklch(from var(--color-accent) l calc(c * 0.6) h / 0.14);
+  --color-accent-soft-text: oklch(from var(--color-accent) min(l, 0.5) calc(c * 0.45) h);
 
   /* Status */
   /* Errors and destructive actions: field errors, error text, an error toast. */
@@ -282,6 +285,8 @@
   --color-link: var(--color-accent-text);
   --color-accent-stroke: var(--color-accent);
   --color-accent-hover: oklch(from var(--color-accent) l c h / 0.1);
+  --color-accent-soft: oklch(from var(--color-accent) l calc(c * 0.6) h / 0.12);
+  --color-accent-soft-text: oklch(from var(--color-accent) min(l, 0.78) calc(c * 0.45) h);
 
   /* Status */
   --color-destructive: var(--color-red-400);

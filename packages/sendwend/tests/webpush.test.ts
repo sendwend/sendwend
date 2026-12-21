@@ -246,6 +246,35 @@ describe('web push', () => {
     });
   });
 
+  test("commits the notification under the subscription's endpoint, never its keys", async () => {
+    const ua = await browser();
+    const subscription = subscriptionOn(ua, 'https://fcm.googleapis.com/fcm/send/abc');
+    const committed: unknown[] = [];
+    const sender = new WebPushSender({
+      credentials: await signer(),
+      render: async () => ({ title: 'Tip', body: 'Try it' }),
+      fetch: async () => new Response(null, { status: 201 }),
+    });
+    const base = message(subscription);
+    await sender.send({
+      ...base,
+      tracking: {
+        ...base.tracking,
+        commit: async (content) => {
+          committed.push(content);
+        },
+      },
+    });
+    expect(committed).toEqual([
+      {
+        channel: 'push',
+        recipient: 'https://fcm.googleapis.com/fcm/send/abc',
+        title: 'Tip',
+        body: 'Try it',
+      },
+    ]);
+  });
+
   test('two senders on one credential carry the same VAPID token', async () => {
     const ua = await browser();
     const subscription = subscriptionOn(ua, 'https://fcm.googleapis.com/fcm/send/abc');

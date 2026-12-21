@@ -309,6 +309,80 @@ describe('registryValidator', () => {
   });
 });
 
+describe('sensitive templates', () => {
+  const sensitiveEmail = emailTemplate({
+    id: 'code',
+    transactional: true,
+    sensitive: true,
+    from: 'noreply@acme.test',
+    title: 'Sign-in code',
+    props: named,
+    subject: 'Your code',
+    preview: { name: 'A' },
+    component: () => null,
+  });
+  const plainPush = pushTemplate({
+    id: 'tip',
+    transactional: true,
+    title: 'T',
+    props: named,
+    preview: { name: 'A' },
+    content: ({ name }) => ({ title: name, body: 'b' }),
+  });
+  const sensitivePush = pushTemplate({
+    id: 'otp',
+    transactional: true,
+    sensitive: true,
+    title: 'OTP',
+    props: named,
+    preview: { name: 'A' },
+    content: ({ name }) => ({ title: name, body: '123456' }),
+  });
+
+  test('describe says so for a sensitive email or push, and nothing for any other', () => {
+    const validator = registryValidator({
+      email: { code: sensitiveEmail },
+      push: { tip: plainPush, otp: sensitivePush },
+    });
+    expect(validator.describe({ channel: 'email', template: 'code' })).toEqual({
+      topic: null,
+      sensitive: true,
+    });
+    expect(validator.describe({ channel: 'push', template: 'otp' })).toEqual({
+      topic: null,
+      sensitive: true,
+    });
+    expect(validator.describe({ channel: 'push', template: 'tip' })).toEqual({ topic: null });
+  });
+
+  test('anything but a boolean is refused where the template is declared', () => {
+    expect(() =>
+      emailTemplate({
+        id: 'bad',
+        transactional: true,
+        from: 'noreply@acme.test',
+        title: 'Bad',
+        props: named,
+        subject: 's',
+        preview: { name: 'A' },
+        component: () => null,
+        sensitive: 'yes' as unknown as boolean,
+      })
+    ).toThrow("emailTemplate('bad'): 'sensitive' must be true or false");
+    expect(() =>
+      pushTemplate({
+        id: 'bad',
+        transactional: true,
+        title: 'Bad',
+        props: named,
+        preview: { name: 'A' },
+        content: () => ({ title: 't', body: 'b' }),
+        sensitive: 1 as unknown as boolean,
+      })
+    ).toThrow("pushTemplate('bad'): 'sensitive' must be true or false");
+  });
+});
+
 describe('templates are found by id, never by the property holding them', () => {
   const welcome = emailTemplate({
     id: 'welcome',

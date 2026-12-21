@@ -39,6 +39,15 @@ export interface TemplateBase<S extends PropsSchema> {
   readonly redelivery?: 'skip' | 'resend' | undefined;
 }
 
+/**
+ * Whether what a copy says must not be kept: a sign-in code, a password reset link. The engine
+ * records such a copy as it records any other (sent, delivered, opened) but keeps no copy of its
+ * content — no subject, title, body or recipient address in `message_content`. False by default.
+ */
+export interface SensitiveOption {
+  readonly sensitive?: boolean | undefined;
+}
+
 /** Who an email comes from and where it leads: declared on each template. */
 export interface EmailMetadata {
   readonly from: EmailAddress;
@@ -82,7 +91,7 @@ export type EmailTemplateTopic<T extends string = string> =
     };
 
 export interface EmailTemplate<S extends PropsSchema = PropsSchema, T extends string = string>
-  extends TemplateBase<S>, EmailMetadata {
+  extends TemplateBase<S>, EmailMetadata, SensitiveOption {
   readonly kind: 'email-template';
   readonly version: 1;
   /** The subject line: as written, or from the parsed props (see `EmailSubject`). */
@@ -93,10 +102,8 @@ export interface EmailTemplate<S extends PropsSchema = PropsSchema, T extends st
   readonly component: (props: Readonly<core.output<S>>) => unknown;
 }
 
-export interface PushTemplate<
-  S extends PropsSchema = PropsSchema,
-  T extends string = string,
-> extends TemplateBase<S> {
+export interface PushTemplate<S extends PropsSchema = PropsSchema, T extends string = string>
+  extends TemplateBase<S>, SensitiveOption {
   readonly kind: 'push-template';
   readonly version: 1;
   /** The subscription topic the push belongs to; null for a transactional push. */
@@ -128,6 +135,8 @@ export interface EmailTemplateBase<S extends PropsSchema> {
   component: (props: NoInfer<Readonly<core.output<S>>>) => unknown;
   /** See `TemplateBase.redelivery`: `'resend'` opts the template into at-least-once. */
   redelivery?: 'skip' | 'resend';
+  /** See `SensitiveOption`: `true` keeps no copy of what each email said. False by default. */
+  sensitive?: boolean;
 }
 
 export type EmailTemplateDefinition<
@@ -144,6 +153,8 @@ export interface PushTemplateBase<S extends PropsSchema, R> {
   content: (props: NoInfer<Readonly<core.output<S>>>) => Sync<R> & PushContent;
   /** See `TemplateBase.redelivery`: `'resend'` opts the template into at-least-once. */
   redelivery?: 'skip' | 'resend';
+  /** See `SensitiveOption`: `true` keeps no copy of what each push said. False by default. */
+  sensitive?: boolean;
 }
 
 export type PushTemplateDefinition<
@@ -197,6 +208,7 @@ function declareEmail<S extends PropsSchema, T extends string>(
   assertSupportedSchema(definition.props, definition.title);
   parsePreview(definition.props, definition.preview, 'email', definition.title);
   assertEmailSubject(definition, where);
+  assertSensitive(definition, where);
   const { topic, transactional, ...rest } = definition as EmailTemplateBase<S> & {
     topic?: T;
     transactional?: true;
@@ -216,6 +228,7 @@ function declarePush<S extends PropsSchema, R extends PushContent, T extends str
   assertDeclaredTopic(definition, where, contract);
   assertSupportedSchema(definition.props, definition.title);
   parsePreview(definition.props, definition.preview, 'push', definition.title);
+  assertSensitive(definition, where);
   const { topic, transactional, ...rest } = definition as PushTemplateBase<S, R> & {
     topic?: T;
     transactional?: true;
@@ -227,6 +240,13 @@ function declarePush<S extends PropsSchema, R extends PushContent, T extends str
     ...rest,
     topic: topic ?? null,
   } as unknown as PushTemplate<S, T>;
+}
+
+function assertSensitive(definition: { sensitive?: unknown }, where: string): void {
+  const { sensitive } = definition;
+  if (sensitive !== undefined && typeof sensitive !== 'boolean') {
+    throw new TypeError(`${where}: 'sensitive' must be true or false (leave it out for false)`);
+  }
 }
 
 function assertDeclaredTopic(

@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { Link, Outlet, createRootRouteWithContext } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import type { i18n as I18n } from 'i18next';
-import { Home, LayoutTemplate, Menu, Shapes, Users, Workflow } from 'lucide-react';
+import { Home, LayoutTemplate, Menu, Send, Shapes, Users, Workflow } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { superellipse } from '../../components/corner-shape';
@@ -35,7 +35,7 @@ export interface RouterContext {
 
 /*
  * The pages, in the order Sendwend's console lists them: the overview, then who (people,
- * segments), then what reaches them (workflows, templates). The studio's own
+ * segments), then what reaches them (workflows, templates) and what reached them (messages). The studio's own
  * settings are at the rail's foot (Preferences).
  */
 const NAV = [
@@ -44,6 +44,7 @@ const NAV = [
   { to: '/segments', label: 'nav.segments', icon: Shapes, exact: false },
   { to: '/workflows', label: 'nav.workflows', icon: Workflow, exact: false },
   { to: '/templates', label: 'nav.templates', icon: LayoutTemplate, exact: false },
+  { to: '/messages', label: 'nav.messages', icon: Send, exact: false },
 ] as const;
 
 const COLLAPSED_KEY = 'sendwend-studio-sidebar-collapsed';

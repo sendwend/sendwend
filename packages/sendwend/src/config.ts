@@ -113,6 +113,34 @@ export interface DatabaseConfig {
   schema?: string;
 }
 
+/** What the engine keeps of the messages it sends. */
+export interface MessagesConfig {
+  /**
+   * How many days what each copy said (an email's subject and HTML, a push's title and body) is
+   * kept, for the Studio's message log and a person's timeline: 30 by default; 0 keeps none.
+   * Copies of a `sensitive` template are never kept. The record of the send itself (sent,
+   * delivered, opened, clicked) is kept whatever this says.
+   */
+  contentRetentionDays?: number;
+}
+
+/** The default `messages.contentRetentionDays`. */
+export const DEFAULT_CONTENT_RETENTION_DAYS = 30;
+
+/**
+ * `messages.contentRetentionDays` in milliseconds, the default filled in; 0 keeps no content.
+ * Throws for anything but a whole number of days, 0 or more.
+ */
+export function contentRetentionMs(config: Pick<JourneyConfigDefinition, 'messages'>): number {
+  const days = config.messages?.contentRetentionDays ?? DEFAULT_CONTENT_RETENTION_DAYS;
+  if (!Number.isInteger(days) || days < 0) {
+    throw new TypeError(
+      `messages.contentRetentionDays must be a whole number of days, 0 or more (got ${String(days)})`
+    );
+  }
+  return days * 24 * 60 * 60_000;
+}
+
 export interface JourneyConfigDefinition<C extends Contract | undefined = Contract | undefined> {
   /**
    * The product's name: the Studio's browser tab, and the title of the pages recipients see (the
@@ -138,6 +166,8 @@ export interface JourneyConfigDefinition<C extends Contract | undefined = Contra
   push?: PushConfig;
   /** The schema the store keeps the engine's tables in. */
   database?: DatabaseConfig;
+  /** What is kept of the messages sent: how long their content stays (`contentRetentionDays`). */
+  messages?: MessagesConfig;
 }
 
 export interface JourneyConfig<

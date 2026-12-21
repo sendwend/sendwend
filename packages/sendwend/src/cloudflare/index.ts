@@ -39,6 +39,7 @@ export type {
   IdentifyResult,
   IngestInput,
   IngestResult,
+  MaintenanceOptions,
 } from '../host/ingest';
 export { JourneyRunner } from './runner';
 export {
@@ -69,7 +70,7 @@ export type {
   SendResult,
 } from '../engine/ports';
 // Reporting over the store: what journeyWorker installs by default, for a custom host.
-export { reportingObserver } from '../reporting/observer';
+export { type ReportingObserverOptions, reportingObserver } from '../reporting/observer';
 export { handleTracking, recordPushOpen } from '../reporting/tracking';
 export type { TrackingOptions } from '../reporting/tracking';
 export {

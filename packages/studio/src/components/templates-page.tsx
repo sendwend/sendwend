@@ -1,4 +1,3 @@
-import { Minus, Monitor, Moon, Plus, Smartphone, Sun } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -21,10 +20,10 @@ import {
   resolvePush,
   resolveSlack,
 } from '../utils/template-content';
-import { Button } from './button';
 import { superellipse } from './corner-shape';
 import { DiscordPreview } from './discord-preview';
 import { EmailFrame } from './email-frame';
+import { PreviewStage } from './preview-stage';
 import { PushPreview } from './push-preview';
 import { Select } from './select';
 import { SlackPreview } from './slack-preview';
@@ -224,36 +223,6 @@ function PreviewPropsEditor({
       />
       <p className="mt-1.5 text-xs text-muted">{t('emails.previewPropsHint')}</p>
     </div>
-  );
-}
-
-/** One control on the floating preview toolbar: a round 32px icon button. */
-function ToolButton({
-  active = false,
-  label,
-  onClick,
-  children,
-}: {
-  active?: boolean;
-  label: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <Button
-      variant="text"
-      size="xs"
-      title={label}
-      aria-label={label}
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        'size-7 justify-center px-0',
-        active ? 'bg-selected text-primary hover:bg-selected' : 'text-muted hover:text-primary'
-      )}
-    >
-      {children}
-    </Button>
   );
 }
 
@@ -486,215 +455,130 @@ export function TemplatesPage({
               )}
             </div>
 
-            {/*
-              Dot grid with the workflow canvas's look (its two themes' exact
-              canvas/grid colours, 16px gap), marking everything around the
-              rendered email as the studio's surface. It follows the toolbar's
-              light/dark toggle rather than the studio theme, so flipping the
-              simulated client mode visibly flips the whole stage.
-            */}
-            <div
-              className="relative flex flex-1 flex-col"
-              style={{
-                backgroundColor: scheme === 'dark' ? '#000' : 'var(--color-gray-50)',
-                /* 0.5px radius: react-flow draws its dots at r=0.5 for zoom 1. */
-                backgroundImage: `radial-gradient(${
-                  scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-400)'
-                } 0.5px, transparent 0.5px)`,
-                backgroundSize: '16px 16px',
-              }}
+            <PreviewStage
+              className="flex-1"
+              scheme={scheme}
+              onSchemeChange={setScheme}
+              zoom={zoom}
+              onZoomChange={setZoom}
+              /* Device widths are an email concern; a push shows both platforms, a chat message its client. */
+              {...(isEmail ? { device, onDeviceChange: setDevice } : {})}
+              toolbar={
+                isChat
+                  ? discord !== undefined || slack !== undefined
+                  : isPush
+                    ? push !== undefined
+                    : activeEmail !== undefined && shownHtml !== undefined
+              }
             >
-              {/* The stage grows with the email and the page scrolls it (see
-                  __root); the toolbar below rides along as `sticky`. */}
-              <div className="flex-1 p-6 pb-4">
-                {isChat ? (
-                  (isDiscord ? activeDiscord : activeSlack) === undefined ? (
-                    <div
-                      className="mx-auto max-w-xl rounded-2xl border border-dashed border-border bg-card p-8 text-center"
-                      style={superellipse}
-                    >
-                      <p className="text-sm font-medium text-primary">
-                        {t('emails.notRegistered')}
-                      </p>
-                      <p className="mt-2 text-sm text-muted">
-                        {t('emails.chatNotRegisteredHint', {
-                          key: active.key,
-                          channel: isDiscord ? 'discord' : 'slack',
-                        })}
-                      </p>
-                    </div>
-                  ) : discord !== undefined ? (
-                    <Stage failure={contentFailure} short>
-                      <DiscordPreview
-                        message={discord}
-                        appName={appName ?? 'App'}
-                        scheme={scheme}
-                        zoom={zoom}
-                      />
-                    </Stage>
-                  ) : slack !== undefined ? (
-                    <Stage failure={contentFailure} short>
-                      <SlackPreview
-                        message={slack}
-                        appName={appName ?? 'App'}
-                        scheme={scheme}
-                        zoom={zoom}
-                      />
-                    </Stage>
-                  ) : contentFailure !== undefined ? (
-                    <TemplateFailurePanel failure={contentFailure} />
-                  ) : null
-                ) : isPush ? (
-                  activePush === undefined ? (
-                    <div
-                      className="mx-auto max-w-xl rounded-2xl border border-dashed border-border bg-card p-8 text-center"
-                      style={superellipse}
-                    >
-                      <p className="text-sm font-medium text-primary">
-                        {t('emails.notRegistered')}
-                      </p>
-                      <p className="mt-2 text-sm text-muted">
-                        {t('emails.pushNotRegisteredHint', { key: active.key })}
-                      </p>
-                    </div>
-                  ) : push !== undefined ? (
-                    <Stage failure={contentFailure}>
-                      <PushPreview
-                        /* Expanded or not is this template's, not the next one's. */
-                        key={activeId}
-                        appName={appName ?? 'App'}
-                        title={push.title}
-                        body={push.body}
-                        scheme={scheme}
-                        zoom={zoom}
-                      />
-                    </Stage>
-                  ) : contentFailure !== undefined ? (
-                    <TemplateFailurePanel failure={contentFailure} />
-                  ) : null
-                ) : activeEmail === undefined ? (
+              {isChat ? (
+                (isDiscord ? activeDiscord : activeSlack) === undefined ? (
                   <div
                     className="mx-auto max-w-xl rounded-2xl border border-dashed border-border bg-card p-8 text-center"
                     style={superellipse}
                   >
                     <p className="text-sm font-medium text-primary">{t('emails.notRegistered')}</p>
                     <p className="mt-2 text-sm text-muted">
-                      {t('emails.notRegisteredHint', { key: active.key })}
+                      {t('emails.chatNotRegisteredHint', {
+                        key: active.key,
+                        channel: isDiscord ? 'discord' : 'slack',
+                      })}
                     </p>
                   </div>
-                ) : shownHtml !== undefined ? (
-                  <Stage failure={failure}>
-                    <EmailFrame
-                      /* A frame per template: its height is never the last one's. */
-                      key={activeId}
-                      title={`${active.key} preview`}
-                      html={emailDocument(shownHtml, scheme)}
-                      /*
-                       * Square corners — this box IS the email's viewport, not a
-                       * studio card. Border and fill follow the toolbar's
-                       * light/dark toggle with the stage, not the studio theme.
-                       */
-                      className="mx-auto border"
-                      style={{
-                        borderColor:
-                          scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-300)',
-                        backgroundColor: '#fff',
-                        width: device === 'mobile' ? 375 : '100%',
-                        maxWidth: device === 'mobile' ? 375 : 672,
-                        transform: `scale(${zoom})`,
-                        transformOrigin: 'top center',
-                      }}
+                ) : discord !== undefined ? (
+                  <Stage failure={contentFailure} short>
+                    <DiscordPreview
+                      message={discord}
+                      appName={appName ?? 'App'}
+                      scheme={scheme}
+                      zoom={zoom}
                     />
                   </Stage>
-                ) : failure !== undefined ? (
-                  <TemplateFailurePanel failure={failure} />
-                ) : error !== undefined ? (
+                ) : slack !== undefined ? (
+                  <Stage failure={contentFailure} short>
+                    <SlackPreview
+                      message={slack}
+                      appName={appName ?? 'App'}
+                      scheme={scheme}
+                      zoom={zoom}
+                    />
+                  </Stage>
+                ) : contentFailure !== undefined ? (
+                  <TemplateFailurePanel failure={contentFailure} />
+                ) : null
+              ) : isPush ? (
+                activePush === undefined ? (
                   <div
-                    className="mx-auto max-w-xl rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-300"
+                    className="mx-auto max-w-xl rounded-2xl border border-dashed border-border bg-card p-8 text-center"
                     style={superellipse}
                   >
-                    {error}
+                    <p className="text-sm font-medium text-primary">{t('emails.notRegistered')}</p>
+                    <p className="mt-2 text-sm text-muted">
+                      {t('emails.pushNotRegisteredHint', { key: active.key })}
+                    </p>
                   </div>
-                ) : (
-                  <div className="text-center text-sm text-muted">{t('emails.rendering')}</div>
-                )}
-              </div>
-
-              {/*
-                Floating preview toolbar: client scheme, device width, zoom.
-                Sticky rather than absolute — the stage is no longer a fixed
-                frame, so anchoring to its bottom would park the toolbar at the
-                end of a long email instead of keeping it to hand. The wrapper
-                spans the stage and must not swallow clicks meant for it.
-              */}
-              {(isChat
-                ? discord !== undefined || slack !== undefined
-                : isPush
-                  ? push !== undefined
-                  : activeEmail !== undefined && shownHtml !== undefined) && (
-                <div className="pointer-events-none sticky bottom-0 z-10 flex justify-center pt-2 pb-4">
-                  {/* Drawn like the design system's outline Button: a ring, a transparent border, shadow-xs. */}
-                  <div className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-transparent bg-card p-1 shadow-xs ring-1 ring-edge">
-                    <ToolButton
-                      active={scheme === 'light'}
-                      label={t('emails.previewLight')}
-                      onClick={() => setScheme('light')}
-                    >
-                      <Sun size={16} strokeWidth={2} aria-hidden />
-                    </ToolButton>
-                    <ToolButton
-                      active={scheme === 'dark'}
-                      label={t('emails.previewDark')}
-                      onClick={() => setScheme('dark')}
-                    >
-                      <Moon size={16} strokeWidth={2} aria-hidden />
-                    </ToolButton>
-                    {/* Device widths are an email concern; a push shows both platforms, a chat message its client. */}
-                    {isEmail && (
-                      <>
-                        <div className="mx-1 h-4 w-px bg-border" />
-                        <ToolButton
-                          active={device === 'desktop'}
-                          label={t('emails.previewDesktop')}
-                          onClick={() => setDevice('desktop')}
-                        >
-                          <Monitor size={16} strokeWidth={2} aria-hidden />
-                        </ToolButton>
-                        <ToolButton
-                          active={device === 'mobile'}
-                          label={t('emails.previewMobile')}
-                          onClick={() => setDevice('mobile')}
-                        >
-                          <Smartphone size={16} strokeWidth={2} aria-hidden />
-                        </ToolButton>
-                      </>
-                    )}
-                    <div className="mx-1 h-4 w-px bg-border" />
-                    <ToolButton
-                      label={t('emails.zoomOut')}
-                      onClick={() => setZoom((level) => Math.max(0.5, level - 0.25))}
-                    >
-                      <Minus size={16} strokeWidth={2} aria-hidden />
-                    </ToolButton>
-                    <Button
-                      variant="text"
-                      size="xs"
-                      title={t('emails.zoomReset')}
-                      onClick={() => setZoom(1)}
-                      className="w-12 justify-center px-0 font-medium text-secondary tabular-nums hover:text-primary"
-                    >
-                      {Math.round(zoom * 100)}%
-                    </Button>
-                    <ToolButton
-                      label={t('emails.zoomIn')}
-                      onClick={() => setZoom((level) => Math.min(1.5, level + 0.25))}
-                    >
-                      <Plus size={16} strokeWidth={2} aria-hidden />
-                    </ToolButton>
-                  </div>
+                ) : push !== undefined ? (
+                  <Stage failure={contentFailure}>
+                    <PushPreview
+                      /* Expanded or not is this template's, not the next one's. */
+                      key={activeId}
+                      appName={appName ?? 'App'}
+                      title={push.title}
+                      body={push.body}
+                      scheme={scheme}
+                      zoom={zoom}
+                    />
+                  </Stage>
+                ) : contentFailure !== undefined ? (
+                  <TemplateFailurePanel failure={contentFailure} />
+                ) : null
+              ) : activeEmail === undefined ? (
+                <div
+                  className="mx-auto max-w-xl rounded-2xl border border-dashed border-border bg-card p-8 text-center"
+                  style={superellipse}
+                >
+                  <p className="text-sm font-medium text-primary">{t('emails.notRegistered')}</p>
+                  <p className="mt-2 text-sm text-muted">
+                    {t('emails.notRegisteredHint', { key: active.key })}
+                  </p>
                 </div>
+              ) : shownHtml !== undefined ? (
+                <Stage failure={failure}>
+                  <EmailFrame
+                    /* A frame per template: its height is never the last one's. */
+                    key={activeId}
+                    title={`${active.key} preview`}
+                    html={emailDocument(shownHtml, scheme)}
+                    /*
+                     * Square corners — this box IS the email's viewport, not a
+                     * studio card. Border and fill follow the toolbar's
+                     * light/dark toggle with the stage, not the studio theme.
+                     */
+                    className="mx-auto border"
+                    style={{
+                      borderColor:
+                        scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-300)',
+                      backgroundColor: '#fff',
+                      width: device === 'mobile' ? 375 : '100%',
+                      maxWidth: device === 'mobile' ? 375 : 672,
+                      transform: `scale(${zoom})`,
+                      transformOrigin: 'top center',
+                    }}
+                  />
+                </Stage>
+              ) : failure !== undefined ? (
+                <TemplateFailurePanel failure={failure} />
+              ) : error !== undefined ? (
+                <div
+                  className="mx-auto max-w-xl rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700 dark:border-red-400/20 dark:bg-red-400/10 dark:text-red-300"
+                  style={superellipse}
+                >
+                  {error}
+                </div>
+              ) : (
+                <div className="text-center text-sm text-muted">{t('emails.rendering')}</div>
               )}
-            </div>
+            </PreviewStage>
           </>
         )}
       </section>

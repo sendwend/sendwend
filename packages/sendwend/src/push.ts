@@ -1,3 +1,4 @@
+import type { MessageContent } from './engine/ports';
 import type { ScalarIR } from './ir';
 import {
   type PushContent,
@@ -26,4 +27,19 @@ export type PushRenderer = (
 export function registryPushRenderer(pushes: Readonly<Record<string, PushTemplate>>): PushRenderer {
   const index = indexTemplates('push', pushes);
   return async (id, props) => renderPushContent(lookupTemplate(index, 'push', id), props);
+}
+
+/**
+ * What a push copy said, for `MessageTracking.commit`: the notification as rendered, and the
+ * device it went to (`recipient`: a token, or a web subscription's endpoint, never its keys).
+ */
+export function pushContent(recipient: string, push: RenderedPush): MessageContent {
+  return {
+    channel: 'push',
+    recipient,
+    title: push.title,
+    body: push.body,
+    ...(push.image === undefined ? {} : { image: push.image }),
+    ...(push.url === undefined ? {} : { url: push.url }),
+  };
 }

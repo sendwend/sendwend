@@ -1178,6 +1178,39 @@ The decision is kept by the host's reporting store: `claimed_at` is a column of
 [Postgres](#postgres)). Without a reporting store there is no record between two
 runs of a step, and a replay sends again — the behaviour of every version before.
 
+### Message content
+
+Every email and push copy is recorded as it goes (`message`: sent, delivered, opened,
+clicked), and so is what it said: `message_content` keeps, under the copy's id, where it
+went (the address, the device token, a web subscription's endpoint) and its content — an
+email's sender, subject and HTML as rendered, before tracking, so reading it back loads no
+pixel and follows no tracked link; a push's title, body, image and link. The subject (or
+the push's title) and the push's body also sit in plain `title` and `body` columns, which
+the Studio lists and searches. Keeping content never stops a send: a write that fails is
+logged and the copy still goes. The Studio's Message log lists the copies and opens each
+one with what it said.
+
+Content is kept 30 days (`messages: { contentRetentionDays }` in the config; `0` keeps
+none). The scheduled sweep forgets older content a batch at a time, by the copy's id (a
+UUID v7, so no time column is needed); the copies themselves stay, and the numbers with
+them. Erasing a user erases their content.
+
+A template whose copies must not be kept — a sign-in code, a password reset link — says
+so, and its copies are recorded without any content:
+
+```ts
+emailTemplate({
+  id: 'sign_in_code',
+  transactional: true,
+  sensitive: true, // the copy is recorded; its subject, body and address are not
+  // ...
+});
+```
+
+`sensitive` (false by default) exists on email and push templates. Content is reported by
+the built-in senders through `MessageTracking.commit(content)`; a sender of your own keeps
+none unless it passes it.
+
 ### Other channels
 
 `.sms()`, `.inApp()` and `.survey()` compile, and take a hand-typed reference
@@ -1202,6 +1235,7 @@ Discord; supply anything else with `journeyWorker({ messages })`.
 | `fcm`       | `{ androidChannelId? }`                                                                   |
 | `webPush`   | `{ subject, openedEvent?, pushServices? }`                                                |
 | `database`  | `{ schema? }`: the Postgres schema, `workflow` by default                                 |
+| `messages`  | `{ contentRetentionDays? }`: how long what each copy said is kept, 30 by default          |
 
 The `ENVIRONMENT` var picks the `runtime` entry (production when unset).
 `timeScale` fast-forwards every duration: 600 turns "1 day" into 2.4 minutes. Time windows are
@@ -1300,8 +1334,8 @@ on as the user's, except one the user is already in, which stops. Either way the
 sign-in wakes the waits on `userId` and re-evaluates the user's segments at once. A
 batch about the visitor that was already on its way when they merged is refused by
 the store (`SubjectMergedError`, nothing written) and applied again to the user; the
-merged subject is kept, marked `merged`, only to refuse such writes, and goes with the
-idle visitors.
+merged subject is kept, marked `merged`, only to refuse such writes, and goes 90 days
+after the merge.
 
 A visitor enters a workflow only if its trigger asks for them. They have no address,
 so such a journey reaches them by push, and an entry made as a visitor counts as the
@@ -1321,8 +1355,13 @@ segment triggers.
 A read makes nobody: `GET /subscriptions/:userId` for an id never seen answers
 subscribed to everything without creating them.
 
-A visitor who never signs in is deleted 90 days after they were last heard from, unless
-a device or a running journey is still theirs. Once a visitor has signed in their id
+A visitor who never signs in is kept, with their events and what they were sent, as a
+user is: when they sign in, however much later, their history becomes the user's. Keeping
+one costs two small rows (`subject`, `identity`) beside their events; they get a profile
+only when one is sent for them, and the segment sweep goes through users alone. A host
+that wants idle visitors gone calls `store.pruneAnonymous(before, limit)` itself: it
+forgets those last heard from before `before` with no device and no running journey,
+and everything recorded about them. Once a visitor has signed in their id
 names the user, so after the user is erased a late report of it is refused, and
 forgetting that visitor id is refused too (409), also when the sign-in lands while the
 forget is under way: forget the user by `userId`.
@@ -2025,6 +2064,12 @@ to run until they match. Without drizzle,
 `renderPostgresDdl()` returns the same tables as plain DDL. Nothing creates or
 alters them at runtime: `POST /bundle/deploy` checks the live database first
 and answers 503 with every missing table or column.
+
+**Upgrading to 16.2 (message content).** One new table, `message_content` —
+regenerate the drizzle file (`sendwend generate`) and run the migration before the new
+version serves; `POST /bundle/deploy` answers 503 without it. No data step: copies sent
+before keep no content. Visitors who never sign in are no longer deleted after 90 idle
+days (see [Visitors and devices](#visitors-and-devices)).
 
 **Upgrading to 16.0 (conditions in SQL, identity).** Two breaking changes land in
 16.0, and the data comes along: `upgrade/16.0.sql`, shipped in the package, moves a

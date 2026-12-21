@@ -23,6 +23,7 @@ import {
   parseEmailStatusFilter,
 } from '@sendwend/studio/config';
 import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from 'sendwend';
+import { demoMessageId, demoMessages } from './demo-messages';
 import {
   activationNudge,
   checkoutRecovery,
@@ -754,7 +755,10 @@ const timelineFor = (id: string): TimelineItem[] => {
   /* Shift everything back so the newest entry is their last-seen time, never in the future. */
   const newest = Math.max(...items.map((item) => Date.parse(item.at)));
   const shift = Math.max(0, newest - last);
-  for (const item of items) item.at = new Date(Date.parse(item.at) - shift).toISOString();
+  for (const item of items) {
+    item.at = new Date(Date.parse(item.at) - shift).toISOString();
+    if (item.kind === 'message') item.messageId = demoMessageId(id, item);
+  }
   /* Newest first; a stable sort keeps same-instant items in cause-then-effect order. */
   return items.reverse().sort((a, b) => b.at.localeCompare(a.at));
 };
@@ -825,6 +829,12 @@ function performanceFor(range: Pick<StatsRange, 'from' | 'to'>): PerformanceRepo
   };
 }
 
+const messageLog = demoMessages(
+  PEOPLE,
+  (id) => timelineFor(id),
+  WORKFLOWS.map((builder) => builder.toIR())
+);
+
 const irOf = (workflowName: string): WorkflowIR | undefined =>
   WORKFLOWS.map((builder) => builder.toIR()).find((ir) => ir.id === workflowName);
 
@@ -833,6 +843,8 @@ export const demoStats: StatsSource = {
   segment: segmentFor,
   people: peopleFor,
   timeline: timelineFor,
+  messageLog: (query) => messageLog.messageLog(query),
+  message: (id) => messageLog.message(id),
   person: (id) => PEOPLE.find((person) => person.id === id) ?? null,
   /* Made-up tokens, for the test send's lookup: no provider knows them. */
   devices: (emailOrId) =>

@@ -10,7 +10,7 @@ import { journeyWorker } from '../src/cloudflare/worker';
 import { defineContract } from '../src/contract';
 import { profileUpdatedEvent, relevantEvents } from '../src/engine/condition';
 import { type QueueMessageLike, ingestBatch } from '../src/host/batch';
-import { registerDevice } from '../src/host/ingest';
+import { registerDevice, sweepSegments } from '../src/host/ingest';
 import { defineConfig, event, trigger, workflow } from '../src/index';
 import { PostgresJourneyStore, SubjectMergedError } from '../src/store/index';
 import { FakeJourney } from './fake-cloudflare';
@@ -539,6 +539,31 @@ describe('a visitor before and after sign-in', () => {
       200
     );
     expect(await visitor('idle')).not.toBe(idle);
+  });
+
+  test('the sweep keeps an idle visitor with their events, and forgets merged subjects', async () => {
+    const { post } = await visitorSetup();
+    const { store } = database;
+    await post('/ingest', { visitorId: 'idle', events: [browse('i')] });
+    const idle = (await visitor('idle')) ?? '';
+    // A visitor who signs in as a user the engine already knows is merged into them
+    await post('/ingest', { userId: 'u2', profile: { name: 'B' } });
+    await post('/ingest', { visitorId: 'merging', events: [browse('m')] });
+    await post('/ingest', { userId: 'u2', visitorId: 'merging', profile: { name: 'B' } });
+    const merged = async () =>
+      (await database.pg.query(`SELECT 1 FROM workflow.subject WHERE kind = 'merged'`)).rows.length;
+    expect(await merged()).toBe(1);
+
+    vi.useFakeTimers({ now: Date.now() + 100 * 24 * 60 * 60_000, toFake: ['Date'] });
+    try {
+      await sweepSegments({ JOURNEY: new FakeJourney() }, store);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(await visitor('idle')).toBe(idle);
+    expect(await count(idle)).toBe(1);
+    expect(await merged()).toBe(0);
   });
 
   test('a late report of a linked visitor reaches the user', async () => {

@@ -20,6 +20,7 @@ export type {
   JourneyObserver,
   JourneyOutcome,
   LinkPurpose,
+  MessageContent,
   MessageSender,
   MessageTracking,
   OutboundMessage,

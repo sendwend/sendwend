@@ -6,7 +6,12 @@ import { BarTitle } from './page-chrome';
 interface Props {
   title: string;
   /** On a page inside one of the sidebar's: that page, a quiet link back before the title. */
-  parent?: { label: string; to: NonNullable<LinkProps['to']> };
+  parent?: {
+    label: string;
+    to: NonNullable<LinkProps['to']>;
+    /** The parent's search params to return to, such as a list's search and filters. */
+    search?: Record<string, string>;
+  };
   description?: ReactNode;
   /** Search and filters, on a row under the title; on an inner page its view tabs, at the right. */
   children?: ReactNode;
@@ -27,6 +32,7 @@ export function PageHeader({ title, parent, description, children }: Props) {
       <div className="flex min-w-0 items-center gap-2 text-sm">
         <Link
           to={parent.to}
+          {...(parent.search === undefined ? {} : { search: parent.search as never })}
           className="shrink-0 rounded-sm text-secondary transition-colors outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
         >
           {parent.label}
