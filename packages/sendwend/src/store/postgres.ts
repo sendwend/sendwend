@@ -1291,20 +1291,36 @@ export class PostgresJourneyStore implements JourneyStore {
     return rows.map(broadcastRun);
   }
 
-  async cancelBroadcast(workflow: string, now: number): Promise<BroadcastRun | undefined> {
-    const rows = await this.sql.query<{
-      at: number | string;
-      entered: number;
-      finished_at: number | string | null;
-      skipped: string | null;
-    }>(
-      `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'canceled'
-       WHERE workflow = $1 AND finished_at IS NULL
-       RETURNING ${MS('at')} AS at, entered, ${MS('finished_at')} AS finished_at, skipped`,
-      [workflow, now]
-    );
-    const row = rows.at(0);
-    return row === undefined ? undefined : broadcastRun(row);
+  cancelBroadcast(workflow: string, now: number): Promise<BroadcastRun | undefined> {
+    return this.sql.transaction(async (tx) => {
+      await beginReadCommitted(tx);
+      // The live route, locked as a deploy rewriting it locks it, and only while it is a
+      // broadcast: the run it points at is the launch. A date trigger's run (one this process
+      // still takes for a broadcast during a rollout) is not touched
+      const routes = await tx.query<{ workflow: string }>(
+        `SELECT d.workflow FROM ${this.t.dateTrigger} d
+         JOIN ${this.t.ir} i ON i.content_hash = d.hash
+         WHERE d.workflow = $1 AND i.ir->'trigger'->>'type' = 'broadcast'
+         FOR UPDATE OF d`,
+        [workflow]
+      );
+      if (routes.length === 0) return undefined;
+      const rows = await tx.query<{
+        at: number | string;
+        entered: number;
+        finished_at: number | string | null;
+        skipped: string | null;
+      }>(
+        `UPDATE ${this.t.dateRun} r SET finished_at = ${TS('$2')}, skipped = 'canceled'
+         FROM ${this.t.dateTrigger} d
+         WHERE r.workflow = $1 AND d.workflow = r.workflow AND r.at = d.at
+           AND r.finished_at IS NULL
+         RETURNING ${MS('r.at')} AS at, r.entered, ${MS('r.finished_at')} AS finished_at, r.skipped`,
+        [workflow, now]
+      );
+      const row = rows.at(0);
+      return row === undefined ? undefined : broadcastRun(row);
+    });
   }
 
   async putWorkflowIR(workflow: WorkflowIR): Promise<void> {

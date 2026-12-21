@@ -236,6 +236,25 @@ describe('a broadcast', () => {
     expect(await entered()).toEqual([]);
   });
 
+  test("a cancel from an older bundle leaves the date trigger's run that replaced it", async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    // A newer deploy turned the broadcast into a date trigger; this process still serves it as one
+    const dated = workflow({
+      id: 'monthly_update',
+      reentry: { mode: 'concurrent' },
+      trigger: trigger.date('2026-12-05 00:00:00', { filter: purchaser }),
+    }).email(plainEmail('update'));
+    await deployBundle(env, bundleOf(dated), store);
+    expect((await call('POST', '/broadcasts/monthly_update/cancel')).body.code).toBe(
+      'no_launch_under_way'
+    );
+    clock('2026-12-05 00:01:00');
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a']);
+  });
+
   test("a date trigger's run left unfinished is not taken as a launch", async () => {
     clock('2026-12-01 00:00:00');
     const { env } = makeEnv({ ENVIRONMENT: 'development' });
