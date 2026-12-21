@@ -479,12 +479,17 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
       ...to,
       ...(props === undefined ? {} : { props }),
     });
-  const mutation = useTestSend<{ platform: Platform; local?: string }>({
+  const mutation = useTestSend<{ platform: Platform; person?: string; local?: string }>({
     open,
     setOpen,
     stale: [statusKey, ['test-send-devices']],
     send: async () => {
-      if (byPerson) return post({ platform, who: asked, device: device?.ref ?? '' });
+      if (byPerson) {
+        return {
+          ...(await post({ platform, who: asked, device: device?.ref ?? '' })),
+          person: asked,
+        };
+      }
       if (platform !== 'web') return post({ platform, token: tokens[platform].trim() });
       const publicKey = status.data?.web.publicKey ?? '';
       const registration = await registerPush();
@@ -512,10 +517,10 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
         return { platform: 'web', local: (error as Error).message };
       }
     },
-    /* The platform it went to, not the tab in front by now. */
-    onSent: ({ platform: sentTo, local }) => {
+    /* The platform and person it went to, not what the popover shows by now. */
+    onSent: ({ platform: sentTo, person, local }) => {
       localStorage.setItem(PLATFORM_KEY, sentTo);
-      if (byPerson) localStorage.setItem(PERSON_KEY, asked);
+      if (person !== undefined) localStorage.setItem(PERSON_KEY, person);
       if (local === undefined) toast.success(t(`emails.testSend.pushed.${sentTo}`));
       else toast.warning(t('emails.testSend.shownLocally', { reason: local }));
     },

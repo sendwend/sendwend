@@ -32,7 +32,7 @@ export async function registerPush(): Promise<ServiceWorkerRegistration> {
     );
   }
   const registration = await navigator.serviceWorker.register(WORKER);
-  await active(registration);
+  await within(TIMEOUT_MS, 'the service worker did not start', active(registration));
   return registration;
 }
 
@@ -40,9 +40,12 @@ export async function registerPush(): Promise<ServiceWorkerRegistration> {
 function active(registration: ServiceWorkerRegistration): Promise<void> {
   const worker = registration.installing ?? registration.waiting;
   if (registration.active !== null || worker === null) return Promise.resolve();
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     worker.addEventListener('statechange', () => {
       if (worker.state === 'activated') resolve();
+      if (worker.state === 'redundant') {
+        reject(new PushUnavailableError('the service worker did not install'));
+      }
     });
   });
 }
@@ -68,6 +71,7 @@ export async function subscribe(
   }
   return within(
     TIMEOUT_MS,
+    'the browser’s push service did not answer',
     registration.pushManager
       .subscribe({ userVisibleOnly: true, applicationServerKey: key })
       .catch((error: unknown) => {
@@ -80,12 +84,9 @@ export async function subscribe(
   );
 }
 
-function within<T>(ms: number, work: Promise<T>): Promise<T> {
+function within<T>(ms: number, late: string, work: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new PushServiceError('the browser’s push service did not answer')),
-      ms
-    );
+    const timer = setTimeout(() => reject(new PushServiceError(late)), ms);
     work.then(resolve, reject).finally(() => clearTimeout(timer));
   });
 }

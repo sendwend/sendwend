@@ -287,6 +287,23 @@ describe('push', () => {
       }),
     });
     expect(tried).toEqual(['sandbox', 'production']);
+    /* That key, and a token from sandbox: both reasons, since either alone misleads. */
+    await expect(
+      sendTestPush({
+        config: configWith({ apns }),
+        request: { key: 'nudge', platform: 'ios', to: { token: 'abc' } },
+        env: { APNS_PRIVATE_KEY_BASE64: 'k' },
+        vapid,
+        senders: (sending) => ({
+          send: () =>
+            sending.push?.apns?.environment?.development === 'production'
+              ? Promise.resolve({ delivered: false, reason: 'BadDeviceToken' })
+              : Promise.reject(
+                  Object.assign(new Error('403'), { reason: 'BadEnvironmentKeyInToken' })
+                ),
+        }),
+      })
+    ).rejects.toThrow(/^sandbox: BadEnvironmentKeyInToken; production: BadDeviceToken/);
     await expect(attempt('neither')).rejects.toThrow(/does not know this token/);
     expect(tried).toEqual(['sandbox', 'production']);
   });

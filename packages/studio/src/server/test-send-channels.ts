@@ -329,10 +329,19 @@ export async function sendTestPush(options: {
       OTHER_ENVIRONMENT.has(error.reason);
     if (!elsewhere) throw error;
     const mode = sendEnv.ENVIRONMENT ?? 'development';
-    const other = apnsEnvironmentOf(apns, mode) === 'sandbox' ? 'production' : 'sandbox';
+    const first = apnsEnvironmentOf(apns, mode);
+    const other = first === 'sandbox' ? 'production' : 'sandbox';
     return send({
       ...push,
       apns: { ...apns, environment: { ...apns.environment, [mode]: other } },
+    }).catch((second: unknown) => {
+      if (!(second instanceof TestSendError) || second.reason === error.reason) throw second;
+      /* Refused for two reasons: one alone would send them after the wrong cause. */
+      throw new TestSendError(
+        502,
+        `${first}: ${error.reason ?? error.message}; ${other}: ${second.reason ?? second.message}. ` +
+          'BadEnvironmentKeyInToken is an APNs key limited to one environment, BadDeviceToken a token from the other one.'
+      );
     });
   });
   return { platform: request.platform, ...sent };

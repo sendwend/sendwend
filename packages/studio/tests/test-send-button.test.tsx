@@ -269,4 +269,23 @@ describe('a push template', () => {
     answer(json([]));
     await screen.findByText('Nobody has this email or user ID');
   });
+
+  test('remembers the person it was sent to, not one looked up meanwhile', async () => {
+    status = { ...(status as object), lookup: 'ready' };
+    const user = await openPush();
+    await user.click(screen.getByRole('tab', { name: 'iOS' }));
+    const who = screen.getByLabelText('Email or user ID');
+    await user.type(who, 'ada{Enter}');
+    await waitFor(() => expect(posts).toHaveLength(1));
+    answer(json([{ id: 'ada', devices: [{ ref: 'r1', ending: 'aaaaaa' }] }]));
+    await screen.findByLabelText(/aaaaaa/);
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    const sent = answer;
+    await user.clear(who);
+    await user.type(who, 'bob{Enter}');
+    await waitFor(() => expect(posts).toHaveLength(3));
+    sent(json({ platform: 'ios' }));
+    await waitFor(() => expect(localStorage.getItem('sendwend-studio-test-person')).toBe('ada'));
+  });
 });
