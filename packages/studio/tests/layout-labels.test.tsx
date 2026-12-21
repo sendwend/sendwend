@@ -1,4 +1,4 @@
-import { and, event, not, performed, trigger, workflow } from 'sendwend';
+import { type SubFlow, and, event, not, performed, trigger, workflow } from 'sendwend';
 import { describe, expect, test } from 'vitest';
 import { CARD_SIZE, labelWidth, layout } from '../src/components/layout';
 
@@ -87,4 +87,19 @@ describe('branch labels', () => {
       expect(list[i].left - list[i - 1].right).toBeGreaterThan(0);
     }
   });
+});
+
+test('deep nesting lays out in linear time', () => {
+  // Twenty branches, each nested in the last one's only arm
+  let flow: SubFlow = (w) => w.delay('1 day');
+  for (let i = 0; i < 20; i++) {
+    const inner: SubFlow = flow;
+    flow = (w) => w.branch([performed(e.used_masked_editing), inner]);
+  }
+  const ir = base()
+    .branch([performed(e.sign_up), flow])
+    .toIR();
+  const start = performance.now();
+  layout(ir);
+  expect(performance.now() - start).toBeLessThan(200);
 });

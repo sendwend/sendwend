@@ -223,7 +223,10 @@ export function labelWidth(label: string): number {
  * every empty arm runs down its own column instead, its label with it.
  */
 function forkColumns(groups: Group[]): { centers: number[]; lanes: boolean; width: number } {
-  const widths = groups.map((g) => Math.max(W, seqWidth(g.nodes), labelWidth(g.label)));
+  // Each arm's subtree is measured once: measuring it again below would double the work at
+  // every level of nesting
+  const cards = groups.map((g) => Math.max(W, seqWidth(g.nodes)));
+  const widths = groups.map((g, i) => Math.max(cards[i] ?? W, labelWidth(g.label)));
   const total = widths.reduce((a, b) => a + b, 0) + HGAP * (groups.length - 1);
   const lefts: number[] = [];
   let x = -total / 2;
@@ -234,10 +237,10 @@ function forkColumns(groups: Group[]): { centers: number[]; lanes: boolean; widt
   const empty = groups.map((g) => g.nodes.length === 0);
   const lanes =
     empty.filter(Boolean).length > 1 ||
-    groups.some((g, i) => {
+    groups.some((_, i) => {
       // The arm's cards, not its column: a column a long label widened is empty at its edges
       if (empty[i]) return false;
-      const half = Math.max(W, seqWidth(g.nodes)) / 2;
+      const half = (cards[i] ?? W) / 2;
       const centre = (lefts[i] ?? 0) + (widths[i] ?? 0) / 2;
       return centre - half < 0 && 0 < centre + half;
     });
