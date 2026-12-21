@@ -153,10 +153,20 @@ describe('the Messages page', () => {
   test('asks the source for what is typed', async () => {
     const { calls } = renderStudio('/messages');
     const search = await screen.findByPlaceholderText(
-      'Search by recipient, person, subject or template'
+      'Search by person, address, subject, content, template or workflow'
     );
     fireEvent.change(search, { target: { value: 'sign_in' } });
     await waitFor(() => expect(calls.some((call) => call.search === 'sign_in')).toBe(true));
+  });
+
+  test('the search lives in the address and marks what it matched', async () => {
+    const { calls } = renderStudio('/messages?q=welcome');
+    const search = await screen.findByPlaceholderText(
+      'Search by person, address, subject, content, template or workflow'
+    );
+    expect((search as HTMLInputElement).value).toBe('welcome');
+    await waitFor(() => expect(calls.some((call) => call.search === 'welcome')).toBe(true));
+    expect((await screen.findAllByText('Welcome', { selector: 'mark' })).length).toBeGreaterThan(0);
   });
 
   test('a copy opens on its own page with what it said', async () => {

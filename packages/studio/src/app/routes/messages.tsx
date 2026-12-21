@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Link, createRoute, useNavigate } from '@tanstack/react-router';
 import { Lock } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, type BadgeTone } from '../../components/badge';
 import { Button } from '../../components/button';
@@ -26,6 +26,7 @@ import {
   type MessageLogEntry,
   type MessageLogStatus,
   type MetricChannel,
+  searchWords,
 } from '../../config';
 import { emailDocument } from '../../utils/email-document';
 import { LoadError, LoadFailure, Missing, MissingSource, NoMatches } from '../empty';
@@ -37,6 +38,18 @@ import { Route as rootRoute } from './__root';
 const PAGE_SIZE = 50;
 /** The selects' value for "every channel" / "every status". */
 const ALL = 'all';
+
+/**
+ * The list's search and filters as last shown, so the way back from a copy returns to them even
+ * when the copy was reached by a link rather than by Back.
+ */
+let lastListSearch: MessagesSearch = {};
+
+/** The search params without the ones cleared, so the address shows only what narrows the list. */
+const drop = (search: MessagesSearch): MessagesSearch =>
+  Object.fromEntries(
+    Object.entries(search).filter(([, value]) => value !== undefined)
+  ) as MessagesSearch;
 
 /** The lock screen a push copy went to; a web push has none of its own, so it shows both. */
 const PLATFORM_OF: Record<string, PushPlatform | undefined> = {
@@ -80,24 +93,49 @@ function StatusBadge({ entry }: { entry: MessageLogEntry }) {
   );
 }
 
+/** Text with the searched words marked where they appear, case ignored. */
+function Highlight({ text, words }: { text: string; words: readonly string[] }) {
+  if (words.length === 0) return text;
+  const pattern = new RegExp(
+    `(${words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)).join('|')})`,
+    'gi'
+  );
+  return text.split(pattern).map((part, index) =>
+    index % 2 === 1 ? (
+      <mark key={index} className="rounded-sm bg-accent-soft text-inherit">
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+}
+
 /**
  * What a row says the copy was about: its subject or title; without one, the template it came
  * from, behind a lock that says the content is not kept (or that nothing was sent).
  */
-function Title({ entry }: { entry: MessageLogEntry }) {
+function Title({ entry, words = [] }: { entry: MessageLogEntry; words?: readonly string[] }) {
   const { t } = useTranslation();
-  if (entry.title !== null) return <span className="truncate font-medium">{entry.title}</span>;
+  if (entry.title !== null)
+    return (
+      <span className="truncate font-medium">
+        <Highlight text={entry.title} words={words} />
+      </span>
+    );
   const why = entry.status === 'skipped' ? t('messages.notSent') : t('messages.noContent');
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-secondary" title={why}>
       <Lock className="size-3 shrink-0" aria-label={why} />
-      <span className="truncate font-mono text-xs">{entry.template}</span>
+      <span className="truncate font-mono text-xs">
+        <Highlight text={entry.template} words={words} />
+      </span>
     </span>
   );
 }
 
 /** Who it went to, on one line: the person's name, then the address or device it reached. */
-function Recipient({ entry }: { entry: MessageLogEntry }) {
+function Recipient({ entry, words = [] }: { entry: MessageLogEntry; words?: readonly string[] }) {
   const name = entry.personName ?? entry.person;
   const address = entry.recipient;
   return (
@@ -105,9 +143,13 @@ function Recipient({ entry }: { entry: MessageLogEntry }) {
       className="flex min-w-0 items-baseline gap-1.5"
       title={[name, address].filter(Boolean).join(' · ')}
     >
-      <span className="shrink-0 truncate">{name}</span>
+      <span className="shrink-0 truncate">
+        <Highlight text={name} words={words} />
+      </span>
       {address !== null && address !== name && (
-        <span className="truncate text-xs text-secondary">{address}</span>
+        <span className="truncate text-xs text-secondary">
+          <Highlight text={address} words={words} />
+        </span>
       )}
     </span>
   );
@@ -156,7 +198,8 @@ function groupByDay(
 
 /**
  * Every copy the engine sent to a person, newest first: what it was about, who it went to, how it
- * ended. Search covers the recipient, the person, the template and the subject; a row opens the
+ * ended. Search matches every word against the person, the address, the subject or push text, the
+ * template, the workflow and the ids; a row opens the
  * copy with what it said.
  */
 function Messages() {
@@ -164,9 +207,20 @@ function Messages() {
   const { t, i18n } = useTranslation();
   const ago = useAgo();
   const navigate = useNavigate();
-  const [query, setQuery] = useState('');
-  const [channel, setChannel] = useState<MessageLogChannel | typeof ALL>(ALL);
-  const [status, setStatus] = useState<MessageLogStatus | typeof ALL>(ALL);
+  const params = messagesRoute.useSearch();
+  useEffect(() => {
+    lastListSearch = params;
+  }, [params]);
+  const channel = params.channel ?? ALL;
+  const status = params.status ?? ALL;
+  /* The box answers each keystroke; the address takes the text once typing pauses. */
+  const [query, setQuery] = useState(params.q ?? '');
+  const setParams = (next: MessagesSearch) =>
+    void navigate({ to: '/messages', search: drop({ ...params, ...next }), replace: true });
+  const setChannel = (value: MessageLogChannel | typeof ALL) =>
+    setParams({ channel: value === ALL ? undefined : value });
+  const setStatus = (value: MessageLogStatus | typeof ALL) =>
+    setParams({ status: value === ALL ? undefined : value });
 
   const channelOptions = useMemo(
     () => [
@@ -185,6 +239,16 @@ function Messages() {
   );
 
   const search = useDebounced(query.trim());
+  const shownQ = params.q ?? '';
+  useEffect(() => {
+    if (shownQ === search) return;
+    void navigate({
+      to: '/messages',
+      search: drop({ ...params, q: search === '' ? undefined : search }),
+      replace: true,
+    });
+  }, [search, shownQ, navigate, params]);
+  const words = useMemo(() => searchWords(search), [search]);
   const logQuery = useInfiniteQuery({
     queryKey: ['messageLog', search, channel, status],
     initialPageParam: 0,
@@ -242,8 +306,7 @@ function Messages() {
   const open = (id: string) => void navigate({ to: '/messages/$id', params: { id } });
   const clear = () => {
     setQuery('');
-    setChannel(ALL);
-    setStatus(ALL);
+    setParams({ channel: undefined, status: undefined });
   };
 
   if (config.stats?.messageLog === undefined) {
@@ -270,7 +333,9 @@ function Messages() {
             ? undefined
             : total === 0
               ? t('messages.none')
-              : t('messages.description', { count: total, total: number(total) })
+              : narrowed
+                ? t('messages.matching', { count: total, total: number(total) })
+                : t('messages.description', { count: total, total: number(total) })
         }
       >
         <SearchInput
@@ -388,14 +453,14 @@ function Messages() {
                                 onClick={(event) => event.stopPropagation()}
                               >
                                 <ChannelGlyph channel={entry.channel} />
-                                <Title entry={entry} />
+                                <Title entry={entry} words={words} />
                               </Link>
                             </td>
                             <td className="px-3 py-3">
-                              <Recipient entry={entry} />
+                              <Recipient entry={entry} words={words} />
                             </td>
                             <td className="hidden truncate px-3 py-3 text-secondary 2xl:table-cell">
-                              {entry.workflowName}
+                              <Highlight text={entry.workflowName} words={words} />
                             </td>
                             <td className="py-3 pr-5 pl-3 text-right">
                               <StatusBadge entry={entry} />
@@ -424,7 +489,7 @@ function Messages() {
                                 <ChannelGlyph channel={entry.channel} />
                               </span>
                               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                <Title entry={entry} />
+                                <Title entry={entry} words={words} />
                                 <span className="truncate text-xs text-secondary">
                                   {entry.recipient ?? entry.personName ?? entry.person}
                                 </span>
@@ -575,7 +640,11 @@ function MessagePage() {
   const message = detailQuery.data;
   const when = (iso: string | null) =>
     iso === null ? null : new Date(iso).toLocaleString(i18n.language);
-  const parent = { label: t('messages.title'), to: '/messages' as const };
+  const parent = {
+    label: t('messages.title'),
+    to: '/messages' as const,
+    search: lastListSearch as Record<string, string>,
+  };
 
   if (message === null && !detailQuery.isError) {
     return (
@@ -702,9 +771,27 @@ function MessagePage() {
   );
 }
 
+/** The list's search and filters, kept in the address so Back from a copy returns to them. */
+export interface MessagesSearch {
+  q?: string;
+  channel?: MessageLogChannel;
+  status?: MessageLogStatus;
+}
+
 export const messagesRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/messages',
+  validateSearch: (search: Record<string, unknown>): MessagesSearch => {
+    const known = <T extends string>(value: unknown, values: readonly T[]) =>
+      (values as readonly unknown[]).includes(value) ? (value as T) : undefined;
+    const channel = known(search.channel, ['email', 'push'] as const);
+    const status = known(search.status, MESSAGE_LOG_STATUSES);
+    return {
+      ...(typeof search.q === 'string' && search.q !== '' ? { q: search.q } : {}),
+      ...(channel === undefined ? {} : { channel }),
+      ...(status === undefined ? {} : { status }),
+    };
+  },
   component: Messages,
 });
 

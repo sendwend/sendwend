@@ -546,6 +546,21 @@ export interface MessageDetail extends MessageLogEntry {
 }
 
 /** The Messages page's status filter as it arrives (JSON over HTTP): one of the statuses, or none. */
+/**
+ * The words of a Messages search, each of which a copy must match somewhere: split on spaces,
+ * repeats dropped, at most eight (a pasted paragraph is not a search).
+ */
+export function searchWords(search: string | undefined): string[] {
+  return [
+    ...new Set(
+      (search ?? '')
+        .trim()
+        .split(/\s+/)
+        .filter((word) => word !== '')
+    ),
+  ].slice(0, 8);
+}
+
 export function parseMessageLogStatus(value: unknown): MessageLogStatus | undefined {
   if (value === undefined || value === null || value === 'all') return undefined;
   if ((MESSAGE_LOG_STATUSES as readonly unknown[]).includes(value)) {

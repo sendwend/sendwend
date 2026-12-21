@@ -163,6 +163,12 @@ describe('messageLog', () => {
     expect(await templates('bob')).toEqual(['skip', 'code']);
     expect(await templates('bob@example')).toEqual(['skip', 'code']);
     expect(await templates('100%')).toEqual([]);
+    /* Every word, in any order, anywhere: the subject and the profile here. */
+    expect(await templates('ada welcome')).toEqual(['welcome']);
+    expect(await templates('welcome bob')).toEqual([]);
+    /* A push's body, and a copy's own id. */
+    expect(await templates('miss you')).toEqual(['ping']);
+    expect(await templates(ids.welcome ?? '')).toEqual(['welcome']);
   });
 
   test('narrows by channel and status, and pages', async () => {

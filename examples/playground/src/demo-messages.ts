@@ -9,6 +9,7 @@ import {
   type TimelineItem,
   parseMessageLogChannel,
   parseMessageLogStatus,
+  searchWords,
 } from '@sendwend/studio/config';
 import type { WorkflowIR } from 'sendwend';
 import { registryPushRenderer } from 'sendwend/push';
@@ -162,19 +163,37 @@ export function demoMessages(
 
   return {
     async messageLog({ limit, offset, search, channel, status }: MessageLogQuery) {
-      const needle = search?.trim().toLowerCase() ?? '';
+      const words = searchWords(search).map((word) => word.toLowerCase());
       const wantedChannel = parseMessageLogChannel(channel);
       const wantedStatus = parseMessageLogStatus(status);
-      const entries = await Promise.all(all().map(titled));
+      const copies = all();
+      const entries = await Promise.all(copies.map(titled));
+      /* What a search reads, as the Postgres source does: every word must match one of these. */
+      const haystacks = await Promise.all(
+        copies.map(async (copy, index) => {
+          const entry = entries[index];
+          const content = copy.hasContent ? await contentOf(copy).catch(() => null) : null;
+          return [
+            entry.recipient,
+            entry.person,
+            entry.personName,
+            entry.template,
+            entry.title,
+            entry.workflow,
+            entry.workflowName,
+            entry.id,
+            content?.channel === 'push' ? content.body : null,
+          ]
+            .filter((text): text is string => text !== null)
+            .map((text) => text.toLowerCase());
+        })
+      );
       const matches = entries.filter(
-        (entry) =>
+        (entry, index) =>
           (wantedChannel === undefined ||
             (wantedChannel === 'email' ? entry.channel === 'email' : entry.channel !== 'email')) &&
           (wantedStatus === undefined || entry.status === wantedStatus) &&
-          (needle === '' ||
-            [entry.recipient, entry.person, entry.personName, entry.template, entry.title].some(
-              (text) => text?.toLowerCase().includes(needle) === true
-            ))
+          words.every((word) => haystacks[index].some((text) => text.includes(word)))
       );
       const page: MessageLogPage = {
         total: matches.length,

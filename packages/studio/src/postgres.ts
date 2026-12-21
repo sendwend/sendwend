@@ -22,6 +22,7 @@ import {
   parseEmailStatusFilter,
   parseMessageLogChannel,
   parseMessageLogStatus,
+  searchWords,
 } from './config';
 
 /** The most rows of each kind a person's timeline reads. */
@@ -419,15 +420,24 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
    * person (no Slack or Discord post), narrowed by text, channel and status.
    */
   const messageLogWhere = (search: string | undefined, channel: unknown, status: unknown) => {
-    const needle = search?.trim() ?? '';
-    const like = likeContains(needle);
-    const text =
-      needle === ''
-        ? sql`true`
-        : sql`(m.subject_id = ${subjectOf(needle)} or m.template ilike ${like}
-            or c.recipient ilike ${like} or c.content->>'subject' ilike ${like}
-            or c.content->>'title' ilike ${like} or p.props->>'email' ilike ${like}
-            or p.props->>'name' ilike ${like})`;
+    /* Every word must match somewhere, in any order: "noah docs" is Noah's copies about docs. */
+    const wordMatches = (word: string) => {
+      const like = likeContains(word);
+      /* Workflows are named in their definitions, not in the table: match the names here. */
+      const named = [...workflowNames]
+        .filter(([, name]) => name.toLowerCase().includes(word.toLowerCase()))
+        .map(([id]) => id);
+      return sql`(m.subject_id = ${subjectOf(word)} or m.template ilike ${like}
+        or m.workflow ilike ${like} or m.workflow = any(${named})
+        or m.id::text = ${word.toLowerCase()} or m.provider_message_id = ${word}
+        or c.recipient ilike ${like} or c.content->>'subject' ilike ${like}
+        or c.content->>'title' ilike ${like} or c.content->>'body' ilike ${like}
+        or p.props->>'email' ilike ${like} or p.props->>'name' ilike ${like})`;
+    };
+    const text = searchWords(search).reduce(
+      (all, word) => sql`${all} and ${wordMatches(word)}`,
+      sql`true`
+    );
     const wanted = parseMessageLogChannel(channel);
     const onChannel =
       wanted === undefined
