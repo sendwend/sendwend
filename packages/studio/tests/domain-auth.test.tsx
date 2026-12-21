@@ -8,6 +8,9 @@ describe('checkSpf', () => {
     [['v=spf1 include:amazonses.com ~all'], 'pass', undefined],
     [['v=spf1 include:_spf.resend.com -all'], 'pass', undefined],
     [['v=spf1 +all'], 'fail', 'allowsAnyone'],
+    // No qualifier is the default one, +
+    [['v=spf1 all'], 'fail', 'allowsAnyone'],
+    [['v=spf1 include:x all'], 'fail', 'allowsAnyone'],
     [['v=spf1 include:x ?all'], 'warn', 'neutral'],
     [['v=spf1 include:x'], 'warn', 'neutral'],
     [['v=spf1 -all', 'v=spf1 ~all'], 'fail', 'multiple'],
@@ -54,6 +57,22 @@ describe('checkDomain', () => {
       lookup: async (name) => (name === 'google._domainkey.other.io' ? ['v=DKIM1; p='] : []),
     });
     expect(auth.dkim).toEqual({ status: 'unknown', reason: 'noSelector' });
+  });
+
+  test('a subdomain without its own DMARC takes its parent’s, sp= first', async () => {
+    const parent: Record<string, string[]> = {
+      'mail.acme.io': ['v=spf1 include:amazonses.com ~all'],
+      '_dmarc.acme.io': ['v=DMARC1; p=reject; sp=none'],
+    };
+    const auth = await checkDomain('mail.acme.io', {
+      lookup: async (name) => parent[name] ?? [],
+    });
+    expect(auth.dmarc).toMatchObject({ status: 'warn', reason: 'monitorOnly' });
+    const own = await checkDomain('mail.acme.io', {
+      lookup: async (name) =>
+        name === '_dmarc.mail.acme.io' ? ['v=DMARC1; p=quarantine'] : (parent[name] ?? []),
+    });
+    expect(own.dmarc.status).toBe('pass');
   });
 
   test('a domain that does not resolve throws instead of failing every check', async () => {

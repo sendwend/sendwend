@@ -60,7 +60,7 @@ export default {
         none: 'Bounces and complaints come from your email provider’s suppression list: set the key you send with (RESEND_API_KEY, CLOUDFLARE_API_TOKEN, or AWS credentials) in .env or .dev.vars.',
         ok: 'Bounces and complaints from {{provider}}’s suppression list, for the whole account.',
         truncated:
-          'Bounces and complaints from {{provider}}’s suppression list, for the whole account; the list is long, so only its newest 50,000 entries are counted.',
+          'Bounces and complaints from {{provider}}’s suppression list, for the whole account; the list is long, so only 50,000 entries of each kind are counted.',
         forbidden: {
           resend:
             'Your Resend key can only send. To read bounces and complaints, give it Full access (or add a full-access key) in Resend → API Keys.',

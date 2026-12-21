@@ -166,17 +166,20 @@ describe('readSuppressions', () => {
     expect(urls[1]?.searchParams.has('reason')).toBe(false);
   });
 
-  test('SES: signed, epoch seconds, complaints apart from bounces', async () => {
-    let auth: string | undefined;
+  test('SES: signed, epoch seconds, one reason at a time', async () => {
+    const auth: string[] = [];
+    const reasons: (string | null)[] = [];
     const fetchStub = (async (input: URL | string, init?: RequestInit) => {
-      auth = (init?.headers as Record<string, string> | undefined)?.authorization;
-      expect(String(input)).toContain(
+      const url = new URL(String(input));
+      auth.push((init?.headers as Record<string, string> | undefined)?.authorization ?? '');
+      reasons.push(url.searchParams.get('Reason'));
+      expect(url.origin + url.pathname).toBe(
         'https://email.eu-west-1.amazonaws.com/v2/email/suppression/addresses'
       );
+      const reason = url.searchParams.get('Reason') ?? '';
       return json({
         SuppressedDestinationSummaries: [
-          { EmailAddress: 'a@x.io', Reason: 'BOUNCE', LastUpdateTime: 1_764_547_200 },
-          { EmailAddress: 'b@x.io', Reason: 'COMPLAINT', LastUpdateTime: 1_764_547_200 },
+          { EmailAddress: 'a@x.io', Reason: reason, LastUpdateTime: 1_764_547_200 },
         ],
       });
     }) as typeof fetch;
@@ -185,9 +188,39 @@ describe('readSuppressions', () => {
       { AWS_REGION: 'eu-west-1', AWS_ACCESS_KEY_ID: 'AKIA', AWS_SECRET_ACCESS_KEY: 's' },
       { fetch: fetchStub }
     );
-    expect(auth).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIA\//);
+    expect(auth[0]).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIA\//);
+    expect(reasons).toEqual(['BOUNCE', 'COMPLAINT']);
     expect(list.entries.map((entry) => entry.reason)).toEqual(['hard_bounce', 'complaint']);
     expect(list.entries[0]?.at).toBe('2025-12-01T00:00:00.000Z');
+  });
+
+  test('a list of bounces past the cap still lets complaints be read', async () => {
+    const origins: (string | null)[] = [];
+    let page = 0;
+    const fetchStub = (async (input: URL | string) => {
+      const url = new URL(String(input));
+      origins.push(url.searchParams.get('origin'));
+      if (url.searchParams.get('origin') === 'complaint') {
+        return json({ has_more: false, data: [{ id: 'c', created_at: '2026-12-02 02:00:00+00' }] });
+      }
+      page += 1;
+      // A full page every time: the bounces never end
+      return json({
+        has_more: true,
+        data: Array.from({ length: 100 }, (_, i) => ({
+          id: `b${page}-${i}`,
+          created_at: '2026-12-01 00:00:00+00',
+        })),
+      });
+    }) as typeof fetch;
+    const list = await readSuppressions(
+      'resend',
+      { RESEND_API_KEY: 're_x' },
+      { fetch: fetchStub, sleep: async () => {} }
+    );
+    expect(list.truncated).toBe(true);
+    expect(origins.at(-1)).toBe('complaint');
+    expect(list.entries.filter((entry) => entry.reason === 'complaint')).toHaveLength(1);
   });
 });
 

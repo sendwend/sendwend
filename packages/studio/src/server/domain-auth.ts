@@ -68,24 +68,49 @@ export function checkSpf(records: string[]): DomainCheck {
   if (spf.length > 1) return { status: 'fail', reason: 'multiple', record: spf.join(' | ') };
   const [record] = spf as [string];
   const all = /(^|\s)([-~+?]?)all(\s|$)/i.exec(record)?.[2];
-  if (all === '+') return { status: 'fail', reason: 'allowsAnyone', record };
+  // A bare `all` has the default qualifier, `+`
+  if (all === '+' || all === '') return { status: 'fail', reason: 'allowsAnyone', record };
   if (all === undefined || all === '?') return { status: 'warn', reason: 'neutral', record };
   return { status: 'pass', record };
 }
 
 /**
  * DMARC at `_dmarc.<domain>`: Gmail and Yahoo require one from bulk senders, `p=none` included;
- * only `quarantine` or `reject` tells receivers to act on a message that fails.
+ * only `quarantine` or `reject` tells receivers to act on a message that fails. `inherited`: the
+ * record is a parent domain's (the DNS tree walk of RFC 9989), whose `sp=` applies to its
+ * subdomains when it has one.
  */
-export function checkDmarc(records: string[]): DomainCheck {
+export function checkDmarc(records: string[], inherited = false): DomainCheck {
   const dmarc = records.filter((record) => /^v=DMARC1(\s*;|$)/i.test(record));
   if (dmarc.length === 0) return { status: 'fail', reason: 'missing' };
   if (dmarc.length > 1) return { status: 'fail', reason: 'multiple', record: dmarc.join(' | ') };
   const [record] = dmarc as [string];
-  const policy = tag(record, 'p');
+  const policy = (inherited ? tag(record, 'sp') : undefined) ?? tag(record, 'p');
   if (policy === 'reject' || policy === 'quarantine') return { status: 'pass', record };
   if (policy === 'none') return { status: 'warn', reason: 'monitorOnly', record };
   return { status: 'fail', reason: 'invalid', record };
+}
+
+/** How many labels up the DMARC walk goes, as RFC 9989 bounds it. */
+const DMARC_WALK_LIMIT = 8;
+
+/**
+ * The DMARC record that applies to a domain: its own, else the nearest parent's, below the
+ * top-level domain. Null-safe on names that do not exist.
+ */
+async function findDmarc(
+  domain: string,
+  lookup: TxtLookup
+): Promise<{ records: string[]; inherited: boolean }> {
+  const labels = domain.split('.');
+  for (let i = 0; i < Math.min(labels.length - 1, DMARC_WALK_LIMIT); i += 1) {
+    const name = labels.slice(i).join('.');
+    const records = ((await lookup(`_dmarc.${name}`)) ?? []).filter((record) =>
+      /^v=DMARC1(\s*;|$)/i.test(record)
+    );
+    if (records.length > 0) return { records, inherited: i > 0 };
+  }
+  return { records: [], inherited: false };
 }
 
 /** A DKIM key record: `v=DKIM1` or a public key (`p=`), and not a revoked one (an empty `p=`). */
@@ -105,7 +130,7 @@ export async function checkDomain(
 ): Promise<DomainAuth> {
   const lookup = options.lookup ?? systemTxt;
   const selectors = [...new Set([...(options.selectors ?? []), ...COMMON_DKIM_SELECTORS])];
-  const [root, dmarc] = await Promise.all([lookup(domain), lookup(`_dmarc.${domain}`)]);
+  const [root, dmarc] = await Promise.all([lookup(domain), findDmarc(domain, lookup)]);
   /* A domain that does not exist has no records to judge; more likely, this resolver is not
      reaching the real DNS. Either way, a row of fails would be the wrong answer. */
   if (root === null) throw new Error(`${domain} does not resolve`);
@@ -123,7 +148,7 @@ export async function checkDomain(
       found === undefined
         ? { status: 'unknown', reason: 'noSelector' }
         : { status: 'pass', selector: found.selector },
-    dmarc: checkDmarc(dmarc ?? []),
+    dmarc: checkDmarc(dmarc.records, dmarc.inherited),
     checkedAt: new Date().toISOString(),
   };
 }

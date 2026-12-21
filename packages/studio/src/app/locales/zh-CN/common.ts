@@ -59,7 +59,7 @@ export default {
         none: '退信和投诉来自发信服务商的抑制名单：在 .env 或 .dev.vars 里配置发信用的密钥（RESEND_API_KEY、CLOUDFLARE_API_TOKEN 或 AWS 凭证）。',
         ok: '退信和投诉来自 {{provider}} 的抑制名单，按整个账户统计。',
         truncated:
-          '退信和投诉来自 {{provider}} 的抑制名单，按整个账户统计；名单很长，只统计了最新的 50,000 条。',
+          '退信和投诉来自 {{provider}} 的抑制名单，按整个账户统计；名单很长，每类只统计了 50,000 条。',
         forbidden: {
           resend:
             '你的 Resend 密钥只能发信。要读取退信和投诉，请在 Resend → API Keys 里把它改成 Full access，或另加一个完整权限的密钥。',

@@ -27,7 +27,7 @@ export interface Suppression {
 
 export interface SuppressionList {
   entries: Suppression[];
-  /** More than `MAX_ENTRIES`: the oldest were not read. */
+  /** One kind had more than `MAX_ENTRIES`: the rest of it was not read. */
   truncated: boolean;
   /** Whether the provider lists soft bounces at all (Cloudflare does, while they last). */
   softBounces: boolean;
@@ -36,7 +36,10 @@ export interface SuppressionList {
 /** The key works, but may not read the list: shown as a hint, not as an error. */
 export class FeedbackForbiddenError extends Error {}
 
-/** Enough for any list a Studio page should wait for; past it the oldest are left out. */
+/**
+ * Enough for any list a Studio page should wait for, per reason (bounces, complaints), so a long
+ * list of one never leaves another unread; past it the rest of that reason is not read.
+ */
 export const MAX_ENTRIES = 50_000;
 
 const has = (env: Env, name: string) => (env[name] ?? '').trim() !== '';
@@ -96,8 +99,10 @@ async function resendList(env: Env, options: Options): Promise<SuppressionList> 
   const fetchImpl = options.fetch ?? fetch;
   const sleep = options.sleep ?? wait;
   const entries: Suppression[] = [];
+  let truncated = false;
   for (const origin of ['bounce', 'complaint'] as const) {
     let after: string | undefined;
+    let read = 0;
     for (;;) {
       const url = new URL('https://api.resend.com/suppressions');
       url.searchParams.set('limit', '100');
@@ -116,21 +121,27 @@ async function resendList(env: Env, options: Options): Promise<SuppressionList> 
           entries.push({ at, reason: origin === 'bounce' ? 'hard_bounce' : 'complaint' });
         }
       }
-      if (entries.length >= MAX_ENTRIES) return { entries, truncated: true, softBounces: false };
+      read += data.length;
       if (page.has_more !== true || data.length === 0) break;
+      if (read >= MAX_ENTRIES) {
+        truncated = true;
+        break;
+      }
       after = data.at(-1)?.id;
       await sleep(550);
     }
   }
-  return { entries, truncated: false, softBounces: false };
+  return { entries, truncated, softBounces: false };
 }
 
 async function cloudflareList(env: Env, options: Options): Promise<SuppressionList> {
   const fetchImpl = options.fetch ?? fetch;
   const entries: Suppression[] = [];
+  let truncated = false;
   const account = encodeURIComponent(value(env, 'CLOUDFLARE_ACCOUNT_ID'));
   for (const reason of ['hard_bounce', 'soft_bounce', 'complaint'] as const) {
     let cursor: string | undefined;
+    let read = 0;
     for (;;) {
       const url = new URL(
         `https://api.cloudflare.com/client/v4/accounts/${account}/email/sending/suppressions`
@@ -151,13 +162,17 @@ async function cloudflareList(env: Env, options: Options): Promise<SuppressionLi
       for (const row of page.result ?? []) {
         if (row.reason === reason) entries.push({ at: row.created_at, reason });
       }
-      if (entries.length >= MAX_ENTRIES) return { entries, truncated: true, softBounces: true };
+      read += page.result?.length ?? 0;
       const next = page.result_info?.next_cursor;
       if (next === null || next === undefined || next === '') break;
+      if (read >= MAX_ENTRIES) {
+        truncated = true;
+        break;
+      }
       cursor = next;
     }
   }
-  return { entries, truncated: false, softBounces: true };
+  return { entries, truncated, softBounces: true };
 }
 
 async function sesList(env: Env, options: Options): Promise<SuppressionList> {
@@ -170,35 +185,46 @@ async function sesList(env: Env, options: Options): Promise<SuppressionList> {
     ...(sessionToken === '' ? {} : { sessionToken }),
   };
   const entries: Suppression[] = [];
-  let token: string | undefined;
-  for (;;) {
-    const url = new URL(`https://email.${region}.amazonaws.com/v2/email/suppression/addresses`);
-    url.searchParams.set('PageSize', '1000');
-    if (token !== undefined) url.searchParams.set('NextToken', token);
-    const headers = await signRequest({
-      method: 'GET',
-      url: url.toString(),
-      credentials,
-      region,
-      service: 'ses',
-    });
-    const page = (await readJson(await fetchImpl(url, { headers }), 'SES')) as {
-      SuppressedDestinationSummaries?: { LastUpdateTime: number | string; Reason: string }[];
-      NextToken?: string;
-    };
-    for (const row of page.SuppressedDestinationSummaries ?? []) {
-      const at =
-        typeof row.LastUpdateTime === 'number'
-          ? new Date(row.LastUpdateTime * 1000).toISOString()
-          : row.LastUpdateTime;
-      // SES suppresses hard bounces only
-      entries.push({ at, reason: row.Reason === 'COMPLAINT' ? 'complaint' : 'hard_bounce' });
+  let truncated = false;
+  // One reason at a time, so a long list of bounces cannot leave complaints unread
+  for (const reason of ['BOUNCE', 'COMPLAINT'] as const) {
+    let token: string | undefined;
+    let read = 0;
+    for (;;) {
+      const url = new URL(`https://email.${region}.amazonaws.com/v2/email/suppression/addresses`);
+      url.searchParams.set('PageSize', '1000');
+      url.searchParams.set('Reason', reason);
+      if (token !== undefined) url.searchParams.set('NextToken', token);
+      const headers = await signRequest({
+        method: 'GET',
+        url: url.toString(),
+        credentials,
+        region,
+        service: 'ses',
+      });
+      const page = (await readJson(await fetchImpl(url, { headers }), 'SES')) as {
+        SuppressedDestinationSummaries?: { LastUpdateTime: number | string; Reason: string }[];
+        NextToken?: string;
+      };
+      const rows = page.SuppressedDestinationSummaries ?? [];
+      for (const row of rows) {
+        const at =
+          typeof row.LastUpdateTime === 'number'
+            ? new Date(row.LastUpdateTime * 1000).toISOString()
+            : row.LastUpdateTime;
+        // SES suppresses hard bounces only
+        entries.push({ at, reason: row.Reason === 'COMPLAINT' ? 'complaint' : 'hard_bounce' });
+      }
+      read += rows.length;
+      if (page.NextToken === undefined || page.NextToken === '') break;
+      if (read >= MAX_ENTRIES) {
+        truncated = true;
+        break;
+      }
+      token = page.NextToken;
     }
-    if (entries.length >= MAX_ENTRIES) return { entries, truncated: true, softBounces: false };
-    if (page.NextToken === undefined || page.NextToken === '') break;
-    token = page.NextToken;
   }
-  return { entries, truncated: false, softBounces: false };
+  return { entries, truncated, softBounces: false };
 }
 
 export function readSuppressions(
