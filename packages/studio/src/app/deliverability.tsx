@@ -429,13 +429,7 @@ function DetailsPopover({
   );
 }
 
-const BAR: Record<Standing, string> = {
-  good: 'bg-emerald-500',
-  watch: 'bg-amber-500',
-  risk: 'bg-red-500',
-};
-
-/** One rate against the limit a provider holds it to: the bar is full at the limit. */
+/** One rate, and the limit a provider holds it to. */
 function Held({
   label,
   hint,
@@ -450,27 +444,17 @@ function Held({
   const { t } = useTranslation();
   const level = levelOf(value, mark);
   return (
-    <div className="text-xs">
-      <div className="flex items-baseline justify-between gap-3">
-        <dt className="min-w-0">
-          <span className="font-medium">{label}</span>{' '}
-          <span className="text-secondary">{hint}</span>
-        </dt>
-        <dd className="flex shrink-0 items-baseline gap-2">
-          <span className="font-medium tabular-nums">{value === null ? '—' : fine(value)}</span>
-          {level !== null && (
-            <Badge tone={TONE[level]}>{t(`home.deliverability.standing.${level}`)}</Badge>
-          )}
-        </dd>
-      </div>
-      <div aria-hidden className="mt-2 h-1 overflow-hidden rounded-full bg-selected">
-        {value !== null && level !== null && (
-          <div
-            className={cn('h-full rounded-full', BAR[level])}
-            style={{ width: `${Math.min(value / mark.risk, 1) * 100}%` }}
-          />
+    <div className="flex items-center justify-between gap-3 text-xs">
+      <dt className="min-w-0">
+        <span className="font-medium">{label}</span>
+        <span className="mt-0.5 block text-secondary">{hint}</span>
+      </dt>
+      <dd className="flex shrink-0 items-center gap-2">
+        <span className="font-medium tabular-nums">{value === null ? '—' : fine(value)}</span>
+        {level !== null && (
+          <Badge tone={TONE[level]}>{t(`home.deliverability.standing.${level}`)}</Badge>
         )}
-      </div>
+      </dd>
     </div>
   );
 }
@@ -532,7 +516,7 @@ export function DeliverabilityStatus({
                 : t('home.deliverability.nothingSent')}
             </p>
           ) : (
-            <dl className="mt-3 space-y-4">
+            <dl className="mt-3 space-y-3">
               <Held
                 label={t('home.deliverability.hardBounces')}
                 hint={t('home.deliverability.bounceLimit', {
