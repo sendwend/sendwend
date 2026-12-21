@@ -1,5 +1,14 @@
 import { createRoute, useNavigate } from '@tanstack/react-router';
-import { LayoutGrid, LayoutTemplate, List, type LucideIcon } from 'lucide-react';
+import {
+  BellRing,
+  Inbox,
+  LayoutGrid,
+  LayoutTemplate,
+  List,
+  type LucideIcon,
+  Mails,
+  Receipt,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TEMPLATE_ICON } from '../../components/channel-icon';
@@ -32,6 +41,23 @@ import { Route as rootRoute } from './__root';
 
 /** The type filter's value for "every type"; channels never start with a colon. */
 const ALL_TYPES = ':all';
+/**
+ * The email kind filter, shown once the type is email: every email, the transactional ones,
+ * the ones under any subscription topic, or one topic (its id after `topic:`).
+ */
+const ALL_KINDS = ':all';
+const TRANSACTIONAL = ':transactional';
+const SUBSCRIPTION = ':subscription';
+const TOPIC_PREFIX = 'topic:';
+
+function kindMatches(kind: string, topic: string | null | undefined): boolean {
+  if (kind === ALL_KINDS) return true;
+  /* An email with no content registered has no topic to go by: only "all" lists it. */
+  if (topic === undefined) return false;
+  if (kind === TRANSACTIONAL) return topic === null;
+  if (kind === SUBSCRIPTION) return topic !== null;
+  return topic === kind.slice(TOPIC_PREFIX.length);
+}
 /** The list by default: more templates at a glance. The grid shows what each one sends. */
 const VIEWS = ['list', 'grid'] as const;
 type View = (typeof VIEWS)[number];
@@ -48,6 +74,7 @@ function EmailsIndex() {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [type, setType] = useState(ALL_TYPES);
+  const [kind, setKind] = useState(ALL_KINDS);
   const { resolved } = useTheme();
   const [view, setView] = useState(storedView);
 
@@ -66,11 +93,45 @@ function EmailsIndex() {
     ];
   }, [items, t]);
 
+  /*
+   * The kinds of email this project has: transactional, any topic, then each topic in name
+   * order. Each topic gets its own entry only when there are two or more of them; with one,
+   * "Subscription" already is it.
+   */
+  const kindOptions = useMemo(() => {
+    const topics = new Set<string>();
+    let transactional = false;
+    for (const item of items) {
+      if (item.type !== 'email' || item.topic === undefined) continue;
+      if (item.topic === null) transactional = true;
+      else topics.add(item.topic);
+    }
+    return [
+      { value: ALL_KINDS, label: t('emails.kinds.all'), icon: Mails },
+      ...(transactional
+        ? [{ value: TRANSACTIONAL, label: t('emails.kinds.transactional'), icon: Receipt }]
+        : []),
+      ...(topics.size > 0
+        ? [{ value: SUBSCRIPTION, label: t('emails.kinds.subscription'), icon: Inbox }]
+        : []),
+      ...(topics.size > 1
+        ? [...topics].sort().map((topic) => ({
+            value: `${TOPIC_PREFIX}${topic}`,
+            label: t('emails.kinds.topic', { topic }),
+            icon: BellRing,
+          }))
+        : []),
+    ];
+  }, [items, t]);
+  const emailKind = type === 'email' ? kind : ALL_KINDS;
+
   /* The type, then the search over everything a template is known by: key, name, description. */
   const matches = useSearch(config.stats, 'templates', query);
   const filtered = items.filter(
     (item) =>
-      (type === ALL_TYPES || item.type === type) && matches(item.key, item.name, item.description)
+      (type === ALL_TYPES || item.type === type) &&
+      kindMatches(emailKind, item.topic) &&
+      matches(item.key, item.name, item.description)
   );
 
   const open = (key: string, channel: string) =>
@@ -113,8 +174,24 @@ function EmailsIndex() {
           aria-label={t('emails.typeFilter')}
           options={typeOptions}
           value={type}
-          onChange={setType}
+          onChange={(next) => {
+            setType(next);
+            setKind(ALL_KINDS);
+          }}
         />
+        {/*
+         * Only email says whether it is transactional; the filter goes with the type, and
+         * only when the emails are of more than one kind (all, plus at least two others).
+         */}
+        {type === 'email' && kindOptions.length > 2 && (
+          <Select
+            className="sm:w-56"
+            aria-label={t('emails.kinds.label')}
+            options={kindOptions}
+            value={kind}
+            onChange={setKind}
+          />
+        )}
         <IconSwitch
           size="md"
           className="max-sm:self-end"
@@ -144,6 +221,7 @@ function EmailsIndex() {
             onClear={() => {
               setQuery('');
               setType(ALL_TYPES);
+              setKind(ALL_KINDS);
             }}
           />
         ) : view === 'grid' ? (

@@ -48,6 +48,11 @@ export interface TemplateItem {
   found?: TemplateEntry;
   name?: string;
   description?: string;
+  /**
+   * A registered email's subscription topic, null when it is transactional. Undefined for
+   * every other channel and for an email with no content registered.
+   */
+  topic?: string | null;
 }
 
 /** Every template the workflows reference, type by type and by key within one. */
@@ -65,6 +70,7 @@ export function templateItems(config: ResolvedStudioConfig): TemplateItem[] {
     item.found = found;
     item.name = found.entry.title;
     if (found.entry.description !== undefined) item.description = found.entry.description;
+    if (found.channel === 'email') item.topic = found.entry.topic;
     return item;
   });
   return TEMPLATE_TYPES.flatMap((type) => items.filter((item) => item.type === type));
