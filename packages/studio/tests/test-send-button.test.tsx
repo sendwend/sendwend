@@ -103,35 +103,6 @@ describe('TestSendButton', () => {
   });
 });
 
-describe('a Slack or Discord template', () => {
-  const button = <TestSendButton channel="slack" templateKey="churn" props={{ plan: 'free' }} />;
-
-  test("goes to the template's own webhook, named by its variable, and says who sees it", async () => {
-    status = { ready: true, variables: ['WEBHOOK_SLACK_CS'] };
-    const user = openOn(button);
-    await user.click(toggle());
-    expect(await screen.findByText('WEBHOOK_SLACK_CS')).toBeDefined();
-    expect(screen.getByText(/everyone in that channel sees it/)).toBeDefined();
-    await user.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(posts).toEqual([{ key: 'churn', props: { plan: 'free' } }]));
-  });
-
-  test('without one, waits for a webhook, which is not stored', async () => {
-    status = { ready: false, variables: ['WEBHOOK_SLACK_CS'] };
-    const user = openOn(button);
-    await user.click(toggle());
-    await screen.findByText('This template’s webhook is not set');
-    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true);
-    const webhook = 'https://hooks.slack.com/services/T/B/x';
-    await user.type(screen.getByLabelText('Slack webhook'), webhook);
-    await user.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(posts).toMatchObject([{ webhook }]));
-    answer(json({ target: 'given' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(localStorage).toHaveLength(0);
-  });
-});
-
 describe('a push template', () => {
   const push = { title: 'Hi', body: 'Start a doc' };
   const shown = vi.fn<(title: string) => Promise<void>>(() => Promise.resolve());

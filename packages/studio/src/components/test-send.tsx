@@ -30,7 +30,7 @@ import {
   showLocally,
   subscribe,
 } from '../app/test-push';
-import type { Props, TemplateChannel } from '../utils/template-content';
+import type { Props } from '../utils/template-content';
 import { Button } from './button';
 import { superellipse } from './corner-shape';
 import { Input } from './input';
@@ -78,7 +78,7 @@ function ProviderVariables() {
 }
 
 export interface TestSendButtonProps {
-  channel: TemplateChannel;
+  channel: 'email' | 'push';
   /** The template's key, as the templates page has it. */
   templateKey: string;
   /** The props the preview shows: the editor's, or absent for the template's own `preview`. */
@@ -90,7 +90,7 @@ export interface TestSendButtonProps {
 }
 
 /**
- * "Send test" at the top right of a template, the way react-email's preview has it: a popover that
+ * "Send test" at the top right of an email or push template, the way react-email's preview has it: a popover that
  * says where the copy goes and sends the preview's current props there. The dev server renders the
  * template itself and sends it as the project would; the page never sees a credential.
  */
@@ -100,9 +100,6 @@ export function TestSendButton({ channel, ...props }: TestSendButtonProps) {
       return <EmailTest {...props} />;
     case 'push':
       return <PushTest {...props} />;
-    case 'slack':
-    case 'discord':
-      return <WebhookTest channel={channel} {...props} />;
   }
 }
 
@@ -400,107 +397,6 @@ function EmailTest({ templateKey, props, blocked = false }: TestProps) {
         <p className="text-xs text-muted">
           {t('emails.testSend.via', { provider: PROVIDER_NAME[provider] })}
         </p>
-      )}
-    </TestSendPopover>
-  );
-}
-
-/* ---------------------------- Slack and Discord ---------------------------- */
-
-const SERVICE = {
-  slack: { name: 'Slack', example: 'https://hooks.slack.com/services/…' },
-  discord: { name: 'Discord', example: 'https://discord.com/api/webhooks/…' },
-} as const;
-
-function WebhookTest({
-  channel,
-  templateKey,
-  props,
-  blocked = false,
-}: TestProps & { channel: 'slack' | 'discord' }) {
-  const { t } = useTranslation();
-  const service = SERVICE[channel];
-  /* A webhook is a secret: held while the page is open, never stored. */
-  const [webhook, setWebhook] = useState('');
-  const webhookId = useId();
-  const given = webhook.trim();
-  const statusKey = ['test-send-status', channel, templateKey];
-  const [open, setOpen] = useState(false);
-  const status = useQuery({
-    queryKey: statusKey,
-    queryFn: () =>
-      studioGet<{ ready: boolean; variables: string[] }>('/__studio/test-send', {
-        channel,
-        key: templateKey,
-      }),
-    enabled: open,
-    staleTime: 0,
-    retry: false,
-  });
-  const mutation = useTestSend({
-    open,
-    setOpen,
-    stale: [statusKey],
-    send: () => {
-      const body = {
-        key: templateKey,
-        ...(given === '' ? {} : { webhook: given }),
-        ...(props === undefined ? {} : { props }),
-      };
-      return channel === 'slack'
-        ? studioPost<unknown>('/__studio/test-send/slack', body)
-        : studioPost<unknown>('/__studio/test-send/discord', body);
-    },
-    onSent: () => toast.success(t('emails.testSend.posted', { service: service.name })),
-  });
-  const own = status.data;
-
-  return (
-    <TestSendPopover
-      title={t('emails.testSend.postTitle', { service: service.name })}
-      open={open}
-      setOpen={setOpen}
-      mutation={mutation}
-      ready={given !== '' || own?.ready === true}
-      blocked={blocked}
-    >
-      <Field
-        id={webhookId}
-        label={t(own?.ready === true ? 'emails.testSend.otherWebhook' : 'emails.testSend.webhook', {
-          service: service.name,
-        })}
-      >
-        <Input
-          id={webhookId}
-          size="sm"
-          type="url"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={service.example}
-          value={webhook}
-          onChange={(event) => setWebhook(event.target.value)}
-        />
-      </Field>
-      {own === undefined ? (
-        <Loading error={status.error} />
-      ) : (
-        <Note
-          title={t(
-            given !== ''
-              ? 'emails.testSend.toGiven'
-              : own.ready
-                ? 'emails.testSend.toOwn'
-                : 'emails.testSend.noWebhook'
-          )}
-        >
-          {given === '' && own.variables.length > 0 && <Names names={own.variables} />}
-          <p className="mt-1">
-            {given !== '' || own.ready
-              ? t('emails.testSend.everyoneSees')
-              : t('emails.testSend.noWebhookHint')}
-          </p>
-          {given !== '' && <p className="mt-1">{t('emails.testSend.notStored')}</p>}
-        </Note>
       )}
     </TestSendPopover>
   );
