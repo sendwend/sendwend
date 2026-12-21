@@ -531,8 +531,9 @@ or from the terminal: `sendwend broadcast preview product_update`, then
   (`audience_changed`) when it differs from `confirm` by more than a tenth, so a filter that
   went wrong between the preview and the launch cannot reach far more people than agreed to.
   The count is everyone the filter holds for, before opt-outs. It is refused too
-  (`broadcast_changed`) when the workflow live in the database is not the one counted: a deploy
-  came between, or this instance still serves an older bundle during a rollout.
+  (`broadcast_changed`) when the workflow live in the database, or a segment its filter reads,
+  is not the one counted: a deploy came between, or this instance still serves an older
+  bundle during a rollout.
 - **From its time it runs as a date trigger does**: the sweep starts a journey for each user
   the filter holds for then, a page at a time, and the entry ledger starts each person once per
   launch. A deploy while a launch is scheduled or sending keeps it. A run the workflow had

@@ -1,5 +1,6 @@
+import { collectConditionRefs } from '../dsl/bundle';
 import type { BundleIR, ConditionIR, WorkflowIR } from '../ir';
-import type { BroadcastRun, JourneyStore } from '../store/index';
+import type { BroadcastRevision, BroadcastRun, JourneyStore } from '../store/index';
 
 /**
  * Broadcasts (`trigger.broadcast`) by API: preview the audience, launch it now or later,
@@ -58,16 +59,31 @@ export function describeRun(run: BroadcastRun, now: number): Record<string, unkn
 }
 
 /** The deployed, running workflow `id`, if it is a broadcast. */
-function broadcastOf(
-  bundle: BundleIR | undefined,
-  id: string
-): (WorkflowIR & { trigger: { type: 'broadcast'; filter?: ConditionIR | undefined } }) | undefined {
+function broadcastOf(bundle: BundleIR | undefined, id: string): BroadcastWorkflow | undefined {
   const workflow = bundle?.workflows.find((w) => w.id === id);
   if (workflow === undefined || workflow.status !== undefined) return undefined;
   if (workflow.trigger.type !== 'broadcast') return undefined;
-  return workflow as WorkflowIR & {
-    trigger: { type: 'broadcast'; filter?: ConditionIR | undefined };
-  };
+  return workflow as BroadcastWorkflow;
+}
+
+type BroadcastWorkflow = WorkflowIR & {
+  trigger: { type: 'broadcast'; filter?: ConditionIR | undefined };
+};
+
+/** The workflow and every segment its filter reads, directly or through another segment. */
+function revisionOf(bundle: BundleIR, workflow: BroadcastWorkflow): BroadcastRevision {
+  const byId = new Map(bundle.segments.map((segment) => [segment.id, segment]));
+  const pending = new Set<string>();
+  if (workflow.trigger.filter !== undefined) collectConditionRefs(workflow.trigger.filter, pending);
+  const segments: Record<string, string> = {};
+  for (const id of pending) {
+    const segment = byId.get(id);
+    if (segment === undefined || id in segments) continue;
+    segments[id] = segment.contentHash;
+    // A Set visits what is added while it is iterated
+    collectConditionRefs(segment.condition, pending);
+  }
+  return { hash: workflow.contentHash, segments };
 }
 
 /** Everyone the broadcast's filter may enter now, counted page by page as the sweep reads them. */
@@ -149,7 +165,7 @@ export async function launchBroadcast(
     return refuse(400, 'invalid_request', 'at may be at most 90 days ahead');
   }
   const workflow = broadcastOf(bundle, id);
-  if (workflow === undefined) return notFound(id);
+  if (bundle === undefined || workflow === undefined) return notFound(id);
   const audience = await countAudience(store, workflow.trigger.filter, now);
   if (Math.abs(audience - confirm) > Math.ceil(confirm * AUDIENCE_TOLERANCE)) {
     return refuse(
@@ -159,7 +175,7 @@ export async function launchBroadcast(
       { audience }
     );
   }
-  const outcome = await launch(id, workflow.contentHash, at);
+  const outcome = await launch(id, revisionOf(bundle, workflow), at);
   if (outcome === 'not_deployed') return notFound(id);
   if (outcome === 'changed') {
     return refuse(

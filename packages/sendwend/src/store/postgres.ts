@@ -11,6 +11,7 @@ import { type BundleIR, ConditionIR, ReentryIR, WorkflowIR } from '../ir';
 import { type ErasureState, SubjectMergedError, UserErasedError } from './erasure';
 import type {
   AdmittedEntry,
+  BroadcastRevision,
   BroadcastRun,
   BundleVersion,
   DateCandidate,
@@ -1224,7 +1225,7 @@ export class PostgresJourneyStore implements JourneyStore {
 
   launchBroadcast(
     workflow: string,
-    hash: string,
+    revision: BroadcastRevision,
     at: number
   ): Promise<'launched' | 'running' | 'not_deployed' | 'changed'> {
     return this.sql.transaction(async (tx) => {
@@ -1237,8 +1238,22 @@ export class PostgresJourneyStore implements JourneyStore {
       );
       const route = routes.at(0);
       if (route === undefined) return 'not_deployed';
-      // The audience was counted with this workflow's filter: the live route must be the same one
-      if (route.hash !== hash) return 'changed';
+      // The audience was counted with this workflow's filter and these segments: the live route
+      // and segments must be the same ones (a deploy changes both while holding this row's lock)
+      if (route.hash !== revision.hash) return 'changed';
+      const ids = Object.keys(revision.segments);
+      if (ids.length > 0) {
+        const live = await tx.query<{ id: string; hash: string }>(
+          `SELECT id, hash FROM ${this.t.segment} WHERE id = ANY($1::text[])`,
+          [ids]
+        );
+        if (
+          live.length !== ids.length ||
+          live.some((segment) => revision.segments[segment.id] !== segment.hash)
+        ) {
+          return 'changed';
+        }
+      }
       const running = await tx.query(
         `SELECT 1 AS x FROM ${this.t.dateRun} WHERE workflow = $1 AND finished_at IS NULL`,
         [workflow]

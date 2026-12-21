@@ -223,6 +223,19 @@ describe('a broadcast', () => {
     expect((await call('GET', '/broadcasts/monthly_update')).body.runs).toEqual([]);
   });
 
+  test('a launch is refused when a segment its filter reads was deployed again', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    // The same workflow, its segment broadened: the workflow's hash alone does not change
+    const everyone = segment({ id: 'purchaser', condition: performed(e.sign_up) });
+    await deployBundle(env, compileBundle({ workflows: [update()], segments: [everyone] }), store);
+    const refused = await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
+    expect(refused).toMatchObject({ status: 409, body: { code: 'broadcast_changed' } });
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual([]);
+  });
+
   test("a date trigger's run left unfinished is not taken as a launch", async () => {
     clock('2026-12-01 00:00:00');
     const { env } = makeEnv({ ENVIRONMENT: 'development' });

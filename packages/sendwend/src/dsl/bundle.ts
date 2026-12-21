@@ -166,7 +166,7 @@ export function referencedSegments(workflow: WorkflowIR): Set<string> {
   return refs;
 }
 
-function collectConditionRefs(condition: ConditionIR, into: Set<string>): void {
+export function collectConditionRefs(condition: ConditionIR, into: Set<string>): void {
   switch (condition.type) {
     case 'and':
     case 'or':

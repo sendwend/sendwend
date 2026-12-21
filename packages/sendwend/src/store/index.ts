@@ -492,6 +492,14 @@ export interface JourneyReporting {
  * One launch of a broadcast (`trigger.broadcast`): its time and how far its fan-out got. A launch
  * is a date trigger's run, kept in the same table; its time names it.
  */
+/** What a broadcast's audience is counted with: its workflow, and the segments its filter reads. */
+export interface BroadcastRevision {
+  /** The workflow's content hash. */
+  hash: string;
+  /** Segment id → content hash, for every segment the filter reads, directly or not. */
+  segments: Record<string, string>;
+}
+
 export interface BroadcastRun {
   /** When it starts (or started), epoch milliseconds. */
   at: number;
@@ -778,16 +786,17 @@ export interface JourneyStore {
   ): Promise<void>;
   /**
    * Launch a deployed broadcast at `at`: its run is written and its route points at it, so the
-   * sweep fans it out from then on, as a date trigger's. `hash` is the content hash of the
-   * workflow whose audience was confirmed: `changed` when the live route is another (a deploy
-   * moved on since, or this process still serves an older bundle). `running` while another
+   * sweep fans it out from then on, as a date trigger's. `revision` is what the confirmed
+   * audience was counted with: the workflow's content hash and that of every segment its filter
+   * reads, those segments are built on included. `changed` when the live route or one of those
+   * segments is another (a deploy moved on since, or this process still serves an older bundle). `running` while another
    * launch of it is not over (one runs at a time), `not_deployed` when it has no route (not
    * deployed, or stopped). Optional, with `broadcastRuns` and `cancelBroadcast`: a store without them serves
    * no broadcasts.
    */
   launchBroadcast?(
     workflow: string,
-    hash: string,
+    revision: BroadcastRevision,
     at: number
   ): Promise<'launched' | 'running' | 'not_deployed' | 'changed'>;
   /** A broadcast's launches, latest first. */
