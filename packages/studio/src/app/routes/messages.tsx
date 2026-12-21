@@ -46,10 +46,10 @@ const PLATFORM_OF: Record<string, PushPlatform | undefined> = {
 
 /* One accent for everything that reached the person; gray where it did not, red where it failed. */
 const STATUS_TONE: Record<MessageLogStatus, BadgeTone> = {
-  clicked: 'accent',
-  human_opened: 'accent',
-  machine_opened: 'accent',
-  delivered: 'accent',
+  clicked: 'accentSoft',
+  human_opened: 'accentSoft',
+  machine_opened: 'accentSoft',
+  delivered: 'accentSoft',
   sent: 'gray',
   undelivered: 'red',
   skipped: 'gray',
