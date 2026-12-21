@@ -1,5 +1,12 @@
 # @sendwend/studio
 
+## 3.11.3
+
+### Patch Changes
+
+- Updated dependencies [0503509]
+  - sendwend@16.7.0
+
 ## 3.11.2
 
 ### Patch Changes
