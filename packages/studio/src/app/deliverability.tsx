@@ -4,16 +4,27 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EmailTemplate } from 'sendwend';
 import { Badge, type BadgeTone } from '../components/badge';
-import type { DeliverabilityTotals, DomainAuth, DomainCheck, StatsSource } from '../config';
+import type {
+  DeliverabilityReport,
+  DeliverabilityTotals,
+  DomainAuth,
+  DomainCheck,
+  StatsSource,
+} from '../config';
 import { cn } from '../utils/cn';
 import { studioGet } from './studio';
 import { Trends } from './trends';
 
-/** Null: nothing sent (or delivered) to measure against, which is not a zero rate. */
-const share = (part: number, whole: number) => (whole > 0 ? part / whole : null);
+/**
+ * Null: nothing sent (or delivered) to measure against, or no count reported, neither of which is
+ * a zero rate.
+ */
+const share = (part: number | null, whole: number) =>
+  part === null || whole === 0 ? null : part / whole;
 
+/** Hard and soft together; soft alone may go unreported (only Cloudflare lists them). */
 const bounceRate = (row: DeliverabilityTotals) =>
-  share(row.bouncedHard + row.bouncedSoft, row.sent);
+  share(row.bouncedHard === null ? null : row.bouncedHard + (row.bouncedSoft ?? 0), row.sent);
 const hardBounceRate = (row: DeliverabilityTotals) => share(row.bouncedHard, row.sent);
 const softBounceRate = (row: DeliverabilityTotals) => share(row.bouncedSoft, row.sent);
 const complaintRate = (row: DeliverabilityTotals) => share(row.complained, row.delivered);
@@ -113,6 +124,48 @@ function Alerts({ alerts }: { alerts: Alert[] }) {
   );
 }
 
+const PROVIDER_NAME: Record<NonNullable<DeliverabilityReport['feedback']>['provider'], string> = {
+  resend: 'Resend',
+  cloudflare: 'Cloudflare Email Service',
+  ses: 'Amazon SES',
+};
+
+/**
+ * Where the bounces and complaints came from, or why there are none: no provider configured, or
+ * a key that may send but not read the suppression list. A hint, not an error: the rest of the
+ * section stands.
+ */
+function FeedbackNote({ report }: { report: DeliverabilityReport }) {
+  const { t } = useTranslation();
+  const { feedback } = report;
+  const unknown = report.totals.bouncedHard === null || report.totals.complained === null;
+  if (feedback === undefined && !unknown) return null;
+  const text =
+    feedback === undefined
+      ? t('home.deliverability.feedback.none')
+      : feedback.status === 'ok'
+        ? t(
+            feedback.truncated === true
+              ? 'home.deliverability.feedback.truncated'
+              : 'home.deliverability.feedback.ok',
+            { provider: PROVIDER_NAME[feedback.provider] }
+          )
+        : t(`home.deliverability.feedback.${feedback.status}.${feedback.provider}`);
+  return (
+    <p
+      className={cn(
+        'mt-2 px-1 text-xs',
+        feedback?.status === 'forbidden' || feedback?.status === 'failed'
+          ? 'text-amber-700 dark:text-amber-300'
+          : 'text-secondary'
+      )}
+      title={feedback?.message}
+    >
+      {text}
+    </p>
+  );
+}
+
 /**
  * Home's Deliverability section: whether the mail lands. What needs acting on first (a rate past
  * a provider's limit, a domain missing a record), then the standing against those limits, the
@@ -192,7 +245,13 @@ export function Deliverability({
       <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl bg-card px-4 py-2.5 ring-1 ring-edge">
         <span className="text-sm font-medium">{t('home.deliverability.reputation')}</span>
         {verdict === null ? (
-          <span className="text-sm text-secondary">{totals === undefined ? '—' : none}</span>
+          <span className="text-sm text-secondary">
+            {totals === undefined
+              ? '—'
+              : totals.sent > 0
+                ? t('home.deliverability.notReported')
+                : none}
+          </span>
         ) : (
           <>
             <Badge tone={TONE[verdict]}>{t(`home.deliverability.standing.${verdict}`)}</Badge>
@@ -293,18 +352,22 @@ export function Deliverability({
 
   return (
     <section>
-      <Trends<DeliverabilityTotals>
+      <Trends<DeliverabilityTotals, DeliverabilityReport>
         title={t('home.deliverability.title')}
         subtitle={t('home.deliverability.subtitle')}
         queryKey={['deliverability']}
         source={source}
         columns={4}
-        summary={(totals) => (
+        summary={(report) => (
           <>
             <Alerts
-              alerts={sorted([...(totals === undefined ? [] : rateAlerts(totals)), ...dnsAlerts])}
+              alerts={sorted([
+                ...(report === undefined ? [] : rateAlerts(report.totals)),
+                ...dnsAlerts,
+              ])}
             />
-            {reputation(totals)}
+            {reputation(report?.totals)}
+            {report !== undefined && <FeedbackNote report={report} />}
           </>
         )}
         cards={[
@@ -313,7 +376,7 @@ export function Deliverability({
             read: bounceRate,
             format: fine,
             lowerIsBetter: true,
-            none,
+            none: t('home.deliverability.notReported'),
             lines: [
               { label: t('home.deliverability.bounced'), read: bounceRate },
               { label: t('home.deliverability.hard'), read: hardBounceRate },
@@ -325,7 +388,7 @@ export function Deliverability({
             read: complaintRate,
             format: fine,
             lowerIsBetter: true,
-            none,
+            none: t('home.deliverability.notReported'),
           },
           {
             label: t('home.deliverability.unsubscribeRate'),

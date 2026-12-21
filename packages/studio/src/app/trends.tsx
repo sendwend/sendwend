@@ -36,22 +36,23 @@ export interface TrendCard<T> {
   floating?: boolean;
 }
 
-interface Props<T> {
+/** What a source answers: the range's totals and its days. */
+type Report<T> = { totals: T; days: (T & { date: string })[] };
+
+interface Props<T, R extends Report<T>> {
   title: string;
   subtitle?: string;
   /** Identifies the source in the cache; the range is added to it. */
   queryKey: readonly string[];
-  source: (
-    range: Pick<StatsRange, 'from' | 'to'>
-  ) => MaybePromise<{ totals: T; days: (T & { date: string })[] }>;
+  source: (range: Pick<StatsRange, 'from' | 'to'>) => MaybePromise<R>;
   cards: readonly TrendCard<T>[];
   /** The grid's columns from `xl`. */
   columns?: 3 | 4;
   /**
-   * A line between the heading and the cards, from the range's totals: undefined while they load,
+   * A line between the heading and the cards, from the range's answer: undefined while it loads,
    * so the line can hold its place.
    */
-  summary?: (totals: T | undefined) => ReactNode;
+  summary?: (report: R | undefined) => ReactNode;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -60,7 +61,7 @@ type MaybePromise<T> = T | Promise<T>;
  * A section of chart cards over 7, 30 or 90 days. Each headline covers the whole range and is
  * compared with the range of the same length before it.
  */
-export function Trends<T extends object>({
+export function Trends<T extends object, R extends Report<T> = Report<T>>({
   title,
   subtitle,
   queryKey,
@@ -68,7 +69,7 @@ export function Trends<T extends object>({
   cards,
   columns = 3,
   summary,
-}: Props<T>) {
+}: Props<T, R>) {
   const { t, i18n } = useTranslation();
   const tabsId = useId();
   const [days, setDays] = useState<Range>(DEFAULT_RANGE);
@@ -152,7 +153,7 @@ export function Trends<T extends object>({
       </div>
 
       {summary !== undefined && (status === 'ready' || status === 'pending') && (
-        <div className="mb-3">{summary(report?.totals)}</div>
+        <div className="mb-3">{summary(report)}</div>
       )}
 
       {/* While the range loads, the cards stand empty (a dash, no line) in the space they will

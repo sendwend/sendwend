@@ -223,6 +223,23 @@ It is a real message, so everyone in the channel sees it.
   compiled IR, and per-workflow metrics beside it. Message cards link straight
   to their template, and the inspector shows a node's parameters and the line
   that built it.
+- **Home** (`/`) — totals across every workflow, the engine's performance, and
+  **Deliverability**: bounce, spam complaint and unsubscribe rates, the
+  suppression list, a sender standing against the providers' published limits
+  (SES reviews an account from 5% hard bounces; Gmail's complaint limit is
+  0.3%), and the SPF, DKIM and DMARC records of every domain the email
+  templates send from. Alerts sit above the cards when a rate passes its mark
+  or a record is missing. The DNS is looked up by the dev server; it needs no
+  stats source. Sendwend never hears bounces or complaints, so with
+  `postgresStats` the studio reads them from the provider's suppression list,
+  with the key the test send uses (`RESEND_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` +
+  `CLOUDFLARE_API_TOKEN`, or the AWS variables; `SENDWEND_FEEDBACK_PROVIDER`
+  picks one, `off` turns it off). The key has to be allowed to read the list:
+  a Resend key with full access, a Cloudflare token with Email Sending Read or
+  Write, AWS credentials with `ses:ListSuppressedDestinations`. One that is
+  not gets a hint saying what to change. The list is the provider account's,
+  so mail sent without Sendwend counts too, and each address is counted on the
+  day it was added.
 - **Templates** (`/templates`, `/templates/$key`) — every email and push
   template your workflows reference, derived from IR and found by id; an
   email and a push sharing an id stay two templates. Each renders

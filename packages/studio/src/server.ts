@@ -14,7 +14,7 @@ import {
 } from 'vite';
 import svgr from 'vite-plugin-svgr';
 import { readCloudflareConfig } from './cloudflare-config';
-import type { DomainAuth } from './config';
+import type { DeliverabilityReport, DomainAuth } from './config';
 import { checkDomain, isDomain } from './server/domain-auth';
 import {
   STATS_METHODS,
@@ -23,7 +23,8 @@ import {
   ssrModulesOf,
   virtualModule,
 } from './server/project';
-import { testSendPlugin } from './server/test-send';
+import { addFeedback } from './server/provider-feedback';
+import { readProjectEnv, testSendPlugin } from './server/test-send';
 
 /**
  * The studio dev server.
@@ -254,7 +255,9 @@ export async function resolveBuiltinStats(
 export function projectPlugin(
   configPath: string,
   statsPath: string | undefined,
-  builtinStats?: BuiltinStatsOptions
+  builtinStats?: BuiltinStatsOptions,
+  /** Where the provider keys are read for bounces and complaints, as the test send reads them. */
+  envDirs: readonly string[] = [dirname(configPath)]
 ): Plugin {
   let server: ViteDevServer | undefined;
   let evaluated = new Set<string>([resolve(configPath)]);
@@ -357,7 +360,15 @@ export function projectPlugin(
               sendJson(404, { error: `stats source defines no '${method}'` });
               return;
             }
-            sendJson(200, (await fn(...args)) ?? null);
+            let answer = (await fn(...args)) ?? null;
+            if (method === 'deliverability' && answer !== null) {
+              answer = await addFeedback(
+                answer as DeliverabilityReport,
+                readProjectEnv(envDirs),
+                builtinStats?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+              );
+            }
+            sendJson(200, answer);
           } catch (error) {
             dev.config.logger.error(`[sendwend] stats ${method} failed: ${String(error)}`);
             sendJson(500, { error: error instanceof Error ? error.message : String(error) });
@@ -761,7 +772,7 @@ export async function startStudio(options: StartOptions = {}): Promise<ViteDevSe
       react(),
       svgr(),
       tailwindcss(),
-      projectPlugin(configPath, statsPath, builtinStats),
+      projectPlugin(configPath, statsPath, builtinStats, [cwd, dirname(configPath)]),
       /* Before the studio API: its catch-all answers 404 for every other /__studio path. */
       testSendPlugin({
         cwd,

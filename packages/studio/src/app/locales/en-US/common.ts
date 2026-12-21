@@ -55,6 +55,25 @@ export default {
       complaintRate: 'Spam complaint rate',
       unsubscribeRate: 'Unsubscribe rate',
       suppressed: 'Suppression list',
+      notReported: 'Not reported by your email provider',
+      feedback: {
+        none: 'Bounces and complaints come from your email provider’s suppression list: set the key you send with (RESEND_API_KEY, CLOUDFLARE_API_TOKEN, or AWS credentials) in .env or .dev.vars.',
+        ok: 'Bounces and complaints from {{provider}}’s suppression list, for the whole account.',
+        truncated:
+          'Bounces and complaints from {{provider}}’s suppression list, for the whole account; the list is long, so only its newest 50,000 entries are counted.',
+        forbidden: {
+          resend:
+            'Your Resend key can only send. To read bounces and complaints, give it Full access (or add a full-access key) in Resend → API Keys.',
+          cloudflare:
+            'Your Cloudflare token cannot read the suppression list. Add the Email Sending Read permission to it.',
+          ses: 'Your AWS credentials cannot read the suppression list. Allow ses:ListSuppressedDestinations for them.',
+        },
+        failed: {
+          resend: 'Resend did not answer, so bounces and complaints are unknown for now.',
+          cloudflare: 'Cloudflare did not answer, so bounces and complaints are unknown for now.',
+          ses: 'SES did not answer, so bounces and complaints are unknown for now.',
+        },
+      },
       domains: 'Sending domains',
       lookingUp: 'Looking up DNS…',
       lookupFailed: 'Could not look up DNS',

@@ -1,0 +1,103 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, render, screen } from '@testing-library/react';
+import type { EmailTemplate } from 'sendwend';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { Deliverability, domainOf, senderDomains, standing } from '../src/app/deliverability';
+import type { DeliverabilityReport, DeliverabilityTotals, DomainAuth } from '../src/config';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const totals = (over: Partial<DeliverabilityTotals> = {}): DeliverabilityTotals => ({
+  sent: 10_000,
+  delivered: 9_900,
+  bouncedHard: 50,
+  bouncedSoft: 10,
+  complained: 2,
+  unsubscribed: 20,
+  suppressed: 400,
+  ...over,
+});
+
+const reportOf = (row: DeliverabilityTotals, extra: Partial<DeliverabilityReport> = {}) => ({
+  totals: row,
+  days: [{ ...row, date: '2026-12-01' }],
+  ...extra,
+});
+
+const auth: DomainAuth = {
+  domain: 'acme.io',
+  spf: { status: 'pass', record: 'v=spf1 include:_spf.resend.com ~all' },
+  dkim: { status: 'pass', selector: 'resend' },
+  dmarc: { status: 'fail', reason: 'missing' },
+  checkedAt: '2026-12-21T09:00:00.000Z',
+};
+
+const emails = {
+  welcome: { from: { email: 'hello@acme.io', name: 'Acme' } },
+} as unknown as Record<string, EmailTemplate>;
+
+function mount(source: (() => DeliverabilityReport) | undefined) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(JSON.stringify(auth), { status: 200 }))
+  );
+  return render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <Deliverability source={source} emails={emails} />
+    </QueryClientProvider>
+  );
+}
+
+describe('standing', () => {
+  test('the worse of hard bounces and complaints decides', () => {
+    expect(standing(totals())).toBe('good');
+    expect(standing(totals({ bouncedHard: 300 }))).toBe('watch');
+    expect(standing(totals({ complained: 40 }))).toBe('risk');
+    expect(standing(totals({ bouncedHard: null, complained: null }))).toBeNull();
+    expect(standing(totals({ sent: 0, delivered: 0 }))).toBeNull();
+  });
+});
+
+test('sending domains come from every template’s from, once each', () => {
+  expect(domainOf('Acme <Hello@Acme.io>')).toBe('acme.io');
+  expect(domainOf('hello@acme.io')).toBe('acme.io');
+  expect(domainOf({ email: 'a@mail.acme.io' })).toBe('mail.acme.io');
+  expect(
+    senderDomains({
+      a: { from: 'a@b.io' },
+      b: { from: { email: 'x@a.io' } },
+      c: { from: 'Z <z@b.io>' },
+    } as unknown as Record<string, EmailTemplate>)
+  ).toEqual(['a.io', 'b.io']);
+});
+
+describe('Deliverability', () => {
+  test('a rate past its limit and a missing DMARC are alerts above the cards', async () => {
+    mount(() => reportOf(totals({ complained: 40 })));
+    expect(await screen.findByText(/Spam complaints are at 0\.40%, past 0\.3%/)).toBeTruthy();
+    expect(await screen.findByText(/acme\.io DMARC: No record/)).toBeTruthy();
+    expect(screen.getByText('At risk')).toBeTruthy();
+  });
+
+  test('a key that may only send is a hint on what to change, not an error', async () => {
+    mount(() =>
+      reportOf(totals({ bouncedHard: null, complained: null }), {
+        feedback: { provider: 'resend', status: 'forbidden', message: 'restricted_api_key' },
+      })
+    );
+    expect(await screen.findByText(/Your Resend key can only send/)).toBeTruthy();
+    // The two rate cards, and the standing they would decide
+    expect(screen.getAllByText('Not reported by your email provider')).toHaveLength(3);
+  });
+
+  test('without a stats source the DNS checks still stand', async () => {
+    mount(undefined);
+    expect(await screen.findByText('acme.io')).toBeTruthy();
+    expect(await screen.findByText('selector resend')).toBeTruthy();
+  });
+});

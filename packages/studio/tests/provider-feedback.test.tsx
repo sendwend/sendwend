@@ -1,0 +1,214 @@
+// @vitest-environment node
+import { describe, expect, test } from 'vitest';
+import type { DeliverabilityReport } from '../src/config';
+import {
+  addFeedback,
+  feedbackProvider,
+  readSuppressions,
+  withFeedback,
+} from '../src/server/provider-feedback';
+
+const day = (date: string, sent: number) => ({
+  date,
+  sent,
+  delivered: sent,
+  bouncedHard: null,
+  bouncedSoft: null,
+  complained: null,
+  unsubscribed: 0,
+  suppressed: 10,
+});
+
+const report = (): DeliverabilityReport => ({
+  totals: { ...day('', 300), suppressed: 10 },
+  days: [day('2026-12-01', 100), day('2026-12-02', 200)],
+});
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+describe('feedbackProvider', () => {
+  test('the first configured, unless one is named or feedback is off', () => {
+    expect(feedbackProvider({})).toBeNull();
+    expect(feedbackProvider({ RESEND_API_KEY: 're_x' })).toBe('resend');
+    expect(
+      feedbackProvider({
+        CLOUDFLARE_ACCOUNT_ID: 'a',
+        CLOUDFLARE_API_TOKEN: 't',
+        RESEND_API_KEY: 're',
+      })
+    ).toBe('resend');
+    expect(
+      feedbackProvider({
+        SENDWEND_FEEDBACK_PROVIDER: 'cloudflare',
+        CLOUDFLARE_ACCOUNT_ID: 'a',
+        CLOUDFLARE_API_TOKEN: 't',
+        RESEND_API_KEY: 're',
+      })
+    ).toBe('cloudflare');
+    expect(
+      feedbackProvider({ SENDWEND_FEEDBACK_PROVIDER: 'off', RESEND_API_KEY: 're' })
+    ).toBeNull();
+    expect(
+      feedbackProvider({
+        AWS_REGION: 'us-east-1',
+        AWS_ACCESS_KEY_ID: 'k',
+        AWS_SECRET_ACCESS_KEY: 's',
+      })
+    ).toBe('ses');
+  });
+});
+
+describe('withFeedback', () => {
+  test('counts each address on the day it was added, and adds the lasting ones to the stock', () => {
+    const filled = withFeedback(
+      report(),
+      {
+        entries: [
+          { at: '2026-11-20T00:00:00Z', reason: 'hard_bounce' },
+          { at: '2026-12-01T08:00:00Z', reason: 'hard_bounce' },
+          { at: '2026-12-01T09:00:00Z', reason: 'complaint' },
+          { at: '2026-12-02T09:00:00Z', reason: 'hard_bounce' },
+          { at: '2026-12-02T10:00:00Z', reason: 'soft_bounce' },
+        ],
+        truncated: false,
+        softBounces: true,
+      },
+      'cloudflare',
+      (iso) => iso.slice(0, 10)
+    );
+    expect(filled.feedback).toEqual({ provider: 'cloudflare', status: 'ok' });
+    expect(filled.totals).toMatchObject({
+      bouncedHard: 2,
+      bouncedSoft: 1,
+      complained: 1,
+      suppressed: 10 + 4,
+    });
+    expect(filled.days.map((d) => [d.bouncedHard, d.complained, d.suppressed])).toEqual([
+      [1, 1, 13],
+      [1, 0, 14],
+    ]);
+  });
+
+  test('soft bounces stay unknown where the provider does not list them', () => {
+    const filled = withFeedback(
+      report(),
+      { entries: [], truncated: false, softBounces: false },
+      'ses',
+      (iso) => iso.slice(0, 10)
+    );
+    expect(filled.totals.bouncedSoft).toBeNull();
+    expect(filled.totals.bouncedHard).toBe(0);
+  });
+});
+
+describe('readSuppressions', () => {
+  test('Resend: both origins, page by page, with its Postgres-style times', async () => {
+    const urls: string[] = [];
+    const fetchStub = (async (input: URL | string) => {
+      const url = new URL(String(input));
+      urls.push(`${url.pathname}?${url.searchParams.toString()}`);
+      if (url.searchParams.get('origin') === 'bounce' && !url.searchParams.has('after')) {
+        return json({
+          has_more: true,
+          data: [{ id: 's1', created_at: '2026-12-01 08:12:03.412+00' }],
+        });
+      }
+      if (url.searchParams.get('origin') === 'bounce') {
+        return json({
+          has_more: false,
+          data: [{ id: 's2', created_at: '2026-12-02 01:00:00+00' }],
+        });
+      }
+      return json({ has_more: false, data: [{ id: 's3', created_at: '2026-12-02 02:00:00+00' }] });
+    }) as typeof fetch;
+    const list = await readSuppressions(
+      'resend',
+      { RESEND_API_KEY: 're_x' },
+      { fetch: fetchStub, sleep: async () => {} }
+    );
+    expect(list.entries).toEqual([
+      { at: '2026-12-01T08:12:03.412Z', reason: 'hard_bounce' },
+      { at: '2026-12-02T01:00:00.000Z', reason: 'hard_bounce' },
+      { at: '2026-12-02T02:00:00.000Z', reason: 'complaint' },
+    ]);
+    expect(urls[1]).toContain('after=s1');
+  });
+
+  test('Cloudflare: follows the cursor without repeating the filter', async () => {
+    const urls: URL[] = [];
+    const fetchStub = (async (input: URL | string) => {
+      const url = new URL(String(input));
+      urls.push(url);
+      const reason = url.searchParams.get('reason');
+      if (reason === 'hard_bounce') {
+        return json({
+          result: [{ created_at: '2026-12-01T00:00:00Z', reason: 'hard_bounce' }],
+          result_info: { next_cursor: 'c2' },
+        });
+      }
+      if (url.searchParams.get('cursor') === 'c2') {
+        return json({
+          result: [{ created_at: '2026-12-02T00:00:00Z', reason: 'hard_bounce' }],
+          result_info: { next_cursor: null },
+        });
+      }
+      return json({ result: [], result_info: { next_cursor: null } });
+    }) as typeof fetch;
+    const list = await readSuppressions(
+      'cloudflare',
+      { CLOUDFLARE_ACCOUNT_ID: 'acc', CLOUDFLARE_API_TOKEN: 't' },
+      { fetch: fetchStub }
+    );
+    expect(list.entries).toHaveLength(2);
+    expect(list.softBounces).toBe(true);
+    expect(urls[0]?.pathname).toBe('/client/v4/accounts/acc/email/sending/suppressions');
+    expect(urls[1]?.searchParams.has('reason')).toBe(false);
+  });
+
+  test('SES: signed, epoch seconds, complaints apart from bounces', async () => {
+    let auth: string | undefined;
+    const fetchStub = (async (input: URL | string, init?: RequestInit) => {
+      auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+      expect(String(input)).toContain(
+        'https://email.eu-west-1.amazonaws.com/v2/email/suppression/addresses'
+      );
+      return json({
+        SuppressedDestinationSummaries: [
+          { EmailAddress: 'a@x.io', Reason: 'BOUNCE', LastUpdateTime: 1_764_547_200 },
+          { EmailAddress: 'b@x.io', Reason: 'COMPLAINT', LastUpdateTime: 1_764_547_200 },
+        ],
+      });
+    }) as typeof fetch;
+    const list = await readSuppressions(
+      'ses',
+      { AWS_REGION: 'eu-west-1', AWS_ACCESS_KEY_ID: 'AKIA', AWS_SECRET_ACCESS_KEY: 's' },
+      { fetch: fetchStub }
+    );
+    expect(auth).toMatch(/^AWS4-HMAC-SHA256 Credential=AKIA\//);
+    expect(list.entries.map((entry) => entry.reason)).toEqual(['hard_bounce', 'complaint']);
+    expect(list.entries[0]?.at).toBe('2025-12-01T00:00:00.000Z');
+  });
+});
+
+describe('addFeedback', () => {
+  test('a key that may not read the list is a hint, and the counts stay unknown', async () => {
+    const filled = await addFeedback(report(), { RESEND_API_KEY: 're_sending_only' }, 'UTC', {
+      fetch: async () => json({ name: 'restricted_api_key' }, 401),
+    });
+    expect(filled.feedback).toMatchObject({ provider: 'resend', status: 'forbidden' });
+    expect(filled.totals.bouncedHard).toBeNull();
+  });
+
+  test('a report that already has the counts is left alone', async () => {
+    const full = report();
+    full.totals.bouncedHard = 1;
+    full.totals.complained = 0;
+    expect(await addFeedback(full, { RESEND_API_KEY: 're_x' }, 'UTC')).toBe(full);
+  });
+
+  test('no provider configured: unchanged', async () => {
+    const plain = report();
+    expect(await addFeedback(plain, {}, 'UTC')).toBe(plain);
+  });
+});

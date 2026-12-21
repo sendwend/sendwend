@@ -426,36 +426,51 @@ export interface PerformanceReport {
 }
 
 /**
- * How email is landing, over a whole range or in one day of it: what the mailbox providers sent
- * back after the transport accepted a message, and the list of addresses the engine no longer
- * emails because of it. Bounces and complaints arrive later than the send, from the provider's
- * feedback (SES through SNS, Resend's webhooks), and are counted against the day the message was
- * sent, so a day's rates are a share of that day's mail.
+ * How email is landing, over a whole range or in one day of it. Sending, delivery and opt-outs are
+ * Sendwend's own facts. Bounces and complaints are what the mailbox providers answered later, and
+ * Sendwend never hears them: the studio reads them from the provider's suppression list (Resend,
+ * Cloudflare Email Service, SES), where every address that bounced hard or complained lands. They
+ * are null where nobody reported them, which is not a zero.
  */
 export interface DeliverabilityTotals {
   /** Emails handed to the transport. */
   sent: number;
   /** Of those, the ones it accepted. */
   delivered: number;
-  /** Permanent bounces: the address does not exist or refuses mail for good. Each suppresses it. */
-  bouncedHard: number;
-  /** Temporary bounces: a full mailbox, a server that was down. The address stays. */
-  bouncedSoft: number;
-  /** Recipients who marked the message as spam. Each suppresses the address. */
-  complained: number;
-  /** Recipients who unsubscribed from the message (its topic, or all email). */
+  /** Addresses that bounced for good: they do not exist, or refuse mail. */
+  bouncedHard: number | null;
+  /** Temporary bounces (a full mailbox, a server that was down); null where not reported. */
+  bouncedSoft: number | null;
+  /** Recipients who marked a message as spam. */
+  complained: number | null;
+  /** Recipients who unsubscribed from a message (its topic, or all email). */
   unsubscribed: number;
   /**
-   * People the engine will not email at the end of the day or range: opted out of all email, an
-   * address that bounced hard, or a spam complaint. A stock, not a flow.
+   * People the engine will not email at the end of the day or range: opted out of all email, plus
+   * the addresses on the provider's suppression list where it is read. A stock, not a flow.
    */
   suppressed: number;
+}
+
+/** Where a report's bounces and complaints came from, and why they may be missing. */
+export interface DeliverabilityFeedback {
+  provider: 'resend' | 'cloudflare' | 'ses';
+  /**
+   * `ok`: read. `forbidden`: the key works for sending but may not read the suppression list.
+   * `failed`: the provider did not answer (the message says how).
+   */
+  status: 'ok' | 'forbidden' | 'failed';
+  message?: string;
+  /** The suppression list was longer than the studio reads; the oldest entries are left out. */
+  truncated?: boolean;
 }
 
 /** The range as a whole and day by day, every day present, oldest first. */
 export interface DeliverabilityReport {
   totals: DeliverabilityTotals;
   days: (DeliverabilityTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
+  /** Set where the studio read a provider for the bounces and complaints. */
+  feedback?: DeliverabilityFeedback;
 }
 
 /**

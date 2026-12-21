@@ -54,6 +54,24 @@ export default {
       complaintRate: '垃圾邮件投诉率',
       unsubscribeRate: '退订率',
       suppressed: '抑制名单',
+      notReported: '发信服务商未提供',
+      feedback: {
+        none: '退信和投诉来自发信服务商的抑制名单：在 .env 或 .dev.vars 里配置发信用的密钥（RESEND_API_KEY、CLOUDFLARE_API_TOKEN 或 AWS 凭证）。',
+        ok: '退信和投诉来自 {{provider}} 的抑制名单，按整个账户统计。',
+        truncated:
+          '退信和投诉来自 {{provider}} 的抑制名单，按整个账户统计；名单很长，只统计了最新的 50,000 条。',
+        forbidden: {
+          resend:
+            '你的 Resend 密钥只能发信。要读取退信和投诉，请在 Resend → API Keys 里把它改成 Full access，或另加一个完整权限的密钥。',
+          cloudflare: '你的 Cloudflare 令牌读不了抑制名单，请给它加上 Email Sending Read 权限。',
+          ses: '你的 AWS 凭证读不了抑制名单，请给它授予 ses:ListSuppressedDestinations 权限。',
+        },
+        failed: {
+          resend: 'Resend 没有响应，暂时拿不到退信和投诉数据。',
+          cloudflare: 'Cloudflare 没有响应，暂时拿不到退信和投诉数据。',
+          ses: 'SES 没有响应，暂时拿不到退信和投诉数据。',
+        },
+      },
       domains: '发信域名',
       lookingUp: '正在查询 DNS…',
       lookupFailed: 'DNS 查询失败',
