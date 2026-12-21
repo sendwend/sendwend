@@ -273,6 +273,13 @@ describe('a push template', () => {
       who: 'ada@acme.test',
       device: 'r2',
     });
+    /* Gone meanwhile: the list is read again, and nothing is sent to what it no longer shows. */
+    answer(json({ error: 'no longer registered' }, 409));
+    await waitFor(() => expect(posts).toHaveLength(3));
+    expect(posts[2]).toEqual({ who: 'ada@acme.test', platform: 'ios' });
+    answer(json({ error: 'the database is down' }, 500));
+    await screen.findByText('the database is down');
+    expect(send()).toHaveProperty('disabled', true);
   });
 
   test("someone else's name in the field is not sent to the device found before", async () => {

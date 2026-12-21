@@ -1003,6 +1003,9 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           select ui.subject_id from ${t('identity')} ui where ui.kind = 'user' and ui.value = ${wanted}
           union
           select p.subject_id from ${t('profile')} p where lower(p.props->>'email') = lower(${wanted})
+          union
+          -- A visitor nobody signed in as is shown by their subject id, and found by it
+          select p.subject_id from ${t('profile')} p where p.subject_id = ${subjectOf(wanted)}
         )
         select ${userIdOf(sql`o.subject_id`)} as id, p.props->>'name' as name,
           p.props->>'email' as email, d.token, d.platform,

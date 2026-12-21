@@ -451,6 +451,7 @@ export default {
       usePerson: '改为按邮箱查找设备',
       lookup: {
         no_source: '想按邮箱查找设备，请用 sendwend dev --database-url <url> 启动 Studio。',
+        failed: '无法按邮箱查找设备：数据源加载失败（{{reason}}）。',
         no_devices: '想按邮箱查找设备，请在数据源（workflow.stats.ts）中添加 devices()。',
       },
       webHint:

@@ -392,7 +392,7 @@ export function testSendPlugin(options: {
         request,
         env: readProjectEnv(envDirs),
         vapid: studioVapidKeys,
-        stats: await stats(dev),
+        stats: () => stats(dev),
       });
       dev.config.logger.info(
         `[sendwend] test push '${request.key}' sent to one ${request.platform} device`
@@ -461,7 +461,7 @@ export function testSendPlugin(options: {
             }
             const config = await projectConfig(dev);
             if (channel === 'push')
-              return pushStatus(config, env, studioVapidKeys, await stats(dev));
+              return pushStatus(config, env, studioVapidKeys, () => stats(dev));
             if (isWebhookChannel(channel)) return webhookStatus(channel, config, key, env);
             throw new TestSendError(404, `no test send for '${channel}'`);
           });

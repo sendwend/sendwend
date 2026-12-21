@@ -89,7 +89,9 @@ async function deliver(
     }
     throw new TestSendError(
       unanswered(error) ? 504 : 502,
-      error instanceof Error ? error.message : String(error)
+      error instanceof Error ? error.message : String(error),
+      undefined,
+      reasonOf(error)
     );
   }
   if (result === undefined) return {};
@@ -106,6 +108,12 @@ async function deliver(
     : { providerMessageId: result.providerMessageId };
 }
 
+/** A provider's word for a request it refuses for good, as the sender's error carries it. */
+function reasonOf(error: unknown): string | undefined {
+  const reason = error instanceof Error && 'reason' in error ? error.reason : undefined;
+  return typeof reason === 'string' ? reason : undefined;
+}
+
 /** The provider was never reached, as against refusing: `fetch failed`, or no answer to a send. */
 function unanswered(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
@@ -115,6 +123,12 @@ function unanswered(error: unknown): boolean {
     (error.cause !== undefined && unanswered(error.cause))
   );
 }
+
+/** APNs refusals the other of its environments may not share. */
+const OTHER_ENVIRONMENT: ReadonlySet<string> = new Set([
+  'BadDeviceToken',
+  'BadEnvironmentKeyInToken',
+]);
 
 /** A browser subscription that is no more: the page makes a new one and sends again. */
 const DROPPED: ReadonlySet<string> = new Set(['Gone', 'NotFound', 'InvalidSubscription']);
@@ -128,7 +142,7 @@ function refusal(reason: string): string {
 const HINTS: Record<string, string> = {
   UnknownWebhook: 'The webhook was deleted, or its URL is not complete.',
   no_service: 'The webhook was deleted or turned off.',
-  BadDeviceToken: 'Neither APNs environment, sandbox or production, knows this token.',
+  BadDeviceToken: 'APNs does not know this token, in sandbox or in production.',
   DeviceTokenNotForTopic: 'The token is another app’s: check push.apns.topic.',
   Unregistered: 'The app was removed from the device, or the token is an old one.',
   UNREGISTERED: 'The app was removed from the device, or the token is an old one.',
@@ -282,8 +296,12 @@ export interface PushStatus {
   /** `missing` names what to add, in the config or the environment; empty when it can be sent to. */
   ios: { missing: string[] };
   android: { missing: string[] };
-  /** Whether people can be looked up: not without a stats source, nor by one without `devices`. */
-  lookup: 'ready' | 'no_source' | 'no_devices';
+  /**
+   * Whether people can be looked up: not without a stats source, nor by one without `devices`, nor
+   * by one that does not load (`lookupError`). Nothing else about a push needs it.
+   */
+  lookup: 'ready' | 'no_source' | 'no_devices' | 'failed';
+  lookupError?: string;
 }
 
 const has = (env: Env, name: string): boolean => (env[name] ?? '').trim() !== '';
@@ -319,11 +337,29 @@ async function webKeys(
     : { keys: await vapid(), own };
 }
 
+/** The studio's stats source, loaded when asked for: a broken one must not stop other sends. */
+export type StatsLoader = () => Promise<object | undefined>;
+
+async function lookupStatus(
+  stats: StatsLoader
+): Promise<Pick<PushStatus, 'lookup' | 'lookupError'>> {
+  try {
+    const source = await stats();
+    if (source === undefined) return { lookup: 'no_source' };
+    return { lookup: devicesOf(source) === undefined ? 'no_devices' : 'ready' };
+  } catch (error) {
+    return {
+      lookup: 'failed',
+      lookupError: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 export async function pushStatus(
   config: unknown,
   env: Env,
   vapid: () => Promise<VapidKeys>,
-  stats?: object
+  stats: StatsLoader = () => Promise.resolve(undefined)
 ): Promise<PushStatus> {
   const project = projectConfig(config);
   const { apns, fcm } = project.push ?? {};
@@ -340,8 +376,7 @@ export async function pushStatus(
     android: {
       missing: missing(fcm !== undefined, 'push.fcm', 'GOOGLE_APPLICATION_CREDENTIALS_BASE64'),
     },
-    lookup:
-      stats === undefined ? 'no_source' : devicesOf(stats) === undefined ? 'no_devices' : 'ready',
+    ...(await lookupStatus(stats)),
   };
 }
 
@@ -379,7 +414,7 @@ export async function sendTestPush(options: {
   request: PushRequest;
   env: Env;
   vapid: () => Promise<VapidKeys>;
-  stats?: object | undefined;
+  stats?: StatsLoader;
   senders?: SenderFactory;
 }): Promise<{ platform: Platform; providerMessageId?: string }> {
   const { request, env, vapid, stats } = options;
@@ -405,7 +440,7 @@ export async function sendTestPush(options: {
       throw new TestSendError(412, `not set up for ${request.platform}: ${missing.join(', ')}`);
     }
   }
-  const token = 'token' in request.to ? request.to.token : await tokenOf(stats, request);
+  const token = 'token' in request.to ? request.to.token : await tokenOf(await stats?.(), request);
   const send = (to: JourneyConfig['push']) =>
     deliver(
       (options.senders ?? projectSenders)(
@@ -425,13 +460,15 @@ export async function sendTestPush(options: {
   const sent = await send(push).catch((error: unknown) => {
     /*
      * A token says nothing of the APNs environment it is from, and someone's devices may be from
-     * either: a build run from Xcode, or the App Store's. Refused by one, it is offered to the other.
+     * either: a build run from Xcode, or the App Store's. A key can be limited to one as well.
+     * Refused by one, it is offered to the other.
      */
     const elsewhere =
       request.platform === 'ios' &&
       apns !== undefined &&
       error instanceof TestSendError &&
-      error.reason === 'BadDeviceToken';
+      error.reason !== undefined &&
+      OTHER_ENVIRONMENT.has(error.reason);
     if (!elsewhere) throw error;
     const mode = sendEnv.ENVIRONMENT ?? 'development';
     const other = apnsEnvironmentOf(apns, mode) === 'sandbox' ? 'production' : 'sandbox';

@@ -469,6 +469,7 @@ export default {
       lookup: {
         no_source:
           'To find a device by email instead, start the studio with sendwend dev --database-url <url>.',
+        failed: 'Devices cannot be found by email: the stats source did not load ({{reason}}).',
         no_devices:
           'To find a device by email instead, add devices() to the stats source (workflow.stats.ts).',
       },

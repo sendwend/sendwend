@@ -85,6 +85,7 @@ describe('postgresStats: people by the app’s user id', () => {
     expect(await tokens('ada')).toEqual(ada);
     /* Someone without a device is still someone; part of an email is nobody. */
     expect(await tokens('guest@example.com')).toEqual([[VISITOR, 'guest@example.com', []]]);
+    expect(await tokens(VISITOR)).toEqual([[VISITOR, 'guest@example.com', []]]);
     expect(await tokens('ada@')).toEqual([]);
   });
 });

@@ -116,14 +116,14 @@ function useTestSend<T>({
   setOpen,
   send,
   onSent,
-  statusKey,
+  stale,
 }: {
   open: boolean;
   setOpen: (open: boolean) => void;
   send: () => Promise<T>;
   onSent: (result: T) => void;
-  /** The query to read again when what the page showed no longer holds. */
-  statusKey: readonly string[];
+  /** The queries to read again when what the page showed no longer holds. */
+  stale: readonly (readonly string[])[];
 }) {
   const queryClient = useQueryClient();
   /* Whether the popover is there to show a failure; false once this template's page is left. */
@@ -146,7 +146,7 @@ function useTestSend<T>({
     onError: (failure) => {
       if (!shown.current) toast.error(failure.message);
       if (failure instanceof StudioRequestError && [409, 412].includes(failure.status)) {
-        void queryClient.invalidateQueries({ queryKey: statusKey });
+        for (const queryKey of stale) void queryClient.invalidateQueries({ queryKey });
       }
     },
   });
@@ -336,7 +336,7 @@ function EmailTest({ templateKey, props, blocked = false }: TestProps) {
   const mutation = useTestSend({
     open,
     setOpen,
-    statusKey: ['test-send-status', 'email'],
+    stale: [['test-send-status', 'email']],
     send: () =>
       studioPost<SendResult>('/__studio/test-send/email', {
         key: templateKey,
@@ -440,7 +440,7 @@ function WebhookTest({
   const mutation = useTestSend({
     open,
     setOpen,
-    statusKey,
+    stale: [statusKey],
     send: () => {
       const body = {
         key: templateKey,
@@ -515,7 +515,8 @@ interface PushStatus {
   ios: { missing: string[] };
   android: { missing: string[] };
   /** Whether people can be looked up, and if not, why. */
-  lookup: 'ready' | 'no_source' | 'no_devices';
+  lookup: 'ready' | 'no_source' | 'no_devices' | 'failed';
+  lookupError?: string;
 }
 
 interface FoundOwner {
@@ -585,7 +586,7 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
   const mutation = useTestSend<{ platform: Platform; local?: string }>({
     open,
     setOpen,
-    statusKey,
+    stale: [statusKey, ['test-send-devices']],
     send: async () => {
       if (byPerson) return post({ platform, who: asked, device: device?.ref ?? '' });
       if (platform !== 'web') return post({ platform, token: tokens[platform].trim() });
@@ -635,7 +636,7 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
         status.data !== undefined &&
         missing?.length === 0 &&
         (byPerson
-          ? current && device !== undefined && !people.isFetching
+          ? current && device !== undefined && people.isSuccess && !people.isFetching
           : platform === 'web' || tokens[platform].trim() !== '')
       }
       blocked={blocked}
@@ -734,8 +735,10 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
           {t(byToken ? 'emails.testSend.usePerson' : 'emails.testSend.useToken')}
         </button>
       )}
-      {platform !== 'web' && (lookup === 'no_source' || lookup === 'no_devices') && (
-        <p className="text-xs text-muted">{t(`emails.testSend.lookup.${lookup}`)}</p>
+      {platform !== 'web' && lookup !== undefined && lookup !== 'ready' && (
+        <p className="text-xs wrap-anywhere text-muted">
+          {t(`emails.testSend.lookup.${lookup}`, { reason: status.data?.lookupError ?? '' })}
+        </p>
       )}
       {status.data === undefined || missing === undefined ? (
         <Loading error={status.error} />

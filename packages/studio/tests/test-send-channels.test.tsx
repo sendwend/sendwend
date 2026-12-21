@@ -187,8 +187,12 @@ describe('push', () => {
       android: { missing: ['push.fcm', 'GOOGLE_APPLICATION_CREDENTIALS_BASE64'] },
       lookup: 'no_source',
     });
-    expect(await pushStatus(config, {}, vapid, {})).toMatchObject({ lookup: 'no_devices' });
-    expect(await pushStatus(config, {}, vapid, { devices: () => [] })).toMatchObject({
+    expect(await pushStatus(config, {}, vapid, () => Promise.resolve({}))).toMatchObject({
+      lookup: 'no_devices',
+    });
+    expect(
+      await pushStatus(config, {}, vapid, () => Promise.resolve({ devices: () => [] }))
+    ).toMatchObject({
       lookup: 'ready',
     });
     const set = configWith({ apns, web: { subject: 'mailto:a@acme.test' } });
@@ -318,7 +322,7 @@ describe('push', () => {
         request: { key: 'nudge', platform: 'ios', to: { who: 'ada@acme.test', device } },
         env: { APNS_PRIVATE_KEY_BASE64: 'k' },
         vapid,
-        stats,
+        stats: () => Promise.resolve(stats),
         senders,
       });
     await send(found[0]?.devices[1]?.ref ?? '');
@@ -336,6 +340,24 @@ describe('push', () => {
     });
     await expect(findDevices({}, 'ada', 'ios')).rejects.toThrow(/defines no devices/);
     expect(() => parseDevicesRequest('{"who":" ","platform":"ios"}')).toThrow(/email or user id/);
+  });
+
+  test('a stats source that does not load stops the lookup, and nothing else', async () => {
+    const stats = () => Promise.reject(new Error('DATABASE_URL is not set'));
+    expect(await pushStatus(config, {}, vapid, stats)).toMatchObject({
+      web: { publicKey: 'studio-public' },
+      lookup: 'failed',
+      lookupError: 'DATABASE_URL is not set',
+    });
+    const { messages, senders } = capture();
+    const request = {
+      key: 'nudge',
+      platform: 'web',
+      to: { token: '{}' },
+      publicKey: 'studio-public',
+    } as const;
+    await sendTestPush({ config, request, env: {}, vapid, stats, senders });
+    expect(messages).toHaveLength(1);
   });
 
   test('offers an iOS token to the other APNs environment when one does not know it', async () => {
@@ -365,7 +387,27 @@ describe('push', () => {
     expect(tried).toEqual(['sandbox']);
     await attempt('production');
     expect(tried).toEqual(['sandbox', 'production']);
-    await expect(attempt('neither')).rejects.toThrow(/Neither APNs environment/);
+    /* A key made for production only is refused by sandbox outright, and thrown. */
+    tried.length = 0;
+    await sendTestPush({
+      config: configWith({ apns }),
+      request: { key: 'nudge', platform: 'ios', to: { token: 'abc' } },
+      env: { APNS_PRIVATE_KEY_BASE64: 'k' },
+      vapid,
+      senders: (sending) => ({
+        send: () => {
+          const environment = sending.push?.apns?.environment?.development ?? 'sandbox';
+          tried.push(environment);
+          return environment === 'production'
+            ? Promise.resolve({ delivered: true })
+            : Promise.reject(
+                Object.assign(new Error('403'), { reason: 'BadEnvironmentKeyInToken' })
+              );
+        },
+      }),
+    });
+    expect(tried).toEqual(['sandbox', 'production']);
+    await expect(attempt('neither')).rejects.toThrow(/does not know this token/);
     expect(tried).toEqual(['sandbox', 'production']);
   });
 
