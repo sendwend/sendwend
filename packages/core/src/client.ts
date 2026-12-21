@@ -319,6 +319,7 @@ export function sqsQueue(options: SqsQueueOptions): BatchQueueSend {
 export interface JourneyClientOptions<
   C extends Contract | undefined = undefined,
   Q extends QueueSend | undefined = undefined,
+  R extends ClientTemplates | undefined = undefined,
 > {
   /**
    * The shared `defineContract(...)`: types `ingest` / `queue` (the event name picks the payload
@@ -340,11 +341,191 @@ export interface JourneyClientOptions<
    * `client.queue([batch, ...])`.
    */
   queue?: Q;
+  /**
+   * The host's template registry (the config's `templates`), for the types of
+   * `messages.sendEmail` / `messages.sendPush`: only a transactional template's id is accepted, with
+   * its props. Never read at runtime, so a service that should not bundle the templates passes
+   * `templateTypes<typeof templates>()` instead. Left out, any id and props compile.
+   */
+  templates?: R;
+  /**
+   * How `messages.sendEmail` / `sendPush` retry a request that failed on the way (the host
+   * unreachable, a timeout, a 5xx) or that the provider failed past the host's own retries. Every
+   * retry carries the same `Idempotency-Key` (one is made when the call passes none), so a retry
+   * never sends a copy twice.
+   */
+  retry?: TransactionalRetry;
   /** Fetch implementation (defaults to the global one). */
   fetch?: typeof fetch;
 }
 
+/** What `templates` takes: a registry by channel, as the config's `templates` is. */
+export interface ClientTemplates {
+  readonly email?: Readonly<Record<string, unknown>> | undefined;
+  readonly push?: Readonly<Record<string, unknown>> | undefined;
+}
+
+/**
+ * The registry's type alone, for `JourneyClientOptions.templates` when the templates must not be
+ * bundled: `templates: templateTypes<typeof templates>()` (import them with `import type`).
+ * Returns undefined.
+ */
+export function templateTypes<R extends ClientTemplates>(): R {
+  return undefined as unknown as R;
+}
+
+type TransactionalChannel = 'email' | 'push';
+
+/** The registry's transactional templates on a channel: the ones whose topic is null. */
+type TransactionalOf<R, K extends TransactionalChannel> = R extends {
+  readonly [P in K]?: infer E;
+}
+  ? Extract<NonNullable<E>[keyof NonNullable<E>], { readonly topic: null; readonly id: string }>
+  : never;
+
+/** A template's literal id; a template typed with a wide `string` id cannot be named. */
+type LiteralId<X> = X extends { readonly id: infer Id extends string }
+  ? string extends Id
+    ? never
+    : Id
+  : never;
+
+/** The ids `messages.sendEmail` / `sendPush` accept: any string without `templates`. */
+export type TransactionalId<R, K extends TransactionalChannel> = [R] extends [undefined]
+  ? string
+  : LiteralId<TransactionalOf<R, K>>;
+
+/** The props of the template `Id`, as the caller writes them. */
+export type TransactionalProps<R, K extends TransactionalChannel, Id> = [R] extends [undefined]
+  ? Record<string, unknown>
+  : Extract<TransactionalOf<R, K>, { readonly id: Id }> extends {
+        readonly props: infer S extends core.$ZodType;
+      }
+    ? core.input<S>
+    : never;
+
+/** Omit `props` only when `{}` satisfies the template's props (no required field). */
+type PropsField<P> = Record<string, never> extends P ? { props?: P } : { props: P };
+
+interface TransactionalOptions {
+  /** Whom the copy belongs to: their timeline and message log show it, and `forgetUser` erases it. */
+  userId: string;
+  /**
+   * Sent as the `Idempotency-Key` header: a request repeated with the same key sends nothing
+   * again and answers with the first one's copies. The client's own retries reuse it (and make
+   * one when none is given); pass one built from your own record (the order id of a receipt, the
+   * id of a sign-in attempt) so that your retries, after a crash or from a queue, are safe too.
+   */
+  idempotencyKey?: string;
+  /** Names the call site in the message log (`sign_in`, `checkout`); the template id by default. */
+  tag?: string;
+}
+
+export type SendEmailOptions<P> = PropsField<P> &
+  TransactionalOptions & {
+    /**
+     * Where the email goes. Always the caller's: the profile's address is never read, so a
+     * sign-up's `ingest` still on its way, or an address just changed, cannot misdirect it.
+     */
+    email: string;
+  };
+
+/** Every device registered to `userId` gets a copy. */
+export type SendPushOptions<P> = PropsField<P> & TransactionalOptions;
+
+/** One copy a transactional request sent. */
+export interface TransactionalCopy {
+  messageId: string;
+  /**
+   * `sent`: the provider took it. `undelivered`: settled without delivery, under `reason`
+   * (`no_device`, `no_answer`, or the provider's refusal). `pending`: an earlier
+   * attempt handed it over and never heard back.
+   */
+  status: 'sent' | 'undelivered' | 'pending';
+  reason?: string;
+}
+
+export interface TransactionalResult {
+  /** True when an earlier request with the same idempotency key had already sent it. */
+  replayed: boolean;
+  messages: TransactionalCopy[];
+}
+
+/** Why a transactional request sent nothing it can report: refused, or failing past the retries. */
+export interface TransactionalError {
+  /**
+   * The host's code: `invalid_request`, `invalid_props`, `invalid_idempotency_key`,
+   * `template_not_found`, `template_not_transactional`, `idempotency_key_reused`,
+   * `idempotency_key_in_flight`, `recipient_erased`, `provider_unavailable`. Or, when no answer
+   * came: `network_error` (the host could not be reached), `timeout` (no answer within
+   * `timeoutMs`), `invalid_response` (the answer was not one); `http_<status>` for an answer
+   * without a code (a proxy's error page).
+   */
+  code: string;
+  message: string;
+  /** The HTTP status; undefined when no answer came. */
+  status: number | undefined;
+}
+
+/**
+ * What `messages.sendEmail` / `sendPush` resolve to: `data` or `error`, never both. They never
+ * throw. What each copy became (sent, or undelivered under a reason) is in `data.messages`.
+ */
+export type TransactionalResponse =
+  | { data: TransactionalResult; error?: undefined }
+  | { data?: undefined; error: TransactionalError };
+
+/** How the client retries a transactional request the host could not finish. */
+export interface TransactionalRetry {
+  /** Retries after the first attempt: 2 by default, 0 for none. */
+  retries?: number;
+  /** The wait before the first retry, tripled before each next one: 500 ms by default. */
+  delayMs?: number;
+}
+
+/** A failure the same request, under the same key, can get past. */
+const retryable = (error: TransactionalError): boolean =>
+  error.code === 'provider_unavailable' ||
+  error.code === 'idempotency_key_in_flight' ||
+  error.code === 'network_error' ||
+  error.code === 'timeout' ||
+  error.code === 'invalid_response' ||
+  (error.code.startsWith('http_') &&
+    error.status !== undefined &&
+    (error.status === 429 || error.status >= 500));
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+/** `JourneyClient.messages`: messages sent by API, outside any journey, and their opens. */
+export interface JourneyMessages<R = undefined> {
+  /**
+   * Send a transactional email now (`POST /messages/email`): a sign-in code, a receipt. Only a
+   * template declared `transactional: true` is accepted; opt-outs never hold it back. Never
+   * throws: see `TransactionalResponse`.
+   */
+  sendEmail<const Id extends TransactionalId<R, 'email'>>(
+    template: Id,
+    options: SendEmailOptions<TransactionalProps<R, 'email', Id>>
+  ): Promise<TransactionalResponse>;
+  /** Send a transactional push now (`POST /messages/push`), one copy per registered device. */
+  sendPush<const Id extends TransactionalId<R, 'push'>>(
+    template: Id,
+    options: SendPushOptions<TransactionalProps<R, 'push', Id>>
+  ): Promise<TransactionalResponse>;
+  /** Report a push tapped open (recorded as a human open on the copy). */
+  opened(userId: string, messageId: string): Promise<{ ok: true; recorded: boolean }>;
+}
+
 export class JourneyClientError extends Error {
+  /**
+   * The refusal's code, when the host gave one (`template_not_transactional`,
+   * `idempotency_key_in_flight`, `provider_unavailable`, ...).
+   */
+  readonly code: string | undefined;
+
   constructor(
     readonly path: string,
     readonly status: number,
@@ -352,6 +533,18 @@ export class JourneyClientError extends Error {
   ) {
     super(`journey ${path} failed: ${status} ${body}`);
     this.name = 'JourneyClientError';
+    this.code = codeOf(body);
+  }
+}
+
+function codeOf(body: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (typeof parsed !== 'object' || parsed === null) return undefined;
+    const { code } = parsed as { code?: unknown };
+    return typeof code === 'string' ? code : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -577,6 +770,7 @@ export interface JourneySubscriptions<T extends string = string> {
 export class JourneyClient<
   C extends Contract | undefined = undefined,
   Q extends QueueSend | undefined = undefined,
+  R extends ClientTemplates | undefined = undefined,
 > {
   /**
    * Where messages go: the push tokens of a user's devices. An email address is the profile's;
@@ -592,7 +786,18 @@ export class JourneyClient<
    */
   readonly subscriptions: JourneySubscriptions<ClientTopic<C>>;
 
-  constructor(private readonly options: JourneyClientOptions<C, Q>) {
+  /**
+   * Messages sent by API, outside any journey: `sendEmail` / `sendPush` for a transactional
+   * template, `opened` for a push tapped open.
+   */
+  readonly messages: JourneyMessages<R>;
+
+  constructor(private readonly options: JourneyClientOptions<C, Q, R>) {
+    this.messages = {
+      sendEmail: (template, options) => this.sendTransactional('email', template, options),
+      sendPush: (template, options) => this.sendTransactional('push', template, options),
+      opened: (userId, messageId) => this.post('/messages/opened', { userId, messageId }),
+    };
     this.devices = {
       register: (device) => this.post('/devices', device),
       unbind: (token) => this.post('/devices/unbind', { token }),
@@ -633,7 +838,7 @@ export class JourneyClient<
    * Each batch is still its own queue message and is consumed exactly as if sent alone.
    */
   async queue(
-    this: JourneyClient<C, QueueSend>,
+    this: JourneyClient<C, QueueSend, R>,
     input: BatchInput<C> | readonly BatchInput<C>[]
   ): Promise<void> {
     const send = this.options.queue;
@@ -674,7 +879,10 @@ export class JourneyClient<
     return this.post('/devices', device);
   }
 
-  /** Report a journey push tapped open (recorded as a human open on the copy). */
+  /**
+   * Report a journey push tapped open (recorded as a human open on the copy).
+   * @deprecated Use `messages.opened`; removed in 15.0.
+   */
   messageOpened(userId: string, messageId: string): Promise<{ ok: true; recorded: boolean }> {
     return this.post('/messages/opened', { userId, messageId });
   }
@@ -833,6 +1041,43 @@ export class JourneyClient<
     return this.post<DeployResult>('/deploy', bundle);
   }
 
+  private async sendTransactional(
+    channel: TransactionalChannel,
+    template: string,
+    options: {
+      userId: string;
+      email?: string;
+      props?: unknown;
+      idempotencyKey?: string;
+      tag?: string;
+    }
+  ): Promise<TransactionalResponse> {
+    const { userId, email, props, tag } = options;
+    // The retries below are safe only under one key: made here when the caller gave none
+    const idempotencyKey = options.idempotencyKey ?? crypto.randomUUID();
+    const body = {
+      template,
+      userId,
+      ...(email === undefined ? {} : { email }),
+      props: props ?? {},
+      ...(tag === undefined ? {} : { tag }),
+    };
+    const retries = Math.max(0, this.options.retry?.retries ?? 2);
+    const delayMs = Math.max(0, this.options.retry?.delayMs ?? 500);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const data = await this.request<TransactionalResult>('POST', `/messages/${channel}`, body, {
+          'idempotency-key': idempotencyKey,
+        });
+        return { data };
+      } catch (caught) {
+        const error = transactionalError(caught);
+        if (attempt >= retries || !retryable(error)) return { error };
+        await sleep(delayMs * 3 ** attempt);
+      }
+    }
+  }
+
   private post<T>(path: string, body: unknown): Promise<T> {
     return this.request<T>('POST', path, body);
   }
@@ -840,9 +1085,10 @@ export class JourneyClient<
   private async request<T>(
     method: 'GET' | 'POST' | 'PUT',
     path: string,
-    body?: unknown
+    body?: unknown,
+    extraHeaders: Record<string, string> = {}
   ): Promise<T> {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...extraHeaders };
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (this.options.token !== undefined) headers.authorization = `Bearer ${this.options.token}`;
     const doFetch = this.options.fetch ?? fetch;
@@ -857,6 +1103,28 @@ export class JourneyClient<
     if (!response.ok) throw new JourneyClientError(path, response.status, await response.text());
     return (await response.json()) as T;
   }
+}
+
+/** Any failure of a transactional request, as the one shape the caller branches on. */
+function transactionalError(caught: unknown): TransactionalError {
+  if (caught instanceof JourneyClientError) {
+    let message = caught.body;
+    try {
+      const parsed = JSON.parse(caught.body) as { error?: unknown };
+      if (typeof parsed.error === 'string') message = parsed.error;
+    } catch {
+      // Not JSON (a proxy's error page): the body as it came
+    }
+    return { code: caught.code ?? `http_${caught.status}`, message, status: caught.status };
+  }
+  const name = (caught as { name?: unknown } | null)?.name;
+  const message = caught instanceof Error ? caught.message : String(caught);
+  if (name === 'TimeoutError' || name === 'AbortError') {
+    return { code: 'timeout', message, status: undefined };
+  }
+  if (caught instanceof SyntaxError)
+    return { code: 'invalid_response', message, status: undefined };
+  return { code: 'network_error', message, status: undefined };
 }
 
 const subscriptionsPath = (userId: string) => `/subscriptions/${encodeURIComponent(userId)}`;

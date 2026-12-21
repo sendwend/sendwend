@@ -341,7 +341,11 @@ export interface MessageValidator {
 export interface MessagePolicy {
   /** The subscription topic; null for a transactional message; absent for a channel without topics. */
   topic?: string | null;
-  redelivery?: 'resend';
+  /**
+   * `'resend'`: at least once. `'skip'` (at most once) is named only when the template says it
+   * outright; absent, the sender's default holds (a journey's is `'skip'`).
+   */
+  redelivery?: 'resend' | 'skip';
   /** The template keeps no copy of what it says (`sensitive: true`). */
   sensitive?: true;
 }

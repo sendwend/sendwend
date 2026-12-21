@@ -10,7 +10,7 @@ import type { JourneyReporting, TrackedLink } from '../store';
  * link, so what a click means is fixed when it is sent — and an open pixel `<origin>/t/o/<message>`
  * (served by the Worker, ./tracking.ts); the renderer gets the id too, for the email's
  * preferences link (`email.preferencesUrl?m=<message>`), and a push carries
- * `message_id` in its payload for the app to report the tap (`JourneyClient.messageOpened`),
+ * `message_id` in its payload for the app to report the tap (`JourneyClient.messages.opened`),
  * plus `delivered_url` / `opened_url` for a client that reports straight to the Worker.
  * The links are recorded when the sender commits the rewritten email, before it goes out.
  */

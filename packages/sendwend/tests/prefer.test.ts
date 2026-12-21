@@ -235,8 +235,14 @@ describe('compileConfig checks both candidates', () => {
         templates,
       })
     );
-  const raw = (props: Record<string, unknown>, fallback = templates.email.tip) =>
-    start().prefer([templates.push.tip_push, fallback] as const, props as never);
+  const raw = (
+    props: Record<string, unknown>,
+    fallback: Omit<typeof templates.email.tip, 'id'> & { id: string } = templates.email.tip
+  ) =>
+    start().prefer(
+      [templates.push.tip_push, fallback as typeof templates.email.tip] as const,
+      props as never
+    );
 
   test('a valid prefer compiles', () => {
     expect(() => config(raw({ name: u.name }))).not.toThrow();

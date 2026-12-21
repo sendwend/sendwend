@@ -282,6 +282,19 @@ export interface MessageRecord {
   sentAt: number;
 }
 
+/** Where one copy stands, as a repeated transactional request reads it (`messagesByKey`). */
+export interface MessageOutcome {
+  id: string;
+  idempotencyKey: string;
+  template: string;
+  /** Where the copy lands: `email`, `push_ios`, `push_android`, `push_web`. */
+  channel: string;
+  /** When the copy was handed to the transport; undefined before, or after a released claim. */
+  claimedAt: number | undefined;
+  deliveredAt: number | undefined;
+  undeliveredReason: string | undefined;
+}
+
 /** What is known of a copy without its engagement: whose it is, where it went, its topic. */
 export interface MessageSummary {
   subject: string;
@@ -384,6 +397,13 @@ export interface JourneyReporting {
       | { delivered: false; reason: string },
     at: number
   ): Promise<void>;
+  /**
+   * The copies sent under one idempotency key: the copy with exactly this key, and those whose
+   * key extends it after a `#` (a transactional push, one copy per device). Read from the
+   * database itself, like `messageSettled`, so a repeated request never trusts a stale cache.
+   * Optional: a store without it serves no transactional messages.
+   */
+  messagesByKey?(idempotencyKey: string): Promise<MessageOutcome[]>;
   /**
    * An email's tracked links, in document order. A bare URL is a link of the email's content;
    * one with a purpose other than 'link' (the unsubscribe link) is followed and recorded all the

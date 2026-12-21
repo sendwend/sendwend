@@ -305,7 +305,7 @@ expectTypeOf<PropsOf<typeof welcomeEmail>>().toEqualTypeOf<{
   plan?: 'free' | 'pro' | undefined;
 }>();
 expectTypeOf<PropsOf<typeof creditsPush>>().toEqualTypeOf<{ credits: number }>();
-expectTypeOf(welcomeEmail.id).toEqualTypeOf<string>();
+expectTypeOf(welcomeEmail.id).toEqualTypeOf<'welcome'>();
 // @ts-expect-error the id is read-only
 welcomeEmail.id = 'renamed';
 // @ts-expect-error a template has an id
@@ -365,7 +365,12 @@ workflow({ id: 'webhook', reentry: { mode: 'never' }, trigger: trigger.event(e.s
 
 /* ------------------------------- shared contract ------------------------------- */
 
-import { JourneyClient } from '../src/client';
+import {
+  JourneyClient,
+  type TransactionalId,
+  type TransactionalProps,
+  templateTypes,
+} from '../src/client';
 
 const shared = defineContract({
   events: {
@@ -668,3 +673,114 @@ flow((w) => w.email(upgradeRecovery, { plan: checkoutTrigger.payload.value }));
 
 // @ts-expect-error a segment trigger has no event, so no payload
 void trigger.enters(purchaser).payload;
+
+/* --------------------------- transactional messages --------------------------- */
+
+const txTopics = defineContract({
+  events: {},
+  profile: z.strictObject({}),
+  subscriptions: { topics: ['news'] },
+});
+const txTemplates = templatesFor(txTopics);
+const signInCode = txTemplates.emailTemplate({
+  id: 'sign_in_code',
+  transactional: true,
+  from: 'a@acme.test',
+  title: 'Code',
+  props: z.strictObject({ code: z.string() }),
+  subject: 'Code',
+  preview: { code: '1' },
+  component: () => null,
+});
+const invoice = txTemplates.emailTemplate({
+  id: 'invoice',
+  transactional: true,
+  from: 'a@acme.test',
+  title: 'Invoice',
+  props: z.strictObject({
+    amount: z.number(),
+    currency: z.string().optional(),
+    paidAt: z.string(),
+  }),
+  subject: 'Invoice',
+  preview: { amount: 1, paidAt: '2026-12-21' },
+  component: () => null,
+});
+const newsletter = txTemplates.emailTemplate({
+  id: 'newsletter',
+  topic: 'news',
+  from: 'a@acme.test',
+  title: 'News',
+  props: z.strictObject({}),
+  subject: 'News',
+  preview: {},
+  component: () => null,
+});
+const pinged = txTemplates.pushTemplate({
+  id: 'pinged',
+  transactional: true,
+  title: 'Ping',
+  props: z.strictObject({}),
+  preview: {},
+  content: () => ({ title: 't', body: 'b' }),
+});
+const txRegistry = { email: { signInCode, invoice, newsletter }, push: { pinged } };
+expectTypeOf(signInCode.id).toEqualTypeOf<'sign_in_code'>();
+
+expectTypeOf<TransactionalId<typeof txRegistry, 'email'>>().toEqualTypeOf<
+  'sign_in_code' | 'invoice'
+>();
+expectTypeOf<TransactionalId<typeof txRegistry, 'push'>>().toEqualTypeOf<'pinged'>();
+expectTypeOf<TransactionalProps<typeof txRegistry, 'email', 'invoice'>>().toEqualTypeOf<{
+  amount: number;
+  currency?: string | undefined;
+  paidAt: string;
+}>();
+
+const mailer = new JourneyClient({
+  origin: 'https://w.test',
+  templates: templateTypes<typeof txRegistry>(),
+});
+const ada = { userId: 'u1', email: 'ada@acme.test' };
+void mailer.messages.sendEmail('sign_in_code', { ...ada, props: { code: '1' } });
+void mailer.messages.sendEmail('sign_in_code', {
+  ...ada,
+  props: { code: '1' },
+  idempotencyKey: 'k',
+  tag: 'sign_up',
+});
+// an optional prop may be left out
+void mailer.messages.sendEmail('invoice', { ...ada, props: { amount: 1, paidAt: 'x' } });
+// a template with no required prop takes no props
+void mailer.messages.sendPush('pinged', { userId: 'u1' });
+// @ts-expect-error a template with a topic is not transactional
+void mailer.messages.sendEmail('newsletter', ada);
+// @ts-expect-error an id no template has
+void mailer.messages.sendEmail('sign_in_cod', { ...ada, props: { code: '1' } });
+// @ts-expect-error a push template is not an email template
+void mailer.messages.sendEmail('pinged', ada);
+// @ts-expect-error the props are the template's
+void mailer.messages.sendEmail('sign_in_code', { ...ada, props: { amount: 1 } });
+// @ts-expect-error a required prop is missing
+void mailer.messages.sendEmail('invoice', { ...ada, props: { paidAt: 'x' } });
+// @ts-expect-error a prop of the wrong type
+void mailer.messages.sendEmail('invoice', { ...ada, props: { amount: '1', paidAt: 'x' } });
+// @ts-expect-error an email needs its address
+void mailer.messages.sendEmail('sign_in_code', { userId: 'u1', props: { code: '1' } });
+// @ts-expect-error every message belongs to a user
+void mailer.messages.sendEmail('sign_in_code', { email: 'a@acme.test', props: { code: '1' } });
+// @ts-expect-error a push has no address
+void mailer.messages.sendPush('pinged', { userId: 'u1', email: 'a@acme.test' });
+
+// a registry typed with wide ids names nothing, rather than anything
+const wideMailer = new JourneyClient({
+  origin: 'https://w.test',
+  templates: templateTypes<{
+    email: Record<string, Omit<typeof signInCode, 'id'> & { readonly id: string }>;
+  }>(),
+});
+// @ts-expect-error no literal id to name
+void wideMailer.messages.sendEmail('anything', { ...ada, props: {} });
+
+// without templates any id and props compile
+void untyped.messages.sendEmail('anything', { ...ada, props: { a: 1 } });
