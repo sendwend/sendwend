@@ -95,8 +95,10 @@ describe('the published tarball', () => {
       );
     expect([...new Set(posted)].sort()).toEqual([
       '/__studio/test-send/devices',
+      '/__studio/test-send/discord',
       '/__studio/test-send/email',
       '/__studio/test-send/push',
+      '/__studio/test-send/slack',
     ]);
   });
 });

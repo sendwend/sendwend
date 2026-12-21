@@ -4,23 +4,45 @@ import { join } from 'node:path';
 import {
   type JourneyConfigDefinition,
   defineConfig,
+  discordTemplate,
   pushTemplate,
-  renderPushContent,
+  slackTemplate,
 } from 'sendwend';
 import { describe, expect, test } from 'vitest';
 import * as z from 'zod/mini';
 import {
   type SenderFactory,
   findDevices,
+  isWebhookUrl,
   loadVapidKeys,
   parseDevicesRequest,
   parsePushRequest,
+  parseWebhookRequest,
   pushStatus,
   sendTestPush,
+  sendTestWebhook,
+  webhookStatus,
 } from '../src/server/test-send-channels';
 
-/* Test sends to a device: where they go, and what they refuse. */
+/* Test sends to Slack, Discord and a device: where they go, and what they refuse. */
 
+const churn = slackTemplate({
+  id: 'churn',
+  title: 'Churn',
+  props: z.strictObject({ plan: z.string() }),
+  preview: { plan: 'pro' },
+  webhook: (env: { WEBHOOK_SLACK_CS?: string }) => env.WEBHOOK_SLACK_CS,
+  content: ({ plan }) => ({ text: `A ${plan} subscriber left` }),
+});
+const joined = discordTemplate({
+  id: 'joined',
+  title: 'Joined',
+  props: z.strictObject({}),
+  preview: {},
+  /* Throws where the variable is missing, as a project's own check may. */
+  webhook: (env: { WEBHOOK_DISCORD: string }) => new URL(env.WEBHOOK_DISCORD).href,
+  content: () => ({ content: 'Someone joined' }),
+});
 const nudge = pushTemplate({
   id: 'nudge',
   transactional: true,
@@ -33,10 +55,12 @@ const nudge = pushTemplate({
 const configWith = (push?: JourneyConfigDefinition['push']) =>
   defineConfig({
     workflows: [],
-    templates: { push: { nudge } },
+    templates: { slack: { churn }, discord: { joined }, push: { nudge } },
     ...(push === undefined ? {} : { push }),
   });
 const config = configWith();
+const SLACK = 'https://hooks.slack.com/services/T0/B0/secret';
+const DISCORD = 'https://discord.com/api/webhooks/123/secret';
 const keys = { publicKey: 'studio-public', privateKey: 'studio-private' };
 const vapid = () => Promise.resolve(keys);
 
@@ -56,6 +80,294 @@ function capture(answer: () => ReturnType<Sender['send']> = () => Promise.resolv
   };
   return { calls, messages, senders };
 }
+
+describe('Slack and Discord', () => {
+  test('the page learns which variable holds the webhook, never its URL', () => {
+    const set = webhookStatus('slack', config, 'churn', { WEBHOOK_SLACK_CS: SLACK });
+    expect(set).toEqual({
+      state: 'ready',
+      variables: ['WEBHOOK_SLACK_CS'],
+      id: expect.stringMatching(/^[0-9a-f]{16}$/) as string,
+    });
+    expect(webhookStatus('slack', config, 'churn', {})).toEqual({
+      state: 'missing',
+      variables: ['WEBHOOK_SLACK_CS'],
+    });
+    expect(webhookStatus('discord', config, 'joined', {})).toEqual({
+      state: 'missing',
+      variables: ['WEBHOOK_DISCORD'],
+    });
+  });
+
+  test('names the variable in use, and reads them as a test, not as production', () => {
+    const chosen = slackTemplate({
+      id: 'chosen',
+      title: 'Chosen',
+      props: z.strictObject({}),
+      preview: {},
+      webhook: (env: Record<string, string | undefined>) =>
+        env.ENVIRONMENT === 'development' ? (env.TEAM ?? env.TEST) : env.LIVE,
+      content: () => ({ text: 'Hi' }),
+    });
+    const project = defineConfig({ workflows: [], templates: { slack: { chosen } } });
+    const env = { TEST: SLACK, LIVE: `${SLACK}-live` };
+    expect(webhookStatus('slack', project, 'chosen', env)).toMatchObject({
+      state: 'ready',
+      variables: ['TEST'],
+    });
+  });
+
+  test('a webhook set to what is not a URL is said so, by name, never by its value', async () => {
+    const env = {
+      WEBHOOK_SLACK_CS: 'hooks.slack.com/services/T0/B0/secret',
+      WEBHOOK_DISCORD: 'secret',
+    };
+    for (const [channel, key, name] of [
+      ['slack', 'churn', 'WEBHOOK_SLACK_CS'],
+      /* This one's webhook() throws on it. */
+      ['discord', 'joined', 'WEBHOOK_DISCORD'],
+    ] as const) {
+      expect(webhookStatus(channel, config, key, env)).toEqual({
+        state: 'invalid',
+        variables: [name],
+      });
+      await expect(
+        sendTestWebhook({ channel, config, request: { key }, env })
+      ).rejects.toMatchObject({
+        status: 412,
+        message: `the template's webhook is not a valid URL: ${name}`,
+      });
+    }
+  });
+
+  test('one that could not be read names all it looked at', () => {
+    const checked = slackTemplate({
+      id: 'checked',
+      title: 'Checked',
+      props: z.strictObject({}),
+      preview: {},
+      webhook: (env: Record<string, string | undefined>) =>
+        new URL((env.ENVIRONMENT === 'production' ? env.LIVE : (env.OVER ?? env.TEAM)) ?? '').href,
+      content: () => ({ text: 'Hi' }),
+    });
+    const project = defineConfig({ workflows: [], templates: { slack: { checked } } });
+    const status = (env: Record<string, string>) => webhookStatus('slack', project, 'checked', env);
+    /* The override is optional: naming it alone would point away from the one that is wrong. */
+    expect(status({ TEAM: 'hooks.slack.com/x' })).toEqual({
+      state: 'failed',
+      variables: ['OVER', 'TEAM'],
+    });
+    expect(status({ OVER: 'hooks.slack.com/x' })).toEqual({
+      state: 'invalid',
+      variables: ['OVER'],
+    });
+    expect(status({})).toEqual({ state: 'missing', variables: ['OVER', 'TEAM'] });
+  });
+
+  test('names ENVIRONMENT when that alone leaves no webhook, and says when webhook() threw', async () => {
+    const withWebhook = (
+      webhook: (env: Record<string, string | undefined>) => string | undefined
+    ) =>
+      defineConfig({
+        workflows: [],
+        templates: {
+          slack: {
+            live: slackTemplate({
+              id: 'live',
+              title: 'Live',
+              props: z.strictObject({}),
+              preview: {},
+              webhook,
+              content: () => ({ text: 'Hi' }),
+            }),
+          },
+        },
+      });
+    const env = { LIVE: SLACK };
+    const liveOnly = withWebhook((all) =>
+      all.ENVIRONMENT === 'production' ? all.LIVE : undefined
+    );
+    const byName = withWebhook((all) => ({ production: all.LIVE })[all.ENVIRONMENT ?? '']);
+    for (const project of [liveOnly, byName]) {
+      expect(webhookStatus('slack', project, 'live', env)).toEqual({
+        state: 'missing',
+        variables: ['ENVIRONMENT'],
+      });
+    }
+    const broken = withWebhook(() => {
+      throw new Error('bug');
+    });
+    expect(webhookStatus('slack', broken, 'live', env)).toEqual({ state: 'failed', variables: [] });
+    await expect(
+      sendTestWebhook({ channel: 'slack', config: broken, request: { key: 'live' }, env })
+    ).rejects.toMatchObject({
+      status: 412,
+      message: "the template's webhook could not be read: its webhook() threw",
+    });
+  });
+
+  test('a URL with credentials is refused, not quoted', () => {
+    const env = { WEBHOOK_SLACK_CS: 'https://user:secret@proxy.example/hook' };
+    expect(webhookStatus('slack', config, 'churn', env)).toEqual({
+      state: 'invalid',
+      variables: ['WEBHOOK_SLACK_CS'],
+    });
+  });
+
+  test('does not go to another webhook than the one shown', async () => {
+    const sent: unknown[] = [];
+    const send = (own: string | undefined, url: string) =>
+      sendTestWebhook({
+        channel: 'slack',
+        config,
+        request: parseWebhookRequest('slack', JSON.stringify({ key: 'churn', own })),
+        env: { WEBHOOK_SLACK_CS: url },
+        senders: () => ({
+          send: (message) => {
+            sent.push(message.template);
+            return Promise.resolve(undefined);
+          },
+        }),
+      });
+    const { id } = webhookStatus('slack', config, 'churn', { WEBHOOK_SLACK_CS: SLACK });
+    await expect(send(id, `${SLACK}-live`)).rejects.toMatchObject({ status: 409 });
+    /* A page from before this check. */
+    expect(() => send(undefined, SLACK)).toThrow(/reload the page/);
+    expect(sent).toEqual([]);
+    await send(id, SLACK);
+    expect(sent).toEqual(['churn']);
+  });
+
+  test('asks Discord to answer once the message is saved; a refusal it cannot read stays one', async () => {
+    const original = globalThis.fetch;
+    const urls: string[] = [];
+    let response = new Response('{}', { status: 200 });
+    globalThis.fetch = (input) => {
+      urls.push(input instanceof Request ? input.url : String(input));
+      return Promise.resolve(response);
+    };
+    const send = () =>
+      sendTestWebhook({
+        channel: 'discord',
+        config,
+        request: { key: 'joined' },
+        env: { WEBHOOK_DISCORD: `${DISCORD}?thread_id=7` },
+      });
+    try {
+      await send();
+      expect(urls).toEqual([`${DISCORD}?thread_id=7&wait=true`]);
+      const broken = new ReadableStream({ start: (stream) => stream.error(new Error('cut')) });
+      response = new Response(broken, { status: 400 });
+      await expect(send()).rejects.toMatchObject({
+        status: 502,
+        message: 'not delivered: HTTP 400',
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  test('says what Discord said to a message it refuses', async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(new Response('{"embeds":["0"]}', { status: 400 }));
+    try {
+      await expect(
+        sendTestWebhook({
+          channel: 'discord',
+          config,
+          request: { key: 'joined' },
+          env: { WEBHOOK_DISCORD: DISCORD },
+        })
+      ).rejects.toMatchObject({
+        status: 502,
+        message: 'not delivered: HTTP 400: {"embeds":["0"]}',
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  test('a pasted URL has to be a webhook of that service', () => {
+    expect(isWebhookUrl('slack', SLACK)).toBe(true);
+    expect(isWebhookUrl('discord', DISCORD)).toBe(true);
+    expect(isWebhookUrl('discord', 'https://discordapp.com/api/v10/webhooks/1/x')).toBe(true);
+    for (const url of [
+      DISCORD,
+      'http://hooks.slack.com/services/T0/B0/x',
+      'https://hooks.slack.com.evil.test/services/T0/B0/x',
+      'https://hooks.slack.com@evil.test/services/x',
+      'https://hooks.slack.com:8443/services/x',
+      'https://hooks.slack.com/',
+      'http://localhost:8080/',
+      'nope',
+      42,
+    ]) {
+      expect(isWebhookUrl('slack', url)).toBe(false);
+    }
+    expect(isWebhookUrl('discord', 'https://discord.com/api/users/@me')).toBe(false);
+    expect(() =>
+      parseWebhookRequest('slack', JSON.stringify({ key: 'churn', webhook: DISCORD }))
+    ).toThrow(/expected a Slack incoming webhook/);
+  });
+
+  test('posts what the template says to its own webhook, or to the one given', async () => {
+    const posted: { url: string; body: unknown }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = ((url: string, init?: RequestInit) => {
+      posted.push({ url, body: JSON.parse(init?.body as string) });
+      return Promise.resolve(new Response('ok'));
+    }) as typeof fetch;
+    try {
+      const env = { WEBHOOK_SLACK_CS: SLACK };
+      /* Through the real sender, which reads the template's `webhook(env)` itself. */
+      await sendTestWebhook({ channel: 'slack', config, request: { key: 'churn' }, env });
+      const other = `${SLACK}-other`;
+      await sendTestWebhook({
+        channel: 'slack',
+        config,
+        request: { key: 'churn', props: { plan: 'free' }, webhook: other },
+        env,
+      });
+      expect(posted).toEqual([
+        { url: SLACK, body: { text: 'A pro subscriber left' } },
+        { url: other, body: { text: 'A free subscriber left' } },
+      ]);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  test('says what it could not do', async () => {
+    const attempt = (
+      request: Parameters<typeof sendTestWebhook>[0]['request'],
+      env: Record<string, string>,
+      senders?: SenderFactory
+    ) =>
+      sendTestWebhook({
+        channel: 'slack',
+        config,
+        request,
+        env,
+        ...(senders === undefined ? {} : { senders }),
+      });
+    await expect(attempt({ key: 'churn' }, {})).rejects.toMatchObject({
+      status: 412,
+      message: "the template's webhook is not set: WEBHOOK_SLACK_CS",
+    });
+    await expect(attempt({ key: 'nope' }, {})).rejects.toMatchObject({ status: 404 });
+    await expect(
+      attempt({ key: 'churn', props: { plan: 1 } }, { WEBHOOK_SLACK_CS: SLACK })
+    ).rejects.toMatchObject({ status: 422, issues: [{ path: 'plan' }] });
+    /* Settled without being delivered is a success to a journey, and a failure here. */
+    const { senders } = capture(() => Promise.resolve({ delivered: false, reason: 'no_service' }));
+    await expect(
+      attempt({ key: 'churn' }, { WEBHOOK_SLACK_CS: SLACK }, senders)
+    ).rejects.toMatchObject({
+      status: 502,
+      message: 'not delivered: no_service. The webhook was deleted or turned off.',
+    });
+  });
+});
 
 describe('push', () => {
   const apns = { topic: 'io.acme.app', keyId: 'KEY', teamId: 'TEAM' };
@@ -306,33 +618,6 @@ describe('push', () => {
     ).rejects.toThrow(/^sandbox: BadEnvironmentKeyInToken; production: BadDeviceToken/);
     await expect(attempt('neither')).rejects.toThrow(/does not know this token/);
     expect(tried).toEqual(['sandbox', 'production']);
-  });
-
-  test('refuses a template it does not have, and props the template does', async () => {
-    const send = (key: string, props?: Record<string, unknown>) =>
-      sendTestPush({
-        config,
-        request: {
-          key,
-          platform: 'web',
-          to: { token: '{"endpoint":"x"}' },
-          publicKey: 'studio-public',
-          ...(props === undefined ? {} : { props }),
-        },
-        env: {},
-        vapid,
-        senders: () => ({
-          send: (message) => {
-            renderPushContent(nudge, message.props);
-            return Promise.resolve(undefined);
-          },
-        }),
-      });
-    await expect(send('nope')).rejects.toMatchObject({ status: 404 });
-    await expect(send('nudge', { name: 1 })).rejects.toMatchObject({
-      status: 422,
-      issues: [{ path: 'name' }],
-    });
   });
 
   test('takes one platform and one token', () => {

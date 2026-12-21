@@ -16,12 +16,17 @@ import { parseDevVars } from '../cloudflare-config';
 export { TestSendError } from './test-send-request';
 import {
   PUSH_WORKER,
+  WEBHOOK_CHANNELS,
   findDevices,
+  isWebhookChannel,
   parseDevicesRequest,
   parsePushRequest,
+  parseWebhookRequest,
   pushStatus,
   sendTestPush,
+  sendTestWebhook,
   studioVapidKeys,
+  webhookStatus,
 } from './test-send-channels';
 import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
 
@@ -324,8 +329,8 @@ function readBody(req: IncomingMessage, limit = 1_000_000): Promise<string> {
 }
 
 /**
- * `GET /__studio/test-send` answers which provider an email would go through; with `?channel=push`,
- * what a push can be sent to. `POST /__studio/test-send/<channel>`
+ * `GET /__studio/test-send` answers which provider an email would go through; with `?channel=&key=`,
+ * what a push, Slack or Discord template can be sent to. `POST /__studio/test-send/<channel>`
  * sends. `rejection` is the studio's own-origin check (`studioRequestRejection`), passed in so this
  * module does not import the server's.
  */
@@ -400,6 +405,20 @@ export function testSendPlugin(options: {
     const { who, platform } = parseDevicesRequest(body);
     return findDevices(await stats(dev), who, platform);
   };
+  for (const channel of WEBHOOK_CHANNELS) {
+    senders[`/${channel}`] = async (dev, body) => {
+      const request = parseWebhookRequest(channel, body);
+      const result = await sendTestWebhook({
+        channel,
+        config: await projectConfig(dev),
+        request,
+        env: readProjectEnv(envDirs),
+      });
+      dev.config.logger.info(`[sendwend] test ${channel} message '${request.key}' posted`);
+      return result;
+    };
+  }
+
   return {
     name: 'sendwend-studio:test-send',
     resolveId: (id) => (id === rendererModule(configPath) ? id : undefined),
@@ -429,6 +448,7 @@ export function testSendPlugin(options: {
             return;
           }
           const channel = url.searchParams.get('channel') ?? 'email';
+          const key = url.searchParams.get('key') ?? '';
           void answer(res, async (dev) => {
             const env = readProjectEnv(envDirs);
             if (channel === 'email') {
@@ -442,6 +462,7 @@ export function testSendPlugin(options: {
             const config = await projectConfig(dev);
             if (channel === 'push')
               return pushStatus(config, env, studioVapidKeys, () => stats(dev));
+            if (isWebhookChannel(channel)) return webhookStatus(channel, config, key, env);
             throw new TestSendError(404, `no test send for '${channel}'`);
           });
           return;

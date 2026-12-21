@@ -2,14 +2,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { type JourneyConfig, type PushTemplate, isConfig, isPushTemplate } from 'sendwend';
+import {
+  type DiscordTemplate,
+  type JourneyConfig,
+  type PushTemplate,
+  type SlackTemplate,
+  isConfig,
+  isDiscordTemplate,
+  isPushTemplate,
+  isSlackTemplate,
+} from 'sendwend';
 import { channelsFromConfig, createProviderCache, http2Fetch } from 'sendwend/node';
 import { type VapidKeys, generateVapidKeys } from 'sendwend/webpush';
 import type { DeviceOwner, StatsSource } from '../config';
 import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
 
 /**
- * Test sends to a device, through the senders a deployed journey uses
+ * Test sends to Slack, Discord and a device, through the senders a deployed journey uses
  * (`channelsFromConfig`): the same rendering, the same request, the same reading of the answer.
  * Only who receives it is the studio's to say.
  */
@@ -18,7 +27,11 @@ type MessageSender = ReturnType<typeof channelsFromConfig>;
 type OutboundMessage = Parameters<MessageSender['send']>[0];
 
 /** Only for tests: the sender the config and environment would get. */
-export type SenderFactory = (config: JourneyConfig, env: Env) => MessageSender;
+export type SenderFactory = (
+  config: JourneyConfig,
+  env: Env,
+  options?: { fetch?: typeof fetch }
+) => MessageSender;
 
 /*
  * For as long as the studio runs: Apple refuses a sender that signs a new token for every push
@@ -27,10 +40,11 @@ export type SenderFactory = (config: JourneyConfig, env: Env) => MessageSender;
 const providers = createProviderCache();
 const apnsFetch = http2Fetch();
 
-const projectSenders: SenderFactory = (config, env) =>
+const projectSenders: SenderFactory = (config, env, options) =>
   channelsFromConfig(config, env as unknown as Parameters<typeof channelsFromConfig>[1], {
     apnsFetch,
     providers,
+    ...options,
   });
 
 function projectConfig(config: unknown): JourneyConfig {
@@ -131,6 +145,8 @@ function refusal(reason: string): string {
 }
 
 const HINTS: Record<string, string> = {
+  UnknownWebhook: 'The webhook was deleted, or its URL is not complete.',
+  no_service: 'The webhook was deleted or turned off.',
   BadDeviceToken: 'APNs does not know this token, in sandbox or in production.',
   DeviceTokenNotForTopic: 'The token is another app’s: check push.apns.topic.',
   Unregistered: 'The app was removed from the device, or the token is an old one.',
@@ -138,6 +154,239 @@ const HINTS: Record<string, string> = {
   SENDER_ID_MISMATCH: 'The token belongs to another Firebase project.',
   INVALID_ARGUMENT: 'FCM did not accept the token.',
 };
+
+const has = (env: Env, name: string): boolean => (env[name] ?? '').trim() !== '';
+
+/**
+ * The environment a test is sent in. `ENVIRONMENT` unset means production to a deployed host, but
+ * here someone trying a template out: a webhook chosen by it is the test channel's, and a phone at
+ * hand runs a build from Xcode, whose token is a sandbox one. The APNs relay is for workerd, which
+ * has no HTTP/2; Node speaks to APNs itself.
+ */
+function sendEnvOf(env: Env): Env {
+  const { APNS_RELAY_ORIGIN: _, ...rest } = env;
+  return { ...rest, ENVIRONMENT: has(env, 'ENVIRONMENT') ? env.ENVIRONMENT : 'development' };
+}
+
+/* ---------------------------- Slack and Discord ---------------------------- */
+
+export const WEBHOOK_CHANNELS = ['slack', 'discord'] as const;
+export type WebhookChannel = (typeof WEBHOOK_CHANNELS)[number];
+
+export const isWebhookChannel = (value: string): value is WebhookChannel =>
+  (WEBHOOK_CHANNELS as readonly string[]).includes(value);
+
+/** What the page may know: which variables name the template's webhook, never the URL. */
+export interface WebhookStatus {
+  /**
+   * The template's own webhook: usable, not set, set to what is not a URL, or its `webhook()`
+   * failed in a way that does not tell the two apart.
+   */
+  state: 'ready' | 'missing' | 'invalid' | 'failed';
+  /** Those that hold it; those to look at when it is not usable. */
+  variables: string[];
+  /** Tells a usable one from the next, and nothing of its URL: sent back with a send. */
+  id?: string;
+}
+
+function webhookTemplate(
+  channel: WebhookChannel,
+  config: JourneyConfig,
+  key: string
+): SlackTemplate | DiscordTemplate {
+  return channel === 'slack'
+    ? templateOf(config.templates?.slack, isSlackTemplate, channel, key)
+    : templateOf(config.templates?.discord, isDiscordTemplate, channel, key);
+}
+
+/** The template's webhook in this environment: the URL for a send, and what the page may know of it. */
+function readWebhook(
+  template: SlackTemplate | DiscordTemplate,
+  env: Env
+): WebhookStatus & { url?: string } {
+  const sending = sendEnvOf(env);
+  const read = new Set<string>();
+  const watched = new Proxy(sending, {
+    get(target, name) {
+      if (typeof name === 'string') read.add(name);
+      return Reflect.get(target, name) as unknown;
+    },
+  });
+  let url: unknown;
+  let threw = false;
+  try {
+    url = template.webhook(watched);
+  } catch {
+    /* Its message may quote the value it did not like, which is a secret: the names are enough. */
+    threw = true;
+  }
+  /* It picks a webhook and never holds one: named only when nothing else explains its absence. */
+  const byMode = read.delete('ENVIRONMENT') ? ['ENVIRONMENT'] : [];
+  const names = [...read];
+  /* It may read more than the one it uses, such as a fallback. */
+  const holding = names.filter((name) => url !== undefined && sending[name] === url);
+  if (typeof url === 'string' && isHttpUrl(url)) {
+    const id = createHash('sha256').update(url).digest('hex').slice(0, 16);
+    return { state: 'ready', url, id, variables: holding.length > 0 ? holding : names };
+  }
+  const set = names.filter((name) => has(sending, name));
+  const unset = names.filter((name) => !has(sending, name));
+  if (threw && (names.length === 0 || (set.length > 0 && unset.length > 0))) {
+    return { state: 'failed', variables: names.length > 0 ? names : byMode };
+  }
+  const missing = threw ? set.length === 0 : typeof url !== 'string' || url.trim() === '';
+  return missing
+    ? { state: 'missing', variables: unset.length > 0 ? unset : byMode.length > 0 ? byMode : names }
+    : { state: 'invalid', variables: holding.length > 0 ? holding : set };
+}
+
+function isHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    /* fetch refuses one with credentials, and quotes all of it. */
+    return ['http:', 'https:'].includes(url.protocol) && url.username === '' && url.password === '';
+  } catch {
+    return false;
+  }
+}
+
+export function webhookStatus(
+  channel: WebhookChannel,
+  config: unknown,
+  key: string,
+  env: Env
+): WebhookStatus {
+  const { url: _, ...status } = readWebhook(
+    webhookTemplate(channel, projectConfig(config), key),
+    env
+  );
+  return status;
+}
+
+/**
+ * Whether a pasted URL is an incoming webhook of that service, and nothing else: the dev server
+ * makes the request, so it must not be told to make one anywhere the page likes.
+ */
+export function isWebhookUrl(channel: WebhookChannel, value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') {
+    return false;
+  }
+  return channel === 'slack'
+    ? url.hostname === 'hooks.slack.com' &&
+        /^\/(?:services|workflows|triggers)\/./.test(url.pathname)
+    : /^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/.test(url.hostname) &&
+        /^\/api\/(?:v\d+\/)?webhooks\/\d+\/./.test(url.pathname);
+}
+
+export interface WebhookRequest {
+  key: string;
+  props?: Record<string, unknown>;
+  /** The `id` of the template's own webhook as shown: a send must not go to another one. */
+  own?: string;
+  /** A webhook given for this send; the template's own without one. */
+  webhook?: string;
+}
+
+export function parseWebhookRequest(channel: WebhookChannel, body: string): WebhookRequest {
+  const { rest, ...common } = parseBody(body);
+  if (rest.webhook === undefined) {
+    if (typeof rest.own !== 'string') {
+      throw new TestSendError(
+        400,
+        'expected `webhook`, or `own`, the template’s webhook as shown: reload the page'
+      );
+    }
+    return { ...common, own: rest.own };
+  }
+  if (!isWebhookUrl(channel, rest.webhook)) {
+    throw new TestSendError(
+      400,
+      channel === 'slack'
+        ? 'expected a Slack incoming webhook, https://hooks.slack.com/services/…'
+        : 'expected a Discord webhook, https://discord.com/api/webhooks/…'
+    );
+  }
+  return { ...common, webhook: rest.webhook };
+}
+
+export async function sendTestWebhook(options: {
+  channel: WebhookChannel;
+  config: unknown;
+  request: WebhookRequest;
+  env: Env;
+  senders?: SenderFactory;
+}): Promise<{ target: 'template' | 'given' }> {
+  const { channel, request, env } = options;
+  const config = projectConfig(options.config);
+  const template = webhookTemplate(channel, config, request.key);
+  const own = readWebhook(template, env);
+  const url = request.webhook ?? own.url;
+  if (url === undefined) {
+    const names =
+      own.variables.join(', ') ||
+      (own.state === 'failed' ? 'its webhook() threw' : 'its webhook() returned nothing');
+    const problem = {
+      invalid: 'is not a valid URL',
+      failed: 'could not be read',
+      missing: 'is not set',
+      ready: 'is not set',
+    }[own.state];
+    throw new TestSendError(412, `the template's webhook ${problem}: ${names}`);
+  }
+  if (request.webhook === undefined && request.own !== undefined && request.own !== own.id) {
+    throw new TestSendError(
+      409,
+      "the template's webhook changed since it was shown; see where it posts now, and send again"
+    );
+  }
+  /* What the service said to a refusal: the sender keeps the status of a Discord one, not the text. */
+  let said = '';
+  const listening: typeof fetch = async (input, init) => {
+    const response = await fetch(input, init);
+    if (!response.ok) {
+      /* A refusal stays one when its text cannot be read. */
+      const text = await response
+        .clone()
+        .text()
+        .catch(() => '');
+      said = text.trim().slice(0, 500);
+    }
+    return response;
+  };
+  let postTo = url;
+  if (channel === 'discord') {
+    /* Without it Discord answers before it saves the message, and says nothing when it does not. */
+    const waiting = new URL(url);
+    waiting.searchParams.set('wait', 'true');
+    postTo = waiting.href;
+  }
+  const only = { [template.id]: { ...template, webhook: () => postTo } };
+  const sender = (options.senders ?? projectSenders)(
+    { ...config, templates: { [channel]: only } },
+    env,
+    { fetch: listening }
+  );
+  try {
+    await deliver(sender, {
+      channel,
+      template: template.id,
+      props: (request.props ?? { ...template.preview }) as OutboundMessage['props'],
+    });
+  } catch (error) {
+    if (!(error instanceof TestSendError) || said === '' || error.message.includes(said)) {
+      throw error;
+    }
+    throw new TestSendError(error.status, `${error.message}: ${said}`, error.issues, error.reason);
+  }
+  return { target: request.webhook === undefined ? 'template' : 'given' };
+}
 
 /* ----------------------------------- Push ---------------------------------- */
 
@@ -160,18 +409,6 @@ export interface PushStatus {
    */
   lookup: 'ready' | 'no_source' | 'no_devices' | 'failed';
   lookupError?: string;
-}
-
-const has = (env: Env, name: string): boolean => (env[name] ?? '').trim() !== '';
-
-/**
- * The environment a push is sent in. `ENVIRONMENT` unset means production to a deployed host, but
- * here a phone at hand, running a build from Xcode, whose token is a sandbox one. The relay is for
- * workerd, which has no HTTP/2; Node speaks to APNs itself.
- */
-function pushEnv(env: Env): Env {
-  const { APNS_RELAY_ORIGIN: _, ...rest } = env;
-  return { ...rest, ENVIRONMENT: has(env, 'ENVIRONMENT') ? env.ENVIRONMENT : 'development' };
 }
 
 const apnsEnvironmentOf = (
@@ -283,7 +520,7 @@ export async function sendTestPush(options: {
     'push',
     request.key
   );
-  let sendEnv = pushEnv(env);
+  let sendEnv = sendEnvOf(env);
   let { push } = config;
   if (request.platform === 'web') {
     const { keys } = await webKeys(config, env, vapid);
