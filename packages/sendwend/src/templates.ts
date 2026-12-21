@@ -277,7 +277,7 @@ export function registryValidator(registry: TemplateRegistry): {
   describe(message: {
     channel: string;
     template: string;
-  }): { topic?: string | null; redelivery?: 'resend' } | undefined;
+  }): { topic?: string | null; redelivery?: 'resend'; sensitive?: true } | undefined;
 } {
   const email = indexTemplates('email', registry.email);
   const push = indexTemplates('push', registry.push);
@@ -313,7 +313,12 @@ export function registryValidator(registry: TemplateRegistry): {
         entry.redelivery === 'resend' ? { redelivery: 'resend' as const } : {};
       if (channel === 'email' || channel === 'push') {
         const entry = (channel === 'email' ? email : push).get(template);
-        return entry === undefined ? undefined : { topic: entry.topic, ...resend(entry) };
+        if (entry === undefined) return undefined;
+        return {
+          topic: entry.topic,
+          ...resend(entry),
+          ...(entry.sensitive === true ? { sensitive: true as const } : {}),
+        };
       }
       if (channel === 'discord' || channel === 'slack') {
         const entry = (channel === 'discord' ? discord : slack).get(template);

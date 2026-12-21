@@ -446,10 +446,11 @@ function policyOf(node: Extract<NodeIR, { type: 'message' }>, ctx: JourneyContex
 function carried(
   node: Extract<NodeIR, { type: 'message' }>,
   policy: MessagePolicy
-): { topic?: string | null; redelivery?: 'resend' } {
+): { topic?: string | null; redelivery?: 'resend'; sensitive?: true } {
   return {
     ...(node.channel === 'email' || node.channel === 'push' ? { topic: policy.topic ?? null } : {}),
     ...(policy.redelivery === 'resend' ? { redelivery: 'resend' as const } : {}),
+    ...(policy.sensitive === true ? { sensitive: true as const } : {}),
   };
 }
 

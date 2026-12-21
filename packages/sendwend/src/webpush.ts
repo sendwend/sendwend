@@ -1,7 +1,7 @@
 import type { MessageSender, OutboundMessage, SendResult } from './engine';
 import { PermanentError, isRetryableStatus } from './engine/retry';
 import { base64url, fromBase64 } from './jwt';
-import type { PushRenderer } from './push';
+import { type PushRenderer, pushContent } from './push';
 
 /**
  * `sendwend/webpush` — browser push through the standard Web Push protocol: VAPID
@@ -397,6 +397,7 @@ export class WebPushSender implements MessageSender {
       return { delivered: false, reason: 'InvalidSubscription' };
     }
     const content = await this.options.render(message.template, message.props);
+    await message.tracking?.commit?.(pushContent(subscription.endpoint, content));
     const payload = utf8(
       JSON.stringify({
         ...content,

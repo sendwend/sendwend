@@ -39,7 +39,11 @@ export interface PushPreviewProps {
   body: string;
   scheme: 'light' | 'dark';
   zoom: number;
+  /** Which lock screens to draw; both by default. A sent copy shows the one it went to. */
+  platforms?: readonly PushPlatform[];
 }
+
+export type PushPlatform = 'ios' | 'android';
 
 /** The keynote clock: every device mockup shows 9:41. */
 const CLOCK = '9:41';
@@ -523,15 +527,26 @@ function AndroidDevice({
   );
 }
 
-export function PushPreview({ appName, title, body, scheme, zoom }: PushPreviewProps) {
+export function PushPreview({
+  appName,
+  title,
+  body,
+  scheme,
+  zoom,
+  platforms = ['ios', 'android'],
+}: PushPreviewProps) {
   const dark = scheme === 'dark';
   return (
     <div
       className="flex flex-wrap items-start justify-center gap-12"
       style={{ transform: `scale(${zoom})`, transformOrigin: 'top center' }}
     >
-      <IosDevice appName={appName} title={title} body={body} dark={dark} />
-      <AndroidDevice appName={appName} title={title} body={body} dark={dark} />
+      {platforms.includes('ios') && (
+        <IosDevice appName={appName} title={title} body={body} dark={dark} />
+      )}
+      {platforms.includes('android') && (
+        <AndroidDevice appName={appName} title={title} body={body} dark={dark} />
+      )}
     </div>
   );
 }

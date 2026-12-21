@@ -270,7 +270,153 @@ describe('observer', () => {
 
   test('without an origin, emails go out untracked while preserving messageId', async () => {
     const observer = reportingObserver(reporting(), undefined);
-    expect(await observer.messagePrepared?.(email())).toEqual({ messageId: expect.any(String) });
+    expect(await observer.messagePrepared?.(email())).toEqual({
+      messageId: expect.any(String),
+      commit: expect.any(Function),
+    });
+  });
+});
+
+describe('message content', () => {
+  const content = {
+    channel: 'email' as const,
+    recipient: 'ada@example.com',
+    from: 'Acme <hello@acme.test>',
+    subject: 'Welcome, Ada',
+    html: '<p>Hi Ada</p>',
+  };
+  const stored = async () =>
+    (
+      await pg.query<{ message_id: string; recipient: string; content: unknown }>(
+        'SELECT message_id, recipient, content FROM workflow.message_content ORDER BY message_id'
+      )
+    ).rows;
+
+  test('what an email said is kept under its copy, without the recipient in the content', async () => {
+    const observer = reportingObserver(reporting(), 'https://wf.example.com');
+    const tracking = await observer.messagePrepared?.(email());
+    await tracking?.commit?.(content);
+    expect(await stored()).toEqual([
+      {
+        message_id: tracking?.messageId,
+        recipient: 'ada@example.com',
+        content: {
+          channel: 'email',
+          from: 'Acme <hello@acme.test>',
+          subject: 'Welcome, Ada',
+          html: '<p>Hi Ada</p>',
+        },
+      },
+    ]);
+  });
+
+  test('without a tracking origin too, and a retried send keeps the last attempt', async () => {
+    const observer = reportingObserver(reporting(), undefined);
+    const tracking = await observer.messagePrepared?.(email());
+    await tracking?.commit?.(content);
+    await tracking?.commit?.({ ...content, subject: 'Welcome back, Ada' });
+    const rows = await stored();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].content).toMatchObject({ subject: 'Welcome back, Ada' });
+  });
+
+  test('keeping content never stops a send: a failed write is logged and the copy goes', async () => {
+    const real = reporting();
+    const failing = Object.assign(
+      Object.create(Object.getPrototypeOf(real) as object) as object,
+      real,
+      {
+        recordContent: () =>
+          Promise.reject(new Error('22P05: unsupported Unicode escape sequence')),
+      }
+    ) as typeof real;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const observer = reportingObserver(failing, 'https://wf.example.com');
+    const tracking = await observer.messagePrepared?.(email());
+    tracking?.link?.('https://acme.test/a', 'link');
+    await expect(tracking?.commit?.(content)).resolves.toBeUndefined();
+    expect(logged).toHaveBeenCalledWith(
+      expect.stringContaining('keeping what message'),
+      expect.any(Error)
+    );
+    logged.mockRestore();
+    /* The links were recorded first: a click on them still counts. */
+    const links = await pg.query('SELECT url FROM workflow.message_link');
+    expect(links.rows).toEqual([{ url: 'https://acme.test/a' }]);
+    expect(await stored()).toEqual([]);
+  });
+
+  test('the subject, or a push title and body, also sit in plain columns', async () => {
+    const observer = reportingObserver(reporting(), undefined);
+    const tracking = await observer.messagePrepared?.(email());
+    await tracking?.commit?.({ ...content, subject: `Hi\u0000 Ada ${'🎄'.slice(0, 1)}` });
+    const rows = await pg.query<{ title: string; body: string | null }>(
+      'SELECT title, body FROM workflow.message_content'
+    );
+    expect(rows.rows).toEqual([{ title: 'Hi Ada \uFFFD', body: null }]);
+  });
+
+  test('a push keeps its notification and the device it went to', async () => {
+    const observer = reportingObserver(reporting(), undefined);
+    const push = email({
+      channel: 'push',
+      device: { token: 'tok', platform: 'ios' },
+      recipient: 'tok',
+      idempotencyKey: 'i1:n1:tok',
+    });
+    const tracking = await observer.messagePrepared?.(push);
+    await tracking?.commit?.({ channel: 'push', recipient: 'tok', title: 'Hi', body: 'Come back' });
+    expect(await stored()).toEqual([
+      {
+        message_id: tracking?.data?.message_id,
+        recipient: 'tok',
+        content: { channel: 'push', title: 'Hi', body: 'Come back' },
+      },
+    ]);
+  });
+
+  test('a sensitive template keeps nothing, and neither does a host that keeps no content', async () => {
+    const sensitive = reportingObserver(reporting(), 'https://wf.example.com');
+    const code = await sensitive.messagePrepared?.(email({ sensitive: true }));
+    await code?.commit?.(content);
+    const off = reportingObserver(reporting(), undefined, { keepContent: false });
+    const plain = await off.messagePrepared?.(email({ idempotencyKey: 'i1:n2', nodeId: 'n2' }));
+    await plain?.commit?.(content);
+    expect(await stored()).toEqual([]);
+    // The copies themselves are recorded as ever
+    expect((await pg.query('SELECT 1 FROM workflow.message')).rows).toHaveLength(2);
+  });
+
+  test('the prune forgets content sent before the cut-off, oldest first, and keeps the copies', async () => {
+    const store = database.storeIn();
+    const observer = reportingObserver(store.reporting, undefined);
+    const day = 24 * 60 * 60_000;
+    const ids: string[] = [];
+    for (const [i, ago] of [40, 31, 1].entries()) {
+      vi.useFakeTimers({ now: Date.now() - ago * day, toFake: ['Date'] });
+      const tracking = await observer.messagePrepared?.(
+        email({ idempotencyKey: `i1:n${i}`, nodeId: `n${i}` })
+      );
+      await tracking?.commit?.(content);
+      ids.push(tracking?.messageId ?? '');
+      vi.useRealTimers();
+    }
+    expect(await store.pruneMessageContent(Date.now() - 30 * day, 1)).toBe(1);
+    expect((await stored()).map((row) => row.message_id)).toEqual([ids[1], ids[2]]);
+    expect(await store.pruneMessageContent(Date.now() - 30 * day, 10)).toBe(1);
+    expect((await stored()).map((row) => row.message_id)).toEqual([ids[2]]);
+    expect((await pg.query('SELECT 1 FROM workflow.message')).rows).toHaveLength(3);
+  });
+
+  test('the sweep prunes by the retention it is given', async () => {
+    const store = database.storeIn();
+    const tracking = await reportingObserver(store.reporting, undefined).messagePrepared?.(email());
+    await tracking?.commit?.(content);
+    const env = {} as JourneyEnv;
+    await sweepSegments(env, store, undefined, undefined, { contentRetentionMs: 60_000 });
+    expect(await stored()).toHaveLength(1);
+    await sweepSegments(env, store, undefined, undefined, { contentRetentionMs: 0 });
+    expect(await stored()).toEqual([]);
   });
 });
 
@@ -776,7 +922,14 @@ describe('forgetUser', () => {
   };
 
   async function seed(store: PostgresJourneyStore) {
-    await sendEmail(['https://app.example.com/a']);
+    const { tracking } = await sendEmail(['https://app.example.com/a']);
+    await tracking?.commit?.({
+      channel: 'email',
+      recipient: 'ada@example.com',
+      from: 'hello@acme.test',
+      subject: 'Hi',
+      html: '<p>Hi</p>',
+    });
     await store.mergeProfile('u1', { email: 'ada@example.com' });
     await store.upsertDevice({ subject: 'u1', token: 't', platform: 'ios', at: 1 });
     await store.enterJourney({
@@ -802,7 +955,14 @@ describe('forgetUser', () => {
 
     expect(await forgetUser(env, 'u1', store)).toEqual({ ok: true, erased: true, pending: [] });
     expect(terminated).toEqual(['i9']);
-    for (const table of ['profile', 'device', 'entry', 'message', 'message_link']) {
+    for (const table of [
+      'profile',
+      'device',
+      'entry',
+      'message',
+      'message_link',
+      'message_content',
+    ]) {
       expect(await rowsOf(table)).toBe(0);
     }
     // The tombstone stays, marked erased: a later write about u1 is refused for good

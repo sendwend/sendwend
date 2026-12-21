@@ -185,6 +185,26 @@ describe('ApnsPushSender', () => {
     });
   });
 
+  test('commits what the notification says before it is posted', async () => {
+    const order: unknown[] = [];
+    const { fetchFn } = fakeFetch(200, undefined);
+    await sender(async (...args) => {
+      order.push('post');
+      return fetchFn(...args);
+    }).send({
+      ...message,
+      tracking: {
+        commit: async (content) => {
+          order.push(content);
+        },
+      },
+    });
+    expect(order).toEqual([
+      { channel: 'push', recipient: 'a1b2c3', title: 'Hi Ada', body: 'comeback body' },
+      'post',
+    ]);
+  });
+
   test('an origin override goes to the relay and names the real upstream', async () => {
     const { calls, fetchFn } = fakeFetch(200, undefined);
     await sender(fetchFn, { origin: 'http://localhost:9999', environment: 'production' }).send(

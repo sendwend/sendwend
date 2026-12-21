@@ -557,6 +557,38 @@ describe('EmailSender', () => {
     expect(sent[0].html).toContain('https://t.test/unsubscribe?u=');
     expect(sent[0].html).toContain('<img src="https://t.test/o.gif"');
   });
+
+  test('commits what the email says, as rendered: no pixel, no tracked links', async () => {
+    const committed: unknown[] = [];
+    const sender = new EmailSender({
+      render: async () => ({
+        from: { email: 'hi@acme.test', name: 'Acme' },
+        topic: null,
+        subject: 'Your receipt',
+        html: '<body><a href="https://acme.test/r">r</a></body>',
+      }),
+      transport: { send: async () => ({}) },
+    });
+    await sender.send({
+      ...message,
+      tracking: {
+        link: (url) => `https://t.test/l?u=${encodeURIComponent(url)}`,
+        pixel: 'https://t.test/o.gif',
+        commit: async (content) => {
+          committed.push(content);
+        },
+      },
+    });
+    expect(committed).toEqual([
+      {
+        channel: 'email',
+        recipient: 'ada@example.com',
+        from: 'Acme <hi@acme.test>',
+        subject: 'Your receipt',
+        html: '<body><a href="https://acme.test/r">r</a></body>',
+      },
+    ]);
+  });
 });
 
 describe('List-Unsubscribe headers', () => {

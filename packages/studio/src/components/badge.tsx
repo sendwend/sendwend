@@ -10,6 +10,8 @@ const BADGE = {
   blue: 'bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300',
   violet: 'bg-violet-50 text-violet-700 dark:bg-violet-950 dark:text-violet-300',
   accent: 'bg-accent-badge text-accent-text',
+  /** The accent turned down: a faint wash, for a column of many badges where full accent shouts. */
+  accentSoft: 'bg-accent-soft text-accent-soft-text',
 } as const;
 
 export type BadgeTone = keyof typeof BADGE;

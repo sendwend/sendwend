@@ -38,7 +38,7 @@ import type {
 } from './index';
 import { PostgresReporting } from './postgres-reporting';
 import { SegmentEngine } from './segments';
-import { type SqlClientLike, uuidv7 } from './sql';
+import { type SqlClientLike, uuidFloor, uuidv7 } from './sql';
 import {
   type ColumnType,
   DEFAULT_SCHEMA,
@@ -693,13 +693,32 @@ export class PostgresJourneyStore implements JourneyStore {
         pruned += 1;
       });
     }
+    await this.pruneMerged(before, limit);
+    return pruned;
+  }
+
+  async pruneMerged(before: number, limit: number): Promise<number> {
     // Merged subjects only stay to refuse writes that were on their way: long gone by now
-    await this.sql.query(
+    const rows = await this.sql.query(
       `DELETE FROM ${this.t.subject} WHERE id IN (
-         SELECT id FROM ${this.t.subject} WHERE kind = 'merged' AND seen_at < ${TS('$1')} LIMIT $2)`,
+         SELECT id FROM ${this.t.subject} WHERE kind = 'merged' AND seen_at < ${TS('$1')} LIMIT $2)
+       RETURNING 1 AS x`,
       [before, limit]
     );
-    return pruned;
+    return rows.length;
+  }
+
+  async pruneMessageContent(before: number, limit: number): Promise<number> {
+    // The copy's id is a UUID v7 minted at its send: every id below the first one of `before`'s
+    // millisecond was sent earlier, so the primary key alone finds them, oldest first
+    const rows = await this.sql.query(
+      `DELETE FROM ${this.t.messageContent} WHERE message_id IN (
+         SELECT message_id FROM ${this.t.messageContent} WHERE message_id < $1::uuid
+         ORDER BY message_id LIMIT $2)
+       RETURNING 1 AS x`,
+      [uuidFloor(before), limit]
+    );
+    return rows.length;
   }
 
   async entryOwner(instanceId: string): Promise<string | undefined> {
@@ -921,7 +940,12 @@ export class PostgresJourneyStore implements JourneyStore {
   /** Everything kept about a subject but its ids, on a transaction holding their lock. */
   private async deleteSubjectRows(tx: SqlClientLike, subject: string): Promise<void> {
     // Children before the copies they belong to
-    for (const child of [this.t.messageOpen, this.t.messageClick, this.t.messageLink]) {
+    for (const child of [
+      this.t.messageOpen,
+      this.t.messageClick,
+      this.t.messageLink,
+      this.t.messageContent,
+    ]) {
       await tx.query(
         `DELETE FROM ${child} WHERE message_id IN (SELECT id FROM ${this.t.message} WHERE subject_id = $1)`,
         [subject]

@@ -4,6 +4,10 @@ import { DEFAULT_SCHEMA } from 'sendwend/store';
 import {
   type EmailSubscriptionStatus,
   type Granularity,
+  type MessageContentView,
+  type MessageDetail,
+  type MessageLogEntry,
+  type MessageLogStatus,
   type MessageStat,
   type MetricChannel,
   type PerformanceTotals,
@@ -16,6 +20,9 @@ import {
   type TimelineItem,
   defineStats,
   parseEmailStatusFilter,
+  parseMessageLogChannel,
+  parseMessageLogStatus,
+  searchWords,
 } from './config';
 
 /** The most rows of each kind a person's timeline reads. */
@@ -390,6 +397,132 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
             where sm.subject_id = p.subject_id and sm.segment = ${segment})`;
     const email = status === undefined ? sql`true` : sql`${emailStatus} = ${status}`;
     return sql`${text} and ${member} and ${email}`;
+  };
+
+  /** A copy's status as the Messages page names it (`MessageLogStatus`): its furthest step. */
+  const statusOf = (row: MessageRow): MessageLogStatus =>
+    row.clicked_at !== null
+      ? 'clicked'
+      : row.opened_at !== null
+        ? 'human_opened'
+        : row.machine_touched
+          ? 'machine_opened'
+          : row.delivered
+            ? 'delivered'
+            : row.reason === null
+              ? 'sent'
+              : (SKIP_REASONS as readonly string[]).includes(row.reason)
+                ? 'skipped'
+                : 'undelivered';
+
+  /**
+   * The Messages page's filter over `message m`, `message_content c` and `profile p`: copies to a
+   * person (no Slack or Discord post), narrowed by text, channel and status.
+   */
+  const messageLogWhere = (search: string | undefined, channel: unknown, status: unknown) => {
+    /* Every word must match somewhere, in any order: "noah docs" is Noah's copies about docs. */
+    const wordMatches = (word: string) => {
+      const like = likeContains(word);
+      /* Workflows are named in their definitions, not in the table: match the names here. */
+      const named = [...workflowNames]
+        .filter(([, name]) => name.toLowerCase().includes(word.toLowerCase()))
+        .map(([id]) => id);
+      return sql`(m.subject_id = ${subjectOf(word)} or m.template ilike ${like}
+        or m.workflow ilike ${like} or m.workflow = any(${named})
+        or m.id::text = ${word.toLowerCase()} or m.provider_message_id = ${word}
+        or c.recipient ilike ${like} or c.title ilike ${like} or c.body ilike ${like}
+        or p.props->>'email' ilike ${like} or p.props->>'name' ilike ${like})`;
+    };
+    const text = searchWords(search).reduce(
+      (all, word) => sql`${all} and ${wordMatches(word)}`,
+      sql`true`
+    );
+    const wanted = parseMessageLogChannel(channel);
+    const onChannel =
+      wanted === undefined
+        ? sql`true`
+        : wanted === 'email'
+          ? sql`m.channel = 'email'`
+          : sql`m.channel like 'push%'`;
+    const ended = parseMessageLogStatus(status);
+    /* Each status is the copy's furthest step, so the filters never overlap. */
+    const untouched = sql`m.opened_at is null and m.clicked_at is null`;
+    const inStatus =
+      ended === undefined
+        ? sql`true`
+        : ended === 'clicked'
+          ? sql`m.human_clicked_at is not null`
+          : ended === 'human_opened'
+            ? sql`m.human_clicked_at is null and m.human_opened_at is not null`
+            : ended === 'machine_opened'
+              ? sql`m.human_clicked_at is null and m.human_opened_at is null
+                  and (m.opened_at is not null or m.clicked_at is not null)`
+              : ended === 'delivered'
+                ? sql`${untouched} and ${reached} is not null`
+                : ended === 'sent'
+                  ? sql`${untouched} and ${reached} is null and m.undelivered_reason is null`
+                  : ended === 'skipped'
+                    ? sql`${untouched} and ${isSkipped}`
+                    : sql`${untouched} and ${reached} is null and m.undelivered_reason is not null
+                        and not ${isSkipped}`;
+    return sql`${toPerson} and ${text} and ${onChannel} and ${inStatus}`;
+  };
+
+  const messageFrom = sql`${t('message')} m
+    left join ${t('message_content')} c on c.message_id = m.id
+    left join ${t('profile')} p on p.subject_id = m.subject_id`;
+
+  interface MessageRow {
+    id: string;
+    at: Date;
+    workflow: string;
+    template: string;
+    channel: string;
+    node_id: string;
+    person: string;
+    person_name: string | null;
+    recipient: string | null;
+    title: string | null;
+    delivered: boolean;
+    reason: string | null;
+    opened_at: Date | null;
+    clicked_at: Date | null;
+    /** Opened or clicked by anyone, a machine included. */
+    machine_touched: boolean;
+    has_content: boolean;
+  }
+
+  const messageColumns = (
+    at: (column: postgres.PendingQuery<postgres.Row[]>) => postgres.PendingQuery<postgres.Row[]>
+  ) => sql`m.id, ${at(sql`m.sent_at`)} as at, m.workflow, m.template, m.channel, m.node_id,
+    ${userIdOf(sql`m.subject_id`)} as person, p.props->>'name' as person_name, c.recipient,
+    c.title,
+    ${reached} is not null as delivered, m.undelivered_reason as reason,
+    ${at(sql`m.human_opened_at`)} as opened_at, ${at(sql`m.human_clicked_at`)} as clicked_at,
+    (m.opened_at is not null or m.clicked_at is not null) as machine_touched,
+    c.message_id is not null as has_content`;
+
+  const messageEntry = (row: MessageRow): MessageLogEntry => {
+    const iso = (value: Date | string | null) =>
+      value === null ? null : new Date(value).toISOString();
+    return {
+      id: row.id,
+      at: new Date(row.at).toISOString(),
+      workflow: row.workflow,
+      workflowName: workflowNames.get(row.workflow) ?? row.workflow,
+      template: row.template,
+      channel: row.channel,
+      nodeId: row.node_id,
+      person: row.person,
+      personName: row.person_name,
+      recipient: row.recipient,
+      title: row.title,
+      status: statusOf(row),
+      reason: row.reason,
+      openedAt: iso(row.opened_at),
+      clickedAt: iso(row.clicked_at),
+      hasContent: row.has_content,
+    };
   };
 
   /** The definitions live now: every workflow a trigger routes to, as its stored IR. */
@@ -985,6 +1118,49 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       return rows.at(0) ?? null;
     },
 
+    async messageLog({ limit, offset, search, channel, status }) {
+      const where = messageLogWhere(search, channel, status);
+      const { onJourneyClock } = await openClock();
+      // Newest first by the primary key: a copy's id is a UUID v7 minted when it was sent
+      const [counts, rows] = await Promise.all([
+        sql<{ total: number }[]>`select count(*)::int as total from ${messageFrom} where ${where}`,
+        sql<MessageRow[]>`select ${messageColumns(onJourneyClock)} from ${messageFrom}
+          where ${where} order by m.id desc limit ${limit} offset ${offset}`,
+      ]);
+      return { total: counts.at(0)?.total ?? 0, messages: rows.map(messageEntry) };
+    },
+
+    async message(id) {
+      // Not a UUID: no such copy, rather than a cast error from Postgres
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return null;
+      const { onJourneyClock } = await openClock();
+      const rows = await sql<
+        (MessageRow & {
+          delivered_at: Date | null;
+          provider_message_id: string | null;
+          topic: string | null;
+          unsubscribed_at: Date | null;
+          content: MessageContentView | string | null;
+        })[]
+      >`select ${messageColumns(onJourneyClock)}, ${onJourneyClock(sql`m.delivered_at`)} as delivered_at,
+          m.provider_message_id, m.topic, ${onJourneyClock(sql`m.unsubscribed_at`)} as unsubscribed_at,
+          c.content
+        from ${messageFrom} where m.id = ${id}::uuid`;
+      const row = rows.at(0);
+      if (row === undefined) return null;
+      const content = typeof row.content === 'string' ? JSON.parse(row.content) : row.content;
+      const detail: MessageDetail = {
+        ...messageEntry(row),
+        deliveredAt: row.delivered_at === null ? null : new Date(row.delivered_at).toISOString(),
+        providerMessageId: row.provider_message_id,
+        topic: row.topic,
+        unsubscribedAt:
+          row.unsubscribed_at === null ? null : new Date(row.unsubscribed_at).toISOString(),
+        content: content as MessageContentView | null,
+      };
+      return detail;
+    },
+
     async timeline(id) {
       const subject = subjectOf(id);
       const { onJourneyClock } = await openClock();
@@ -1013,6 +1189,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           order by entered_at desc limit ${TIMELINE_LIMIT}`,
           sql<
             {
+              id: string;
               at: Date;
               workflow: string;
               template: string;
@@ -1022,7 +1199,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
               reason: string | null;
             }[]
           >`
-          select ${at(sql`sent_at`)} as at, workflow, template, channel, node_id,
+          select id, ${at(sql`sent_at`)} as at, workflow, template, channel, node_id,
             ${reached} is not null as delivered, undelivered_reason as reason
           from ${t('message')} m where subject_id = ${subject}
           order by sent_at desc limit ${TIMELINE_LIMIT}`,
@@ -1096,6 +1273,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           template: row.template,
           channel: row.channel,
           nodeId: row.node_id,
+          messageId: row.id,
           status: row.delivered
             ? 'delivered'
             : row.reason === null

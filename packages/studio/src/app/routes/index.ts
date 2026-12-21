@@ -2,6 +2,7 @@ import { Route as rootRoute } from './__root';
 import { designSystemEntryRoute, designSystemIndexRoute, designSystemRoute } from './design-system';
 import { emailRoute, emailsIndexRoute } from './emails';
 import { homeRoute, settingsRedirect } from './home';
+import { messageRoute, messagesRoute } from './messages';
 import { workflowMetricsRoute } from './metrics';
 import { peopleRoute } from './people';
 import { personRoute } from './person';
@@ -16,6 +17,8 @@ export const routeTree = rootRoute.addChildren([
   workflowDetailRoute.addChildren([workflowCanvasRoute, workflowMetricsRoute]),
   peopleRoute,
   personRoute,
+  messagesRoute,
+  messageRoute,
   segmentsRoute,
   segmentDetailRoute.addChildren([segmentOverviewRoute]),
   emailsIndexRoute,

@@ -1,7 +1,7 @@
 import type { MessageSender, OutboundMessage, SendResult } from './engine';
 import { PermanentError, isRetryableStatus } from './engine/retry';
 import { base64ToText, base64url, pemToDer, toHex } from './jwt';
-import type { PushRenderer } from './push';
+import { type PushRenderer, pushContent } from './push';
 
 /**
  * `sendwend/apns` — iOS push delivery straight to the Apple Push
@@ -159,7 +159,9 @@ export class ApnsPushSender implements MessageSender {
     if (message.recipient === undefined) {
       throw new Error(`ApnsPushSender: no push token for '${message.subject}'`);
     }
-    const { title, body, image, url } = await this.options.render(message.template, message.props);
+    const rendered = await this.options.render(message.template, message.props);
+    const { title, body, image, url } = rendered;
+    await message.tracking?.commit?.(pushContent(message.recipient, rendered));
     // A notification service extension runs only for a mutable push: it attaches the image and
     // reports the device delivery (`delivered_url`)
     const mutable = image !== undefined || message.tracking?.data?.delivered_url !== undefined;

@@ -482,22 +482,45 @@ export async function failLostInstances(
   return failed;
 }
 
-/** How long a visitor who never signs in is kept after they were last heard from. */
-export const VISITOR_RETENTION_MS = 90 * 24 * 60 * 60_000;
-/** Visitors one sweep prunes: the next sweep goes on. */
-const VISITOR_PRUNE_BATCH = 100;
+/**
+ * How long a subject merged into a user is kept after the merge, to refuse a write that was on
+ * its way. A visitor who never signs in is kept for good, like a user (`store.pruneAnonymous`
+ * is the host's to call).
+ */
+export const MERGED_RETENTION_MS = 90 * 24 * 60 * 60_000;
+/** Merged subjects one sweep forgets: the next sweep goes on. */
+const MERGED_PRUNE_BATCH = 100;
 
 /** How many users one date-trigger page fans out to: a unit of resumable work (AWS checkpoints each). */
 export const SWEEP_PAGE_SIZE = 500;
 
+/** What the host tells the sweep's upkeep. */
+export interface MaintenanceOptions {
+  /**
+   * How long what each copy said stays in `message_content` (`contentRetentionMs(config)`);
+   * 30 days when absent. With 0 none is written, and whatever is left goes.
+   */
+  contentRetentionMs?: number;
+}
+
+/** How long what a copy said is kept when the host names no retention: 30 days. */
+export const CONTENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
+/** Copies whose content one sweep forgets: the next sweep goes on. */
+const CONTENT_PRUNE_BATCH = 5_000;
+
 /**
  * What the sweep does before it looks at any user: the runtime's own upkeep (AWS: unconfirmed
  * starts, executions that ended unseen), the entries whose start or instance was lost, and the
- * erasures left unfinished (an instance would not stop). A failure of any is logged, never
+ * erasures left unfinished (an instance would not stop), merged subjects long past their merge,
+ * and message content past its retention. A failure of any is logged, never
  * fatal: the sweep still runs. A user whose erasure is still pending afterwards is skipped by
  * every segment evaluation (the erasure tombstone).
  */
-export async function sweepMaintenance(env: JourneyEnv, store: JourneyStore): Promise<void> {
+export async function sweepMaintenance(
+  env: JourneyEnv,
+  store: JourneyStore,
+  options: MaintenanceOptions = {}
+): Promise<void> {
   try {
     await env.JOURNEY.maintain?.();
   } catch (error) {
@@ -514,9 +537,15 @@ export async function sweepMaintenance(env: JourneyEnv, store: JourneyStore): Pr
     console.error('[workflow] reclaiming lost instances failed', error);
   }
   try {
-    await store.pruneAnonymous(Date.now() - VISITOR_RETENTION_MS, VISITOR_PRUNE_BATCH);
+    await store.pruneMerged?.(Date.now() - MERGED_RETENTION_MS, MERGED_PRUNE_BATCH);
   } catch (error) {
-    console.error('[workflow] pruning idle visitors failed', error);
+    console.error('[workflow] pruning merged subjects failed', error);
+  }
+  try {
+    const retention = options.contentRetentionMs ?? CONTENT_RETENTION_MS;
+    await store.pruneMessageContent?.(Date.now() - retention, CONTENT_PRUNE_BATCH);
+  } catch (error) {
+    console.error('[workflow] pruning message content failed', error);
   }
   // Erasures left pending (an admitted instance would not stop, or is still draining): retried
   // until every one of them is confirmed stopped and the data is gone
@@ -768,9 +797,10 @@ export async function sweepSegments(
   env: JourneyEnv,
   store: JourneyStore,
   now = Date.now(),
-  budgetMs = SWEEP_BUDGET_MS
+  budgetMs = SWEEP_BUDGET_MS,
+  maintenance: MaintenanceOptions = {}
 ): Promise<SweepResult> {
-  await sweepMaintenance(env, store);
+  await sweepMaintenance(env, store, maintenance);
   // First: a date trigger is the one thing here that is late by the clock
   const dated = await sweepDateTriggers(env, store, now);
   const pass = await sweepSegmentPass(env, store, now, budgetMs);
