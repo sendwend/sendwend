@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useState } from 'react';
 import type { EmailTemplate } from 'sendwend';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   Deliverability,
   DeliverabilityBanner,
+  DeliverabilityStatus,
   domainOf,
   senderDomains,
   standing,
@@ -45,6 +47,18 @@ const emails = {
   welcome: { from: { email: 'hello@acme.io', name: 'Acme' } },
 } as unknown as Record<string, EmailTemplate>;
 
+/** As Home lays them out: the banner opens the status. */
+function Page({ source }: { source: (() => DeliverabilityReport) | undefined }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <DeliverabilityBanner source={source} emails={emails} onOpen={() => setOpen(true)} />
+      <DeliverabilityStatus source={source} emails={emails} open={open} setOpen={setOpen} />
+      {source !== undefined && <Deliverability source={source} />}
+    </>
+  );
+}
+
 function mount(source: (() => DeliverabilityReport) | undefined, dns: DomainAuth = auth) {
   vi.stubGlobal(
     'fetch',
@@ -54,8 +68,7 @@ function mount(source: (() => DeliverabilityReport) | undefined, dns: DomainAuth
     <QueryClientProvider
       client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
     >
-      <DeliverabilityBanner source={source} emails={emails} />
-      <Deliverability source={source} emails={emails} />
+      <Page source={source} />
     </QueryClientProvider>
   );
 }
@@ -88,7 +101,8 @@ describe('Deliverability', () => {
     mount(() => reportOf(totals({ complained: 40 })));
     expect(await screen.findByText(/Spam complaints are at 0\.40%, past 0\.3%/)).toBeTruthy();
     expect(await screen.findByText(/acme\.io DMARC: No record/)).toBeTruthy();
-    expect(screen.getByText('At risk')).toBeTruthy();
+    // What is left to set up outranks the standing on the button
+    expect(screen.getByRole('button', { name: /Sending.*1 to fix/ })).toBeTruthy();
   });
 
   test('a key that may only send is a hint on what to change, not an error', async () => {
@@ -97,10 +111,13 @@ describe('Deliverability', () => {
         feedback: { provider: 'resend', status: 'forbidden', message: 'restricted_api_key' },
       })
     );
+    expect(await screen.findByText('2 things left to set up for sending')).toBeTruthy();
+    // The banner is brief; what to change is in the status it opens
+    expect(screen.queryByText(/Your Resend key can only send/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'View details' }));
     expect(await screen.findByText(/Your Resend key can only send/)).toBeTruthy();
-    expect(screen.getAllByText('Not reported by your email provider')).toHaveLength(2);
-    // Said once, in the banner
-    expect(screen.getAllByText(/Your Resend key can only send/)).toHaveLength(1);
+    // The two rate cards, and the standing they would decide
+    expect(screen.getAllByText('Not reported by your email provider')).toHaveLength(3);
   });
 
   test('set up and healthy, it is a badge that opens the details', async () => {
@@ -114,11 +131,20 @@ describe('Deliverability', () => {
     expect(screen.queryByText('acme.io')).toBeNull();
     expect(screen.queryByText(/SES reviews an account/)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Sender reputation/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Sending.*Good/ }));
     expect(await screen.findByText(/SES reviews an account/)).toBeTruthy();
     expect(await screen.findByText('v=DMARC1; p=reject;')).toBeTruthy();
     // Not found is no failure: no banner for it
     expect(screen.getByText('No key under the usual selectors')).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  test('set up but past a limit, the button says so', async () => {
+    mount(() => reportOf(totals({ complained: 40 })), {
+      ...auth,
+      dmarc: { status: 'pass', record: 'v=DMARC1; p=reject;' },
+    });
+    expect(await screen.findByRole('button', { name: /Sending.*At risk/ })).toBeTruthy();
     expect(screen.queryByRole('status')).toBeNull();
   });
 
@@ -137,7 +163,7 @@ describe('Deliverability', () => {
   test('without a stats source the DNS checks still stand', async () => {
     mount(undefined);
     expect(await screen.findByText(/acme\.io DMARC: No record/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Sending domains' }));
+    fireEvent.click(screen.getByRole('button', { name: /Sending.*1 to fix/ }));
     expect(await screen.findByText('acme.io')).toBeTruthy();
     expect(await screen.findByText('selector resend')).toBeTruthy();
   });

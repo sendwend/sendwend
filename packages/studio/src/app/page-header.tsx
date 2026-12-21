@@ -15,6 +15,8 @@ interface Props {
   description?: ReactNode;
   /** Search and filters, on a row under the title; on an inner page its view tabs, at the right. */
   children?: ReactNode;
+  /** At the title's right, on a page the sidebar lists. */
+  aside?: ReactNode;
 }
 
 /**
@@ -26,7 +28,7 @@ interface Props {
  *
  * Below `md` the title moves up into the shell's bar, beside the menu button.
  */
-export function PageHeader({ title, parent, description, children }: Props) {
+export function PageHeader({ title, parent, description, children, aside }: Props) {
   if (parent !== undefined) {
     const path = (
       <div className="flex min-w-0 items-center gap-2 text-sm">
@@ -66,10 +68,15 @@ export function PageHeader({ title, parent, description, children }: Props) {
         <h1 className="truncate text-md font-semibold tracking-tight">{title}</h1>
       </BarTitle>
       <div className={cn('px-6 pb-4 md:pt-6', description === undefined && 'hidden md:block')}>
-        <h1 className="hidden text-2xl font-semibold tracking-tight md:block">{title}</h1>
-        {description !== undefined && (
-          <p className="max-w-2xl text-sm text-secondary md:mt-1">{description}</p>
-        )}
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="hidden text-2xl font-semibold tracking-tight md:block">{title}</h1>
+            {description !== undefined && (
+              <p className="max-w-2xl text-sm text-secondary md:mt-1">{description}</p>
+            )}
+          </div>
+          {aside}
+        </div>
         {children !== undefined && (
           <div className="mt-4 flex flex-col gap-2 sm:flex-row">{children}</div>
         )}

@@ -16,7 +16,7 @@ import {
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { ChevronDown, CircleAlert, TriangleAlert } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EmailTemplate } from 'sendwend';
 import { Badge, type BadgeTone } from '../components/badge';
@@ -188,18 +188,23 @@ function useDomainAuth(emails: Record<string, EmailTemplate>) {
 
 type DomainRow = ReturnType<typeof useDomainAuth>[number];
 
-/**
- * The top of Home while sending is not fully set up: a domain whose record is missing or broken,
- * or a key that may not read the suppression list. Nothing once it is all in place. A DKIM key
- * that was not found is no alert: it may sit under a selector nobody listed.
- */
-export function DeliverabilityBanner({
-  source,
-  emails,
-}: {
+/** Something not set up yet: `short` is the banner's, `text` says what to do about it. */
+interface SetupAlert extends Alert {
+  short: string;
+}
+
+interface SetupProps {
   source: StatsSource['deliverability'];
   emails: Record<string, EmailTemplate>;
-}) {
+}
+
+/**
+ * What Home's banner and status button both read: the DNS of the sending domains, the rates of
+ * the last 30 days, and what is not set up yet (a record that is missing or broken, or a key that
+ * may not read the suppression list). A DKIM key that was not found is not on that list: it may
+ * sit under a selector nobody listed.
+ */
+function useSetup({ source, emails }: SetupProps) {
   const { t } = useTranslation();
   const rows = useDomainAuth(emails);
   /* The section's own first request, shared through the cache. */
@@ -213,22 +218,67 @@ export function DeliverabilityBanner({
   const alerts = rows.flatMap(({ query: { data } }) =>
     data === undefined
       ? []
-      : CHECKS.filter((check) => data[check].status === 'fail').map((check): Alert => ({
-          level: 'risk',
-          text: t(`home.deliverability.alerts.${check}`, {
-            domain: data.domain,
-            reason: t(`home.deliverability.reason.${data[check].reason ?? 'missing'}`),
-          }),
-        }))
+      : CHECKS.filter((check) => data[check].status === 'fail').map((check): SetupAlert => {
+          const reason = t(`home.deliverability.reason.${data[check].reason ?? 'missing'}`);
+          return {
+            level: 'risk',
+            short: t('home.deliverability.banner.record', {
+              domain: data.domain,
+              check: check.toUpperCase(),
+              reason,
+            }),
+            text: t(`home.deliverability.alerts.${check}`, { domain: data.domain, reason }),
+          };
+        })
   );
   if (report?.feedback?.status === 'forbidden') {
     const text = feedbackText(report, t);
-    if (text !== undefined) alerts.push({ level: 'watch', text });
+    if (text !== undefined) {
+      alerts.push({
+        level: 'watch',
+        short: t('home.deliverability.banner.forbidden', {
+          provider: PROVIDER_NAME[report.feedback.provider],
+        }),
+        text,
+      });
+    }
   }
+  return { rows, report, alerts };
+}
+
+/**
+ * A strip across the very top of Home while sending is not fully set up; nothing once it is. It
+ * says what in a few words, and `onOpen` opens the status, which says what to do.
+ */
+export function DeliverabilityBanner({ onOpen, ...props }: SetupProps & { onOpen: () => void }) {
+  const { t } = useTranslation();
+  const { alerts } = useSetup(props);
   if (alerts.length === 0) return null;
+  const risk = alerts.some((alert) => alert.level === 'risk');
+  const Icon = risk ? CircleAlert : TriangleAlert;
   return (
-    <div role="status" className="mb-4">
-      <Alerts alerts={alerts} />
+    <div
+      role="status"
+      className={cn(
+        'mb-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-6 py-2.5 text-sm md:mb-0',
+        risk
+          ? 'bg-red-50 text-red-800 dark:bg-red-950/60 dark:text-red-200'
+          : 'bg-amber-50 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+      )}
+    >
+      <span className="flex items-start gap-2">
+        <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
+        {alerts.length === 1
+          ? alerts[0].short
+          : t('home.deliverability.banner.several', { count: alerts.length })}
+      </span>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="rounded-sm font-medium underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
+      >
+        {t('home.deliverability.banner.open')}
+      </button>
     </div>
   );
 }
@@ -303,17 +353,20 @@ function Domains({ rows }: { rows: DomainRow[] }) {
   );
 }
 
-/** A button at the section's top right that opens what stands behind it. */
+/** A button that opens what stands behind its badge. */
 function DetailsPopover({
   label,
   badge,
+  open,
+  setOpen,
   children,
 }: {
   label: string;
   badge?: ReactNode;
+  open: boolean;
+  setOpen: (open: boolean) => void;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
   const { refs, floatingStyles, context } = useFloating({
     open,
     onOpenChange: setOpen,
@@ -376,23 +429,124 @@ function DetailsPopover({
   );
 }
 
-/**
- * Home's Deliverability section: whether the mail lands. A rate past a provider's limit first,
- * then the rates day by day and the suppression list they feed. The standing against the limits
- * is a badge at the top right; the numbers behind it and the DNS of every sending domain open
- * from there, since they stop mattering once set up. What is not set up is `DeliverabilityBanner`'s.
- */
-export function Deliverability({
-  source,
-  emails,
+/** One rate against the limit a provider holds it to. */
+function Held({
+  label,
+  hint,
+  value,
+  mark,
 }: {
-  source: StatsSource['deliverability'];
-  emails: Record<string, EmailTemplate>;
+  label: string;
+  hint: string;
+  value: number | null;
+  mark: Limit;
 }) {
   const { t } = useTranslation();
-  const none = t('home.deliverability.nothingSent');
-  const rows = useDomainAuth(emails);
+  const level = levelOf(value, mark);
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <dt className="mr-auto">
+        {label}
+        <span className="block text-secondary">{hint}</span>
+      </dt>
+      <dd className="flex items-center gap-2">
+        <span className="font-medium tabular-nums">{value === null ? '—' : fine(value)}</span>
+        {level !== null && (
+          <Badge tone={TONE[level]}>{t(`home.deliverability.standing.${level}`)}</Badge>
+        )}
+      </dd>
+    </div>
+  );
+}
 
+/**
+ * Sending in one word, at Home's top right: how many things are left to set up, else the standing
+ * over the last 30 days. The numbers and the DNS behind it open from there, since they stop
+ * mattering once set up.
+ */
+export function DeliverabilityStatus({
+  open,
+  setOpen,
+  ...props
+}: SetupProps & {
+  /** Held by the page, since the banner opens it too. */
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const { rows, report, alerts } = useSetup(props);
+  if (props.source === undefined && rows.length === 0) return null;
+  const totals = report?.totals;
+  const verdict = totals === undefined ? null : standing(totals);
+  const from = report?.feedback?.status === 'ok' ? feedbackText(report, t) : undefined;
+  const badge =
+    alerts.length > 0 ? (
+      <Badge tone={alerts.some((alert) => alert.level === 'risk') ? 'red' : 'amber'}>
+        {t('home.deliverability.toFix', { count: alerts.length })}
+      </Badge>
+    ) : (
+      verdict !== null && (
+        <Badge tone={TONE[verdict]}>{t(`home.deliverability.standing.${verdict}`)}</Badge>
+      )
+    );
+  return (
+    <DetailsPopover
+      label={t('home.deliverability.status')}
+      badge={badge}
+      open={open}
+      setOpen={setOpen}
+    >
+      <Alerts alerts={alerts} />
+      {totals !== undefined && (
+        <div>
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 className="text-sm font-medium">{t('home.deliverability.reputation')}</h3>
+            <span className="text-xs text-secondary">
+              {t('trends.days', { count: Number(DEFAULT_RANGE) })}
+            </span>
+          </div>
+          {verdict === null ? (
+            <p className="mt-1 text-xs text-secondary">
+              {totals.sent > 0
+                ? t('home.deliverability.notReported')
+                : t('home.deliverability.nothingSent')}
+            </p>
+          ) : (
+            <dl className="mt-2 space-y-2">
+              <Held
+                label={t('home.deliverability.hardBounces')}
+                hint={t('home.deliverability.bounceLimit', {
+                  limit: limit(LIMITS.hardBounce.risk),
+                })}
+                value={hardBounceRate(totals)}
+                mark={LIMITS.hardBounce}
+              />
+              <Held
+                label={t('home.deliverability.complaints')}
+                hint={t('home.deliverability.complaintLimit', {
+                  limit: limit(LIMITS.complaint.risk),
+                })}
+                value={complaintRate(totals)}
+                mark={LIMITS.complaint}
+              />
+            </dl>
+          )}
+          {from !== undefined && <p className="mt-2 text-xs text-secondary">{from}</p>}
+        </div>
+      )}
+      {rows.length > 0 && <Domains rows={rows} />}
+    </DetailsPopover>
+  );
+}
+
+/**
+ * Home's Deliverability section: whether the mail lands. A rate past a provider's limit first,
+ * then the rates day by day and the suppression list they feed. What is not set up is
+ * `DeliverabilityBanner`'s, and the standing `DeliverabilityStatus`'s.
+ */
+export function Deliverability({ source }: { source: NonNullable<StatsSource['deliverability']> }) {
+  const { t } = useTranslation();
+  const none = t('home.deliverability.nothingSent');
   const rateAlerts = (totals: DeliverabilityTotals): Alert[] => {
     const out: Alert[] = [];
     const hard = hardBounceRate(totals);
@@ -422,59 +576,6 @@ export function Deliverability({
 
   const sorted = (alerts: Alert[]) => [...alerts].sort((a, b) => RANK[b.level] - RANK[a.level]);
 
-  const details = (report: DeliverabilityReport | undefined) => {
-    const totals = report?.totals;
-    const verdict = totals === undefined ? null : standing(totals);
-    const hard = totals === undefined ? null : hardBounceRate(totals);
-    const complaint = totals === undefined ? null : complaintRate(totals);
-    const badge = verdict !== null && (
-      <Badge tone={TONE[verdict]}>{t(`home.deliverability.standing.${verdict}`)}</Badge>
-    );
-    const from = report?.feedback?.status === 'ok' ? feedbackText(report, t) : undefined;
-    return (
-      <DetailsPopover label={t('home.deliverability.reputation')} badge={badge}>
-        <div>
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-medium">{t('home.deliverability.reputation')}</h3>
-            {badge}
-          </div>
-          <p className="mt-1 text-xs text-secondary">
-            {totals === undefined
-              ? '—'
-              : verdict === null
-                ? totals.sent > 0
-                  ? t('home.deliverability.notReported')
-                  : none
-                : t('home.deliverability.limits', {
-                    bounce: hard === null ? '—' : fine(hard),
-                    bounceLimit: limit(LIMITS.hardBounce.risk),
-                    complaint: complaint === null ? '—' : fine(complaint),
-                    complaintLimit: limit(LIMITS.complaint.risk),
-                  })}
-          </p>
-          {from !== undefined && <p className="mt-1 text-xs text-secondary">{from}</p>}
-        </div>
-        {rows.length > 0 && <Domains rows={rows} />}
-      </DetailsPopover>
-    );
-  };
-
-  if (source === undefined) {
-    return (
-      <section className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight">{t('home.deliverability.title')}</h2>
-          <p className="mt-1 text-sm text-secondary">{t('home.deliverability.subtitle')}</p>
-        </div>
-        {rows.length > 0 && (
-          <DetailsPopover label={t('home.deliverability.domains')}>
-            <Domains rows={rows} />
-          </DetailsPopover>
-        )}
-      </section>
-    );
-  }
-
   return (
     <section>
       <Trends<DeliverabilityTotals, DeliverabilityReport>
@@ -483,7 +584,6 @@ export function Deliverability({
         queryKey={['deliverability']}
         source={source}
         columns={4}
-        aside={details}
         summary={(report) => {
           if (report === undefined) return null;
           /* A key without the permission is the banner's; one that works needs no word here. */

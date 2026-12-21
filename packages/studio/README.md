@@ -228,10 +228,11 @@ It is a real message, so everyone in the channel sees it.
   suppression list, a sender standing against the providers' published limits
   (SES reviews an account from 5% hard bounces; Gmail's complaint limit is
   0.3%), and the SPF, DKIM and DMARC records of every domain the email
-  templates send from. The standing is a badge at the section's top right that
+  templates send from. The standing is a button at the page's top right that
   opens the numbers and records behind it. A rate past its mark is an alert
   above the cards; a missing record, or a key that cannot read the suppression
-  list, is a banner at the top of Home until it is fixed. The DNS is looked up by the dev server; it needs no
+  list, is a strip across the very top of Home, counted on the button, until
+  it is fixed. The DNS is looked up by the dev server; it needs no
   stats source. Sendwend never hears bounces or complaints, so with
   `postgresStats` the studio reads them from the provider's suppression list,
   with the key the test send uses (`RESEND_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` +

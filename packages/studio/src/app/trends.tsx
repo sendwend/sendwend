@@ -50,8 +50,6 @@ interface Props<T, R extends Report<T>> {
   columns?: 3 | 4;
   /** What stands between the heading and the cards, from the range's answer; may be nothing. */
   summary?: (report: R | undefined) => ReactNode;
-  /** Beside the range picker, from the range's answer: undefined while it loads or if it failed. */
-  aside?: (report: R | undefined) => ReactNode;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -68,7 +66,6 @@ export function Trends<T extends object, R extends Report<T> = Report<T>>({
   cards,
   columns = 3,
   summary,
-  aside,
 }: Props<T, R>) {
   const { t, i18n } = useTranslation();
   const tabsId = useId();
@@ -139,22 +136,19 @@ export function Trends<T extends object, R extends Report<T> = Report<T>>({
           <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
           {subtitle !== undefined && <p className="mt-1 text-sm text-secondary">{subtitle}</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-2 md:shrink-0 md:flex-nowrap">
-          {aside?.(report)}
-          <TabList
-            id={tabsId}
-            variant="segmented"
-            size="sm"
-            panel={false}
-            label={t('trends.range')}
-            items={RANGES.map((value) => ({
-              value,
-              label: t('trends.days', { count: Number(value) }),
-            }))}
-            value={days}
-            onChange={setDays}
-          />
-        </div>
+        <TabList
+          id={tabsId}
+          variant="segmented"
+          size="sm"
+          panel={false}
+          label={t('trends.range')}
+          items={RANGES.map((value) => ({
+            value,
+            label: t('trends.days', { count: Number(value) }),
+          }))}
+          value={days}
+          onChange={setDays}
+        />
       </div>
 
       {summary !== undefined && (status === 'ready' || status === 'pending') && (

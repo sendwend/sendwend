@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { createRoute, redirect } from '@tanstack/react-router';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Stat } from '../../components/stat';
-import { Deliverability, DeliverabilityBanner } from '../deliverability';
+import { Deliverability, DeliverabilityBanner, DeliverabilityStatus } from '../deliverability';
 import { FirstRun, LoadError, MissingSource } from '../empty';
 import { PageHeader } from '../page-header';
 import { Performance } from '../performance';
@@ -11,6 +12,7 @@ import { Route as rootRoute } from './__root';
 function Home() {
   const { config } = homeRoute.useRouteContext();
   const { t } = useTranslation();
+  const [statusOpen, setStatusOpen] = useState(false);
 
   const reportsQuery = useQuery({
     queryKey: ['reports'],
@@ -51,9 +53,24 @@ function Home() {
   return (
     /* No scroll container of its own: the shell's content column is the only one. */
     <div className="flex-1">
-      <PageHeader title={t('home.title')} description={t('home.subtitle')} />
+      <DeliverabilityBanner
+        source={config.stats?.deliverability}
+        emails={config.emails}
+        onOpen={() => setStatusOpen(true)}
+      />
+      <PageHeader
+        title={t('home.title')}
+        description={t('home.subtitle')}
+        aside={
+          <DeliverabilityStatus
+            source={config.stats?.deliverability}
+            emails={config.emails}
+            open={statusOpen}
+            setOpen={setStatusOpen}
+          />
+        }
+      />
       <div className="px-6 pb-6">
-        <DeliverabilityBanner source={config.stats?.deliverability} emails={config.emails} />
         {reportsQuery.isError && (
           <LoadError title={t('home.failed')} query={reportsQuery} className="mb-3" />
         )}
@@ -105,9 +122,9 @@ function Home() {
           </div>
         )}
 
-        {(config.stats?.deliverability !== undefined || Object.keys(config.emails).length > 0) && (
+        {config.stats?.deliverability !== undefined && (
           <div className="mt-10">
-            <Deliverability source={config.stats?.deliverability} emails={config.emails} />
+            <Deliverability source={config.stats.deliverability} />
           </div>
         )}
 
