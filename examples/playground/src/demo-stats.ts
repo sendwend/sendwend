@@ -835,7 +835,10 @@ function performanceFor(range: Pick<StatsRange, 'from' | 'to'>): PerformanceRepo
  * One day of email as the providers answered it: a fraction of a percent bounces, a few in ten
  * thousand complain, and once in a while a stale list goes out and the hard bounces jump.
  */
-function deliverabilityDay(date: string): Omit<DeliverabilityTotals, 'suppressed'> {
+/** The demo knows every count: none of them is unreported. */
+type DemoDay = { [K in Exclude<keyof DeliverabilityTotals, 'suppressed'>]: number };
+
+function deliverabilityDay(date: string): DemoDay {
   const sent = Math.round(performanceDay(date).messages * 0.68);
   const stale = pseudoRandom(`deliv:${date}:stale`, 23) === 0;
   const bouncedHard = Math.round(
@@ -854,7 +857,7 @@ function deliverabilityDay(date: string): Omit<DeliverabilityTotals, 'suppressed
 }
 
 /** Hard bounces and complaints suppress the address; about two in five unsubscribes are from all email. */
-const newlySuppressed = (day: Omit<DeliverabilityTotals, 'suppressed'>) =>
+const newlySuppressed = (day: DemoDay) =>
   day.bouncedHard + day.complained + Math.round(day.unsubscribed * 0.4);
 
 function deliverabilityFor(range: Pick<StatsRange, 'from' | 'to'>): DeliverabilityReport {
