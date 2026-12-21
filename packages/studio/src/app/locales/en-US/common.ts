@@ -117,6 +117,7 @@ export default {
     noSource: 'Connect the data to see its launches.',
     launchesFailed: 'The launches failed to load.',
     neverLaunched: 'Never launched.',
+    notLaunched: 'Not launched',
     columns: { at: 'Starts', status: 'Status', entered: 'Entered', finished: 'Ended' },
     status: {
       scheduled: 'Scheduled',

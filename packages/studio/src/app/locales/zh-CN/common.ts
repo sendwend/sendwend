@@ -113,6 +113,7 @@ export default {
     noSource: '连接数据后可看到启动记录。',
     launchesFailed: '启动记录加载失败。',
     neverLaunched: '还没有启动过。',
+    notLaunched: '未启动',
     columns: { at: '开始时间', status: '状态', entered: '已进入', finished: '结束时间' },
     status: {
       scheduled: '已定时',

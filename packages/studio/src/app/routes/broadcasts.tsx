@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link, Outlet, createRoute, useLocation, useNavigate } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import { useMemo, useState } from 'react';
@@ -9,7 +9,7 @@ import { Card, CardHeader } from '../../components/card';
 import { ConditionRules } from '../../components/condition';
 import { SearchInput } from '../../components/input/search-input';
 import { Tabs } from '../../components/tabs';
-import { WorkflowList } from '../../components/workflow-list';
+import { WorkflowList, WorkflowStateBadge, workflowState } from '../../components/workflow-list';
 import type { BroadcastRunReport } from '../../config';
 import { displayName } from '../../utils/label';
 import { lookup } from '../../utils/lookup';
@@ -50,6 +50,27 @@ function BroadcastsIndex() {
     enabled: config.stats?.reports !== undefined,
   });
   const reports = reportsQuery.data;
+  /* Where each stands is its latest launch: none yet, scheduled, sending, or how the last went. */
+  const runs = useQueries({
+    queries: items.map(({ ir }) => ({
+      queryKey: ['broadcast-runs', ir.id],
+      queryFn: async () => (await config.stats?.broadcastRuns?.(ir.id)) ?? [],
+      enabled: config.stats?.broadcastRuns !== undefined,
+    })),
+  });
+  const latest = new Map(items.map(({ ir }, index) => [ir.id, runs[index]?.data?.at(0)]));
+  const stateBadge = (ir: WorkflowIR) => {
+    // Not running: its own state (a draft or a stopped one cannot be launched)
+    if (ir.status !== undefined) return <WorkflowStateBadge state={workflowState(ir, 0)} />;
+    if (config.stats?.broadcastRuns === undefined) return null;
+    const run = latest.get(ir.id);
+    return (
+      <Badge tone={run === undefined ? 'gray' : RUN_TONE[run.status]}>
+        <span aria-hidden className="size-1.5 rounded-full bg-current" />
+        {t(run === undefined ? 'broadcasts.notLaunched' : `broadcasts.status.${run.status}`)}
+      </Badge>
+    );
+  };
   const matches = useSearch(config.stats, 'workflows', query);
   const filtered = items.filter(({ key, ir }) => matches(key, ir.meta?.name, ir.meta?.description));
 
@@ -109,6 +130,7 @@ defineConfig({ workflows, broadcasts: [productUpdate] });`}
           <WorkflowList
             items={filtered}
             {...(reports !== undefined ? { reports } : {})}
+            stateBadge={stateBadge}
             onOpen={(key) => void navigate({ to: '/broadcasts/$id', params: { id: key } })}
           />
         )}

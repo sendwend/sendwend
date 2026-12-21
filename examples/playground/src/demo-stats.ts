@@ -378,7 +378,18 @@ const reportFor = (name: string): WorkflowReport => {
   const sum = (key: 'delivered' | 'opened' | 'clicked' | 'converted') =>
     points.reduce((total, point) => total + point[key], 0);
 
-  const entered = 2_000 + pseudoRandom(name, 8_000);
+  /* At least as many entered as the sends delivered need: each journey sends each step once. */
+  let steps = 0;
+  const ir = irOf(name);
+  if (ir !== undefined) {
+    walk(ir.flow, (node) => {
+      if (node.type === 'message') steps += 1;
+    });
+  }
+  const entered = Math.max(
+    2_000 + pseudoRandom(name, 8_000),
+    Math.ceil(sum('delivered') / Math.max(1, steps) / 0.9)
+  );
   const active = pseudoRandom(`${name}:active`, Math.floor(entered / 4));
   /* A few workflows carry failed runs, so the list's failure badge has something to show. */
   const failed =
