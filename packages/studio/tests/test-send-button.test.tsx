@@ -235,5 +235,8 @@ describe('a push template', () => {
     await user.type(screen.getByLabelText('Device token'), 'def');
     await user.click(send());
     await waitFor(() => expect(posts).toEqual([{ key: 'nudge', platform: 'ios', token: 'def' }]));
+    /* Its own tab clicked again mid-send leaves the send on its way. */
+    await user.click(screen.getByRole('tab', { name: 'iOS' }));
+    expect(screen.getByRole('button', { name: 'Sending…' })).toHaveProperty('disabled', true);
   });
 });

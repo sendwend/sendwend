@@ -613,6 +613,8 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
         panel={false}
         label={t('emails.testSend.device')}
         onChange={(next) => {
+          /* The tab in front can be clicked again: reset, Send would send a second copy. */
+          if (mutation.isPending) return;
           setPlatform(next);
           mutation.reset();
         }}
