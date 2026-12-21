@@ -188,9 +188,87 @@ function seqWidth(nodes: NodeIR[]): number {
 function nodeWidth(n: NodeIR): number {
   const groups = groupsOf(n);
   if (!groups) return nodeSize(n).w;
-  return (
-    groups.reduce((sum, g) => sum + Math.max(W, seqWidth(g.nodes)), 0) + HGAP * (groups.length - 1)
+  return forkColumns(groups).width;
+}
+
+/**
+ * Edge label pills size to their text, which the layout cannot measure: this errs wide, so a
+ * column that makes room for its label really does. Matches the pill in workflow-canvas.tsx —
+ * Inter 12px medium, 12px padding a side and a 1px border. Latin glyphs average well under
+ * 7px there; CJK and other wide glyphs run a full em.
+ */
+const LABEL_CHAR = 7;
+const LABEL_WIDE_CHAR = 12;
+const LABEL_CHROME = 26;
+/** The least space between two label pills hanging on the same line. */
+const LABEL_GAP = 16;
+
+export function labelWidth(label: string): number {
+  let w = LABEL_CHROME;
+  for (const ch of label) w += (ch.codePointAt(0) ?? 0) >= 0x2e80 ? LABEL_WIDE_CHAR : LABEL_CHAR;
+  return Math.ceil(w);
+}
+
+/**
+ * Where a fork's arms go, relative to the deciding node's centre line.
+ *
+ * Every column is at least as wide as its own label, so labels of arms with cards never touch.
+ * An empty arm is the exception: it rejoins straight down the centre line, so its label hangs
+ * there rather than in its column, and a long label on a neighbouring arm can run into it
+ * (`not used_masked_editing and used_reference_editing` over `else`). The arms on that side
+ * are pushed outward until the two clear each other, and the fork's width stays symmetric
+ * about the centre line, since the parent lays the fork out centred.
+ *
+ * `lanes`: the centre line is taken — by an arm's cards, or by more than one empty arm — so
+ * every empty arm runs down its own column instead, its label with it.
+ */
+function forkColumns(groups: Group[]): { centers: number[]; lanes: boolean; width: number } {
+  const widths = groups.map((g) => Math.max(W, seqWidth(g.nodes), labelWidth(g.label)));
+  const total = widths.reduce((a, b) => a + b, 0) + HGAP * (groups.length - 1);
+  const lefts: number[] = [];
+  let x = -total / 2;
+  for (const w of widths) {
+    lefts.push(x);
+    x += w + HGAP;
+  }
+  const empty = groups.map((g) => g.nodes.length === 0);
+  const lanes =
+    empty.filter(Boolean).length > 1 ||
+    groups.some((g, i) => {
+      // The arm's cards, not its column: a column a long label widened is empty at its edges
+      if (empty[i]) return false;
+      const half = Math.max(W, seqWidth(g.nodes)) / 2;
+      const centre = (lefts[i] ?? 0) + (widths[i] ?? 0) / 2;
+      return centre - half < 0 && 0 < centre + half;
+    });
+
+  if (!lanes) {
+    const middle = groups.findIndex((_, i) => empty[i]);
+    if (middle !== -1) {
+      // One label sits on the centre line: clear it from the nearest label on each side
+      const half = labelWidth(groups[middle]?.label ?? '') / 2 + LABEL_GAP;
+      const labelEdge = (i: number, side: 1 | -1): number =>
+        (lefts[i] ?? 0) + (widths[i] ?? 0) / 2 + (side * labelWidth(groups[i]?.label ?? '')) / 2;
+      const push = (from: number, to: number, step: 1 | -1, side: 1 | -1): void => {
+        if (from < 0 || from >= groups.length) return;
+        // The neighbour's near edge is `side` from its centre: right edge for arms to the left
+        const overlap = side === 1 ? labelEdge(from, 1) + half : half - labelEdge(from, -1);
+        if (overlap <= 0) return;
+        for (let i = from; i !== to; i += step) lefts[i] = (lefts[i] ?? 0) - side * overlap;
+      };
+      push(middle - 1, -1, -1, 1);
+      push(middle + 1, groups.length, 1, -1);
+    }
+  }
+
+  const reach = Math.max(
+    ...lefts.map((l, i) => Math.max(Math.abs(l), Math.abs(l + (widths[i] ?? 0))))
   );
+  return {
+    centers: lefts.map((l, i) => l + (widths[i] ?? 0) / 2),
+    lanes,
+    width: 2 * reach,
+  };
 }
 
 const CHANNEL_TITLE: Record<string, string> = {
@@ -374,32 +452,20 @@ export function layout(
         continue;
       }
 
-      const widths = groups.map((g) => Math.max(W, seqWidth(g.nodes)));
-      const total = widths.reduce((a, b) => a + b, 0) + HGAP * (groups.length - 1);
-      let gx = cx - total / 2;
+      const { centers, lanes } = forkColumns(groups);
       const groupTop = bottom + FORK_GAP;
       let maxBottom = groupTop;
       const groupTails: Tail[] = [];
-      // An empty group rejoins straight down the centre line. With an odd number of arms (a
-      // three-way branch with no `otherwise`) an arm's column sits on that line, and the
-      // connector would be drawn through its cards: it takes the empty group's own column then
-      let left = gx;
-      const blocked = groups.some((g, gi) => {
-        const right = left + (widths[gi] ?? W);
-        const across = g.nodes.length > 0 && left < cx && cx < right;
-        left = right + HGAP;
-        return across;
-      });
 
       groups.forEach((g, gi) => {
-        const center = gx + (widths[gi] ?? W) / 2;
+        const center = cx + (centers[gi] ?? 0);
         if (g.nodes.length === 0) {
           // Empty group: the parent rejoins straight down, so anchor the label right below it
           groupTails.push({
             id: n.id,
             label: g.label,
             anchor: 'source',
-            ...(blocked ? { lane: center } : {}),
+            ...(lanes ? { lane: center } : {}),
           });
         } else {
           const r = layoutSeq(g.nodes, center, groupTop, [
@@ -408,7 +474,6 @@ export function layout(
           groupTails.push(...r.tails);
           maxBottom = Math.max(maxBottom, r.bottom);
         }
-        gx += (widths[gi] ?? W) + HGAP;
       });
 
       tails = groupTails;
