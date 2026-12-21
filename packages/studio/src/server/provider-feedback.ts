@@ -371,7 +371,15 @@ export async function addFeedback(
   if (provider === null) return report;
   try {
     const list = await cachedList(provider, env, options);
-    return withFeedback(report, list, provider, dayIn(timeZone));
+    const day = dayIn(timeZone);
+    const clock = report.journeyClock;
+    /* On a fast-forwarded clock, a real instant is moved to its journey day first. */
+    const dayOf =
+      clock === undefined
+        ? day
+        : (iso: string) =>
+            day(new Date(clock.now - (clock.anchor - Date.parse(iso)) * clock.scale).toISOString());
+    return withFeedback(report, list, provider, dayOf);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {

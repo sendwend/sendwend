@@ -329,6 +329,37 @@ describe('addFeedback', () => {
     expect(await addFeedback(full, { RESEND_API_KEY: 're_x' }, 'UTC')).toBe(full);
   });
 
+  test('on a fast-forwarded clock, a bounce lands on its journey day', async () => {
+    const fetchStub = (async (input: URL | string) => {
+      const url = new URL(String(input));
+      return json({
+        has_more: false,
+        data:
+          url.searchParams.get('origin') === 'bounce'
+            ? [
+                { id: 'a', created_at: '2026-12-02 10:00:00+00' },
+                { id: 'b', created_at: '2026-12-02 11:00:00+00' },
+              ]
+            : [],
+      });
+    }) as typeof fetch;
+    const filled = await addFeedback(
+      {
+        ...report(),
+        // One real hour is a journey day
+        journeyClock: {
+          now: Date.parse('2026-12-02T12:00:00Z'),
+          anchor: Date.parse('2026-12-02T11:00:00Z'),
+          scale: 24,
+        },
+      },
+      { RESEND_API_KEY: 're_journey_clock' },
+      'UTC',
+      { fetch: fetchStub, sleep: async () => {} }
+    );
+    expect(filled.days.map((row) => row.bouncedHard)).toEqual([1, 1]);
+  });
+
   test('no provider configured: unchanged', async () => {
     const plain = report();
     expect(await addFeedback(plain, {}, 'UTC')).toBe(plain);

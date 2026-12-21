@@ -478,6 +478,11 @@ export interface DeliverabilityReport {
   days: (DeliverabilityTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
   /** Set where the studio read a provider for the bounces and complaints. */
   feedback?: DeliverabilityFeedback;
+  /**
+   * A fast-forwarded environment's clock (`now - (anchor - t) × scale`, in epoch ms), so the
+   * provider's real timestamps land on the same journey days as the report's own counts.
+   */
+  journeyClock?: { now: number; anchor: number; scale: number };
 }
 
 /**

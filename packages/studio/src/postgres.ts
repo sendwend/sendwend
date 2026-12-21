@@ -309,7 +309,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       return Array.from({ length: count }, (_, i) => addDays(today, i - (count - 1)));
     };
 
-    return { onJourneyClock, local, realRange, lastDays };
+    const clock = scale === 1 ? undefined : { now, anchor, scale };
+    return { onJourneyClock, local, realRange, lastDays, clock };
   }
 
   /**
@@ -816,7 +817,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     },
 
     async deliverability(range) {
-      const { local, realRange } = await openClock();
+      const { local, realRange, clock } = await openClock();
       const { from, to } = realRange(range);
       const [idFrom, idTo] = [uuidFloor(from), uuidFloor(to)];
       const day = (column: string) => sql`to_char(${local(column)}, 'YYYY-MM-DD')`;
@@ -867,7 +868,11 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         suppressedBounced += row?.bounced ?? 0;
         return Object.assign(read(date), { suppressed, suppressedBounced, date });
       });
-      return { totals: Object.assign(read(null), { suppressed, suppressedBounced }), days };
+      return {
+        totals: Object.assign(read(null), { suppressed, suppressedBounced }),
+        days,
+        ...(clock === undefined ? {} : { journeyClock: clock }),
+      };
     },
 
     async nodeStats(workflow) {
