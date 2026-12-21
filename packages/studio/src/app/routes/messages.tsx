@@ -725,11 +725,11 @@ function MessagePage() {
             {t('common.loading')}
           </Card>
         ) : (
-          <div className="grid items-start gap-6 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]">
+          <div className="flex max-w-4xl flex-col gap-6">
             <Card>
               <CardHeader title={t('messages.delivery')} />
               <dl
-                className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-5"
+                className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-5 md:grid-cols-[max-content_minmax(0,1fr)_max-content_minmax(0,1fr)] md:gap-x-6"
                 data-testid="message-facts"
               >
                 {facts
