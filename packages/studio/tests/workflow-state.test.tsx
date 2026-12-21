@@ -125,6 +125,9 @@ describe('the Workflows page status filter', () => {
     renderWorkflows();
     const trigger = await screen.findByRole('combobox', { name: 'Status' });
     await waitFor(() => expect(names()).toEqual(['live', 'draining', 'sketch']));
+    expect(
+      screen.getByText(/4 workflows defined in code\. .* 1 archived is hidden\./)
+    ).toBeTruthy();
 
     await act(async () => fireEvent.click(trigger));
     expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([

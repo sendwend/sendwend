@@ -63,6 +63,7 @@ function WorkflowsIndex() {
   const filtered = items.filter(
     ({ key, ir }) => inState(ir) && matches(key, ir.meta?.name, ir.meta?.description)
   );
+  const archived = items.filter(({ ir }) => ir.status === 'archived').length;
   const stateOptions = [
     { value: ALL, label: t('workflows.allStates') },
     ...WORKFLOW_STATES.map((value) => ({ value, label: t(`workflows.state.${value}`) })),
@@ -84,7 +85,12 @@ function WorkflowsIndex() {
     <div className="flex-1">
       <PageHeader
         title={t('workflows.title')}
-        description={t('workflows.listDescription', { count: items.length })}
+        description={[
+          t('workflows.listDescription', { count: items.length }),
+          ...(state === ALL && archived > 0
+            ? [t('workflows.archivedHidden', { count: archived })]
+            : []),
+        ].join('')}
       >
         <SearchInput
           size="md"

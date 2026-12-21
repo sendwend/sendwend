@@ -78,6 +78,7 @@ export default {
       archived: '已归档',
     },
     stateFilter: '状态',
+    archivedHidden: '其中 {{count}} 个已归档，未显示。',
     allStates: '全部（不含已归档）',
     noneInState: '没有这个状态的流程',
     columns: {

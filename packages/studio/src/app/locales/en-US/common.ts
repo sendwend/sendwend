@@ -80,6 +80,8 @@ export default {
       archived: 'Archived',
     },
     stateFilter: 'Status',
+    archivedHidden: ' {{count}} archived are hidden.',
+    archivedHidden_one: ' {{count}} archived is hidden.',
     allStates: 'All but archived',
     noneInState: 'No workflows with this status',
     columns: {
