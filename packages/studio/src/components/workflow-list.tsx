@@ -11,8 +11,8 @@ import { Spark } from './spark';
  * The workflows list: a card per definition, as many across as fit at 24rem each (the four
  * figures and their 14-day sparks need about that), so a wide screen shows three or four. Each card says what starts
  * the workflow, then its funnel from the stats source (entered, delivered, opened, converted),
- * each figure over a line of its last 14 days. Badges carry what needs attention:
- * runs that failed, and how many people are in flight.
+ * each figure over a line of its last 14 days. Badges carry its status (`workflow({ status })`)
+ * and what needs attention: runs that failed, and how many people are in flight.
  */
 export interface WorkflowListProps {
   /** Local definitions, keyed by the id used in the URL. */
@@ -46,6 +46,39 @@ function sparkOf(report: WorkflowReport | undefined, column: Column): number[] {
     const sent = delivered[index] ?? 0;
     return sent === 0 ? 0 : opened / sent;
   });
+}
+
+/**
+ * Where a workflow stands, as customer.io names it: a Draft is not live yet; Running takes new
+ * entries; a stopped one is Stopping while journeys are still in it and Stopped once they have
+ * all ended; an Archived one is stopped and kept only for its history. Without numbers nobody
+ * knows whether anyone is left, so a stopped one reads Stopped.
+ */
+export const WORKFLOW_STATES = ['running', 'draft', 'stopping', 'stopped', 'archived'] as const;
+export type WorkflowState = (typeof WORKFLOW_STATES)[number];
+
+export function workflowState(ir: WorkflowIR, active: number): WorkflowState {
+  if (ir.status === 'draft' || ir.status === 'archived') return ir.status;
+  if (ir.status !== 'stopped') return 'running';
+  return active > 0 ? 'stopping' : 'stopped';
+}
+
+const STATE_TONE = {
+  draft: 'gray',
+  running: 'green',
+  stopping: 'red',
+  stopped: 'amber',
+  archived: 'violet',
+} as const;
+
+export function WorkflowStateBadge({ state }: { state: WorkflowState }) {
+  const { t } = useTranslation();
+  return (
+    <Badge tone={STATE_TONE[state]}>
+      <span aria-hidden className="size-1.5 rounded-full bg-current" />
+      {t(`workflows.state.${state}`)}
+    </Badge>
+  );
 }
 
 export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
@@ -103,16 +136,15 @@ export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
                 >
                   {displayName(ir.meta?.name, t('common.untitled'))}
                 </h3>
-                {(failed > 0 || active > 0) && (
-                  <div className="flex shrink-0 gap-1">
-                    {failed > 0 && (
-                      <Badge tone="red">{t('workflows.failed', { count: failed })}</Badge>
-                    )}
-                    {active > 0 && (
-                      <Badge tone="blue">{t('workflows.active', { count: active })}</Badge>
-                    )}
-                  </div>
-                )}
+                <div className="flex shrink-0 gap-1">
+                  {failed > 0 && (
+                    <Badge tone="red">{t('workflows.failed', { count: failed })}</Badge>
+                  )}
+                  {active > 0 && (
+                    <Badge tone="blue">{t('workflows.active', { count: active })}</Badge>
+                  )}
+                  <WorkflowStateBadge state={workflowState(ir, active)} />
+                </div>
               </div>
               <p className="mt-1 truncate text-sm text-secondary">{triggerLabel(ir.trigger)}</p>
               {ir.meta?.description !== undefined && (

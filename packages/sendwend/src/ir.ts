@@ -489,6 +489,14 @@ export const WorkflowIR = z.object({
   id: z.string(),
   contentHash: z.string(),
   meta: z.optional(MetaIR),
+  /**
+   * `'draft'`, `'stopped'` or `'archived'`: deployed without a route, so nobody new enters, while
+   * any journeys already in it run on to their end (`workflow({ status })`). The engine treats
+   * the three alike; the Studio tells a workflow not live yet from one taken off, and lists an
+   * archived one only when asked. Absent while running, so a running workflow's IR, and its
+   * contentHash, are what they were before the field existed.
+   */
+  status: z.optional(z.enum(['draft', 'stopped', 'archived'])),
   trigger: TriggerIR,
   reentry: ReentryIR,
   goal: z.optional(GoalIR),

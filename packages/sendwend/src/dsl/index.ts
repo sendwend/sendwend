@@ -103,6 +103,7 @@ export {
   type Reentry,
   type WorkflowBuilder,
   type WorkflowDefinition,
+  type WorkflowStatus,
   workflow,
 } from './workflow';
 export { compileBundle } from './bundle';

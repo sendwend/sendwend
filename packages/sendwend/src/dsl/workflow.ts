@@ -92,6 +92,9 @@ function reentryIR(value: unknown): ReentryIR {
   return { mode, cooldown: positiveDurationIR(cooldown as Duration, 'reentry.cooldown') };
 }
 
+/** `workflow({ status })`: whether a deployed workflow takes new entries. */
+export type WorkflowStatus = 'draft' | 'running' | 'stopped' | 'archived';
+
 export interface WorkflowDefinition {
   /**
    * Wire identity — engine instances, the entry ledger and stats keys are all
@@ -118,6 +121,17 @@ export interface WorkflowDefinition {
 
   /** Plain exit condition: leaving without counting as a conversion (unsubscribed, no longer eligible). Coexists with goal. */
   exitWhen?: Condition;
+
+  /**
+   * Whether new users enter it, `'running'` by default. `'draft'` is one not live yet: the Studio
+   * shows its graph and previews, and a deploy carries it without a trigger, so nobody enters.
+   * `'stopped'` deploys it without its trigger too: nobody new enters, and the journeys already
+   * in it run on to their end, on the version they entered on. Set it back (or remove it) and
+   * deploy to start it again; nobody who qualified while it was stopped enters then.
+   * `'archived'` retires it for good: stopped like `'stopped'`, and kept in the code for its
+   * history, which the Studio lists only when asked.
+   */
+  status?: WorkflowStatus;
 
   /*
    * Everything below is human-facing metadata: it lands in IR's `meta` field
@@ -231,6 +245,16 @@ class WorkflowBuilderImpl extends FlowBuilderImpl implements WorkflowBuilder {
     };
   }
 
+  private statusIR(): 'draft' | 'stopped' | 'archived' | undefined {
+    // Unknown to the types, not to a caller without them (plain JS, a value cast through `any`)
+    const status: unknown = this.options.status;
+    if (status === undefined || status === 'running') return undefined;
+    if (status === 'draft' || status === 'stopped' || status === 'archived') return status;
+    throw new Error(
+      `workflow(): status must be 'draft', 'running', 'stopped' or 'archived', got ${JSON.stringify(status)}`
+    );
+  }
+
   toIR(): WorkflowIR {
     const flowNodes = structuredClone(this.nodes);
     assignIds(flowNodes, '');
@@ -238,10 +262,12 @@ class WorkflowBuilderImpl extends FlowBuilderImpl implements WorkflowBuilder {
     const reentry = reentryIR(this.options.reentry);
     const goal = this.goalIR();
     const meta = this.metaIR();
+    const status = this.statusIR();
     const body = {
       irVersion: IR_VERSION,
       id: this.options.id,
       ...(meta !== undefined ? { meta } : {}),
+      ...(status !== undefined ? { status } : {}),
       trigger: (this.options.trigger as TriggerInternal).ir,
       reentry,
       ...(goal !== undefined ? { goal } : {}),

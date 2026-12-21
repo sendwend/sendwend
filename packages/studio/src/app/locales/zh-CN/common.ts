@@ -71,6 +71,17 @@ export default {
     tabs: { overview: '概览', canvas: '流程图' },
     failed: '{{count}} 失败',
     active: '{{count}} 进行中',
+    state: {
+      draft: '草稿',
+      running: '运行中',
+      stopping: '停止中',
+      stopped: '已停止',
+      archived: '已归档',
+    },
+    stateFilter: '状态',
+    archivedHidden: '其中 {{count}} 个已归档，未显示。',
+    allStates: '全部（不含已归档）',
+    noneInState: '没有这个状态的流程',
     columns: {
       entered: '已进入',
       delivered: '已送达',
