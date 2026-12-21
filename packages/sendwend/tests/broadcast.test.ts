@@ -205,6 +205,46 @@ describe('a broadcast', () => {
     expect(journey.created).toHaveLength(1);
   });
 
+  test('a launch is refused when the live route is not the workflow whose audience was counted', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    // A newer deploy is live while this process still serves the older bundle
+    const newer = workflow({
+      id: 'monthly_update',
+      reentry: { mode: 'concurrent' },
+      trigger: trigger.broadcast(),
+    }).email(plainEmail('update, to everyone'));
+    await deployBundle(env, bundleOf(newer), store);
+    const refused = await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
+    expect(refused).toMatchObject({ status: 409, body: { code: 'broadcast_changed' } });
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual([]);
+    expect((await call('GET', '/broadcasts/monthly_update')).body.runs).toEqual([]);
+  });
+
+  test("a date trigger's run left unfinished is not taken as a launch", async () => {
+    clock('2026-12-01 00:00:00');
+    const { env } = makeEnv({ ENVIRONMENT: 'development' });
+    const dated = workflow({
+      id: 'monthly_update',
+      reentry: { mode: 'concurrent' },
+      trigger: trigger.date('2026-12-05 00:00:00', { filter: purchaser }),
+    }).email(plainEmail('update'));
+    await deployBundle(env, bundleOf(dated), database.store);
+    // Turned into a broadcast before its date
+    const { store, call, entered } = await setup();
+    await buyer('a');
+    clock('2026-12-05 00:01:00');
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual([]);
+    expect((await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 })).status).toBe(
+      200
+    );
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a']);
+  });
+
   test('answers 404 for a workflow that is not a broadcast, and checks the launch body', async () => {
     const { call } = await setup();
     expect((await call('POST', '/broadcasts/nope/preview')).body.code).toBe('broadcast_not_found');

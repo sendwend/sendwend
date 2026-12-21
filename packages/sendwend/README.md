@@ -530,10 +530,14 @@ or from the terminal: `sendwend broadcast preview product_update`, then
 - **A launch confirms the audience.** It counts the audience again and is refused
   (`audience_changed`) when it differs from `confirm` by more than a tenth, so a filter that
   went wrong between the preview and the launch cannot reach far more people than agreed to.
-  The count is everyone the filter holds for, before opt-outs.
+  The count is everyone the filter holds for, before opt-outs. It is refused too
+  (`broadcast_changed`) when the workflow live in the database is not the one counted: a deploy
+  came between, or this instance still serves an older bundle during a rollout.
 - **From its time it runs as a date trigger does**: the sweep starts a journey for each user
   the filter holds for then, a page at a time, and the entry ledger starts each person once per
-  launch. A deploy while a launch is scheduled or sending keeps it.
+  launch. A deploy while a launch is scheduled or sending keeps it. A run the workflow had
+  before it was a broadcast (a date trigger's) is closed when it is deployed as one, so it
+  sends nothing.
 - **One launch at a time.** Another is refused (`broadcast_running`) until the one under way
   is done or cancelled. A cancel stops the pages still to come; journeys already started run on.
 - **Each launch is a new occurrence for `reentry`**: `{ mode: 'never' }` sends each person one
@@ -2542,8 +2546,8 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
   `POST /broadcasts/:id/cancel` answers `{ id, run }`. A run is `{ at, status, entered,
   finishedAt? }`, its status `scheduled`, `sending`, `done`, `canceled` or `missed`. Refusals
   answer `{ error, code }`: 404 `broadcast_not_found` (not a deployed, running broadcast) or
-  `no_launch_under_way`, 409 `audience_changed` (with the `audience` now) or
-  `broadcast_running`, 400 `invalid_request`.
+  `no_launch_under_way`, 409 `audience_changed` (with the `audience` now),
+  `broadcast_changed` or `broadcast_running`, 400 `invalid_request`.
 - `POST /feedback/resend` and `POST /feedback/ses` take the email providers' bounce and
   complaint reports (see [Bounces and complaints](#bounces-and-complaints)) and answer
   `{ ok: true, recorded }`, the number of copies on record they stopped email for; 401 when the

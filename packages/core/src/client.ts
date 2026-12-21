@@ -771,7 +771,8 @@ export type BroadcastResponse<T> =
  * `JourneyClient.broadcasts`: the workflows with `trigger.broadcast`, launched by a person. Their
  * content and audience are in the code; these say when. Every answer is `{ data }` or `{ error }`:
  * `broadcast_not_found`, `audience_changed` (preview again), `broadcast_running` (one launch at a
- * time), `no_launch_under_way`, or the transport's codes.
+ * time), `broadcast_changed` (deployed again since the preview: preview again),
+ * `no_launch_under_way`, or the transport's codes.
  */
 export interface JourneyBroadcasts {
   /** How many people a launch now would reach (`POST /broadcasts/:id/preview`). */

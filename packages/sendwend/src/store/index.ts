@@ -778,12 +778,18 @@ export interface JourneyStore {
   ): Promise<void>;
   /**
    * Launch a deployed broadcast at `at`: its run is written and its route points at it, so the
-   * sweep fans it out from then on, as a date trigger's. `running` while another launch of it is
-   * not over (one runs at a time), `not_deployed` when it has no route (not deployed, or
-   * stopped). Optional, with `broadcastRuns` and `cancelBroadcast`: a store without them serves
+   * sweep fans it out from then on, as a date trigger's. `hash` is the content hash of the
+   * workflow whose audience was confirmed: `changed` when the live route is another (a deploy
+   * moved on since, or this process still serves an older bundle). `running` while another
+   * launch of it is not over (one runs at a time), `not_deployed` when it has no route (not
+   * deployed, or stopped). Optional, with `broadcastRuns` and `cancelBroadcast`: a store without them serves
    * no broadcasts.
    */
-  launchBroadcast?(workflow: string, at: number): Promise<'launched' | 'running' | 'not_deployed'>;
+  launchBroadcast?(
+    workflow: string,
+    hash: string,
+    at: number
+  ): Promise<'launched' | 'running' | 'not_deployed' | 'changed'>;
   /** A broadcast's launches, latest first. */
   broadcastRuns?(workflow: string): Promise<BroadcastRun[]>;
   /**

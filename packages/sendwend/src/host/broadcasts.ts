@@ -22,6 +22,7 @@ export type BroadcastErrorCode =
   | 'invalid_request'
   | 'audience_changed'
   | 'broadcast_running'
+  | 'broadcast_changed'
   | 'no_launch_under_way';
 
 export interface BroadcastAnswer {
@@ -158,8 +159,15 @@ export async function launchBroadcast(
       { audience }
     );
   }
-  const outcome = await launch(id, at);
+  const outcome = await launch(id, workflow.contentHash, at);
   if (outcome === 'not_deployed') return notFound(id);
+  if (outcome === 'changed') {
+    return refuse(
+      409,
+      'broadcast_changed',
+      `'${id}' was deployed again since this audience was counted: preview again`
+    );
+  }
   if (outcome === 'running') {
     return refuse(409, 'broadcast_running', `a launch of '${id}' is under way: cancel it first`);
   }

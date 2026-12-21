@@ -1222,16 +1222,23 @@ export class PostgresJourneyStore implements JourneyStore {
     );
   }
 
-  launchBroadcast(workflow: string, at: number): Promise<'launched' | 'running' | 'not_deployed'> {
+  launchBroadcast(
+    workflow: string,
+    hash: string,
+    at: number
+  ): Promise<'launched' | 'running' | 'not_deployed' | 'changed'> {
     return this.sql.transaction(async (tx) => {
       await beginReadCommitted(tx);
       // The route's row, locked: a deploy rewriting the routes waits for the launch (and then
       // points the new route at it), or the launch waits for the deploy and finds the new route
-      const routes = await tx.query<{ workflow: string }>(
-        `SELECT workflow FROM ${this.t.dateTrigger} WHERE workflow = $1 FOR UPDATE`,
+      const routes = await tx.query<{ hash: string }>(
+        `SELECT hash FROM ${this.t.dateTrigger} WHERE workflow = $1 FOR UPDATE`,
         [workflow]
       );
-      if (routes.length === 0) return 'not_deployed';
+      const route = routes.at(0);
+      if (route === undefined) return 'not_deployed';
+      // The audience was counted with this workflow's filter: the live route must be the same one
+      if (route.hash !== hash) return 'changed';
       const running = await tx.query(
         `SELECT 1 AS x FROM ${this.t.dateRun} WHERE workflow = $1 AND finished_at IS NULL`,
         [workflow]
@@ -1369,6 +1376,16 @@ export class PostgresJourneyStore implements JourneyStore {
   private async swapRoutes(tx: SqlClientLike, bundle: BundleIR, version?: string): Promise<void> {
     await tx.query(`DELETE FROM ${this.t.trigger}`);
     await tx.query(`DELETE FROM ${this.t.segmentTrigger}`);
+    // The broadcasts live until now: only a launch of one of them is kept by the routes below
+    const broadcasts = new Set(
+      (
+        await tx.query<{ workflow: string }>(
+          `DELETE FROM ${this.t.dateTrigger} d USING ${this.t.ir} i
+           WHERE i.content_hash = d.hash AND i.ir->'trigger'->>'type' = 'broadcast'
+           RETURNING d.workflow`
+        )
+      ).map((row) => row.workflow)
+    );
     await tx.query(`DELETE FROM ${this.t.dateTrigger}`);
     const before = new Map(
       (
@@ -1466,7 +1483,16 @@ export class PostgresJourneyStore implements JourneyStore {
       } else if (workflow.trigger.type === 'broadcast') {
         // A broadcast's route points at its launch under way, so a deploy while it is scheduled
         // or sending keeps it going; with none, at a time no run has, so nothing is due. No run
-        // is written here: deploying sends nothing, a launch does (launchBroadcast)
+        // is written here: deploying sends nothing, a launch does (launchBroadcast). A run left
+        // by what the workflow was before (a date trigger's, or a launch of a broadcast that was
+        // stopped or taken out) is not a launch of this one: it is closed, so it sends nothing
+        if (!broadcasts.has(workflow.id)) {
+          await tx.query(
+            `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
+             WHERE workflow = $1 AND finished_at IS NULL`,
+            [workflow.id, now]
+          );
+        }
         await tx.query(
           `INSERT INTO ${this.t.dateTrigger} (workflow, hash, reentry, at, filter, version)
            VALUES ($1, $2, $3::text::jsonb,
