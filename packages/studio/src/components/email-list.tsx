@@ -21,6 +21,8 @@ export interface EmailListItem {
   /** Human label from the registered module; the list shows this. */
   name?: string;
   description?: string;
+  /** An email's subscription topic, null when transactional; undefined elsewhere. */
+  topic?: string | null;
   /** False when a workflow references the key but no module is registered. */
   registered: boolean;
 }
@@ -98,13 +100,22 @@ export function EmailList({ items, onOpen }: EmailListProps) {
                       aria-hidden
                     />
                     <div className="min-w-0">
-                      <div
-                        className={clsx(
-                          'font-medium',
-                          item.name === undefined ? 'text-muted italic' : 'text-primary'
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={clsx(
+                            'truncate font-medium',
+                            item.name === undefined ? 'text-muted italic' : 'text-primary'
+                          )}
+                        >
+                          {displayName(item.name, t('common.untitled'))}
+                        </span>
+                        {item.topic !== undefined && (
+                          <Badge tone={item.topic === null ? 'violet' : 'gray'}>
+                            {item.topic === null
+                              ? t('emails.kinds.transactional')
+                              : t('emails.kinds.topicBadge', { topic: item.topic })}
+                          </Badge>
                         )}
-                      >
-                        {displayName(item.name, t('common.untitled'))}
                       </div>
                       {item.description !== undefined && (
                         <p className="mt-1 truncate text-sm text-muted">{item.description}</p>

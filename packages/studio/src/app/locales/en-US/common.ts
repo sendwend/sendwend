@@ -484,6 +484,14 @@ export default {
     listDescription:
       'Every template your workflows reference — {{count}} in all. Open one to preview it.',
     noneOfType: 'No templates of this type.',
+    kinds: {
+      label: 'Email kind',
+      all: 'All emails',
+      transactional: 'Transactional',
+      subscription: 'Subscription',
+      topic: 'Topic: {{topic}}',
+      topicBadge: '{{topic}}',
+    },
     types: { all: 'All types', email: 'Email', push: 'Push', slack: 'Slack', discord: 'Discord' },
     noMatches: 'No templates match “{{query}}”',
     views: { label: 'View', list: 'List', grid: 'Grid' },
