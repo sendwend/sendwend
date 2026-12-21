@@ -7,10 +7,16 @@ import { EmailThumbnail } from '../../components/email-thumbnail';
 import { SearchInput } from '../../components/input/search-input';
 import { NodeInspector, type NodeSource } from '../../components/node-inspector';
 import { PushThumbnail } from '../../components/push-thumbnail';
+import { Select } from '../../components/select';
 import { Tabs } from '../../components/tabs';
 import { findNode } from '../../components/template-refs';
 import { WorkflowCanvas } from '../../components/workflow-canvas';
-import { WorkflowList } from '../../components/workflow-list';
+import {
+  WORKFLOW_STATES,
+  WorkflowList,
+  type WorkflowState,
+  workflowState,
+} from '../../components/workflow-list';
 import { displayName } from '../../utils/label';
 import { lookup } from '../../utils/lookup';
 import { formatIssues, resolvePush } from '../../utils/template-content';
@@ -24,20 +30,20 @@ import { Route as rootRoute } from './__root';
 
 /* ---------------------------------- List ---------------------------------- */
 
+/** The status select's value for every workflow but the archived ones; states never start with a colon. */
+const ALL = ':all';
+
 function WorkflowsIndex() {
   const { config } = workflowsIndexRoute.useRouteContext();
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
+  const [state, setState] = useState<WorkflowState | typeof ALL>(ALL);
 
   const items = useMemo(
     () => Object.entries(config.workflows).map(([key, ir]) => ({ key, ir })),
     [config]
   );
-
-  /* Everything a workflow is known by: key, name, description. */
-  const matches = useSearch(config.stats, 'workflows', query);
-  const filtered = items.filter(({ key, ir }) => matches(key, ir.meta?.name, ir.meta?.description));
 
   const reportsQuery = useQuery({
     queryKey: ['reports'],
@@ -45,6 +51,22 @@ function WorkflowsIndex() {
     enabled: config.stats?.reports !== undefined,
   });
   const reports = reportsQuery.data;
+
+  /* Everything a workflow is known by: key, name, description. */
+  const matches = useSearch(config.stats, 'workflows', query);
+  /* The state each card shows: Stopping and Stopped need the numbers' in-flight count. */
+  const active = new Map((reports ?? []).map((report) => [report.id, report.active]));
+  const inState = (ir: (typeof items)[number]['ir']) => {
+    const current = workflowState(ir, active.get(ir.id) ?? 0);
+    return state === ALL ? current !== 'archived' : current === state;
+  };
+  const filtered = items.filter(
+    ({ key, ir }) => inState(ir) && matches(key, ir.meta?.name, ir.meta?.description)
+  );
+  const stateOptions = [
+    { value: ALL, label: t('workflows.allStates') },
+    ...WORKFLOW_STATES.map((value) => ({ value, label: t(`workflows.state.${value}`) })),
+  ];
 
   if (items.length === 0) {
     return (
@@ -71,6 +93,13 @@ function WorkflowsIndex() {
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
+        <Select
+          className="sm:w-56"
+          aria-label={t('workflows.stateFilter')}
+          options={stateOptions}
+          value={state}
+          onChange={(value) => setState(value as WorkflowState | typeof ALL)}
+        />
       </PageHeader>
       <div className="px-6 pb-6">
         {config.stats?.reports === undefined && (
@@ -85,8 +114,17 @@ function WorkflowsIndex() {
         )}
         {filtered.length === 0 ? (
           <NoMatches
-            title={t('workflows.noMatches', { query: query.trim() })}
-            onClear={() => setQuery('')}
+            title={
+              query.trim() === ''
+                ? t('workflows.noneInState')
+                : t('workflows.noMatches', { query: query.trim() })
+            }
+            searched={query.trim() !== ''}
+            filters={state !== ALL}
+            onClear={() => {
+              setQuery('');
+              setState(ALL);
+            }}
           />
         ) : (
           <WorkflowList

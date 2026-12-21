@@ -51,13 +51,15 @@ function sparkOf(report: WorkflowReport | undefined, column: Column): number[] {
 /**
  * Where a workflow stands, as customer.io names it: a Draft is not live yet; Running takes new
  * entries; a stopped one is
- * Stopping while journeys are still in it and Stopped once they have all ended. Without numbers
- * nobody knows whether anyone is left, so it reads Stopped.
+ * Stopping while journeys are still in it and Stopped once they have all ended; an Archived one
+ * is stopped and kept only for its history. Without numbers nobody knows whether anyone is
+ * left, so a stopped one reads Stopped.
  */
-export type WorkflowState = 'draft' | 'running' | 'stopping' | 'stopped';
+export const WORKFLOW_STATES = ['running', 'draft', 'stopping', 'stopped', 'archived'] as const;
+export type WorkflowState = (typeof WORKFLOW_STATES)[number];
 
 export function workflowState(ir: WorkflowIR, active: number): WorkflowState {
-  if (ir.status === 'draft') return 'draft';
+  if (ir.status === 'draft' || ir.status === 'archived') return ir.status;
   if (ir.status !== 'stopped') return 'running';
   return active > 0 ? 'stopping' : 'stopped';
 }
@@ -67,6 +69,7 @@ const STATE_TONE = {
   running: 'green',
   stopping: 'red',
   stopped: 'amber',
+  archived: 'violet',
 } as const;
 
 export function WorkflowStateBadge({ state }: { state: WorkflowState }) {

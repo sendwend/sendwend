@@ -70,7 +70,9 @@ describe('workflow status', () => {
 
   test('refuses a status it does not know', () => {
     const paused = withStatus('paused' as unknown as 'stopped');
-    expect(() => paused.toIR()).toThrow(/status must be 'draft', 'running' or 'stopped'/);
+    expect(() => paused.toIR()).toThrow(
+      /status must be 'draft', 'running', 'stopped' or 'archived'/
+    );
   });
 });
 

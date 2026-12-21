@@ -215,23 +215,26 @@ describe('deployBundle', () => {
     expect((await ingestEvent(env, event, store)).started).toHaveLength(1);
   });
 
-  test('a draft deploys its body without a route: nobody enters', async () => {
-    const { env, store, journey } = setup();
-    const draft = workflow({
-      id: 'checkout_recovery',
-      reentry: { mode: 'never' },
-      trigger: trigger.event(e.begin_checkout),
-      status: 'draft',
-    }).email(firstTimeRecovery);
+  test.each(['draft', 'archived'] as const)(
+    'a %s workflow deploys its body without a route: nobody enters',
+    async (status) => {
+      const { env, store, journey } = setup();
+      const held = workflow({
+        id: 'checkout_recovery',
+        reentry: { mode: 'never' },
+        trigger: trigger.event(e.begin_checkout),
+        status,
+      }).email(firstTimeRecovery);
 
-    await deployBundle(env, compileBundle({ workflows: [draft], segments: [] }), store);
+      await deployBundle(env, compileBundle({ workflows: [held], segments: [] }), store);
 
-    expect(await rows('trigger')).toBe(0);
-    expect(await rows('ir')).toBe(1);
-    const result = await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
-    expect(result.started).toEqual([]);
-    expect(journey.created).toEqual([]);
-  });
+      expect(await rows('trigger')).toBe(0);
+      expect(await rows('ir')).toBe(1);
+      const result = await ingestEvent(env, { subject: 'u1', event: 'begin_checkout' }, store);
+      expect(result.started).toEqual([]);
+      expect(journey.created).toEqual([]);
+    }
+  );
 
   test('a stopped segment or date workflow gets no route either', async () => {
     const { env, store } = setup();

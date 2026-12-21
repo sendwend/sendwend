@@ -1,11 +1,22 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRouteWithContext,
+  createRouter,
+} from '@tanstack/react-router';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import i18next from 'i18next';
 import { afterEach, describe, expect, test } from 'vitest';
+import { PageChromeProvider } from '../src/app/page-chrome';
+import { workflowsIndexRoute } from '../src/app/routes/workflows';
 import { WorkflowList, workflowState } from '../src/components/workflow-list';
-import type { WorkflowReport } from '../src/config';
+import type { ResolvedStudioConfig, WorkflowReport } from '../src/config';
 
 afterEach(cleanup);
 
-const ir = (id: string, status?: 'draft' | 'stopped') =>
+const ir = (id: string, status?: 'draft' | 'stopped' | 'archived') =>
   ({
     irVersion: 1,
     id,
@@ -31,6 +42,7 @@ describe('workflow state', () => {
     expect(workflowState(ir('b', 'stopped'), 3)).toBe('stopping');
     expect(workflowState(ir('c', 'stopped'), 0)).toBe('stopped');
     expect(workflowState(ir('d', 'draft'), 0)).toBe('draft');
+    expect(workflowState(ir('e', 'archived'), 2)).toBe('archived');
   });
 
   test('each card carries its state', () => {
@@ -52,5 +64,87 @@ describe('workflow state', () => {
     expect(card('draining').getByText('Stopping')).toBeTruthy();
     expect(card('done').getByText('Stopped')).toBeTruthy();
     expect(card('sketch').getByText('Draft')).toBeTruthy();
+  });
+});
+
+/** The Workflows page under a router of its own, over a reports stub. */
+function renderWorkflows() {
+  const workflows = {
+    live: ir('live'),
+    draining: ir('draining', 'stopped'),
+    sketch: ir('sketch', 'draft'),
+    old: ir('old', 'archived'),
+  };
+  const config = {
+    workflows,
+    emails: {},
+    pushes: {},
+    discords: {},
+    slacks: {},
+    segments: [],
+    email: {},
+    stats: {
+      reports: () => [
+        report('live', 1),
+        report('draining', 2),
+        report('sketch', 0),
+        report('old', 0),
+      ],
+    },
+  } as unknown as ResolvedStudioConfig;
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRouteWithContext<{
+    config: ResolvedStudioConfig;
+    queryClient: QueryClient;
+    i18n: typeof i18next;
+  }>()({
+    component: () => (
+      <PageChromeProvider>
+        <Outlet />
+      </PageChromeProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([
+      workflowsIndexRoute.update({ getParentRoute: () => root } as never),
+    ]),
+    history: createMemoryHistory({ initialEntries: ['/workflows'] }),
+    context: { config, queryClient, i18n: i18next },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router as never} />
+    </QueryClientProvider>
+  );
+}
+
+const names = () => screen.queryAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+
+describe('the Workflows page status filter', () => {
+  test('hides archived workflows until asked for, and narrows to the status picked', async () => {
+    renderWorkflows();
+    const trigger = await screen.findByRole('combobox', { name: 'Status' });
+    await waitFor(() => expect(names()).toEqual(['live', 'draining', 'sketch']));
+
+    await act(async () => fireEvent.click(trigger));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      'All but archived',
+      'Running',
+      'Draft',
+      'Stopping',
+      'Stopped',
+      'Archived',
+    ]);
+    await act(async () => fireEvent.click(screen.getByRole('option', { name: 'Archived' })));
+    expect(names()).toEqual(['old']);
+
+    await act(async () => fireEvent.click(trigger));
+    await act(async () => fireEvent.click(screen.getByRole('option', { name: 'Stopping' })));
+    expect(names()).toEqual(['draining']);
+
+    await act(async () => fireEvent.click(trigger));
+    await act(async () => fireEvent.click(screen.getByRole('option', { name: 'Stopped' })));
+    expect(names()).toEqual([]);
+    expect(screen.getByText('No workflows with this status')).toBeTruthy();
   });
 });

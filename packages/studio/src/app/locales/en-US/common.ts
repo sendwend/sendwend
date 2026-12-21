@@ -72,7 +72,16 @@ export default {
     tabs: { overview: 'Overview', canvas: 'Workflow' },
     failed: '{{count}} failed',
     active: '{{count}} active',
-    state: { draft: 'Draft', running: 'Running', stopping: 'Stopping', stopped: 'Stopped' },
+    state: {
+      draft: 'Draft',
+      running: 'Running',
+      stopping: 'Stopping',
+      stopped: 'Stopped',
+      archived: 'Archived',
+    },
+    stateFilter: 'Status',
+    allStates: 'All but archived',
+    noneInState: 'No workflows with this status',
     columns: {
       entered: 'Entered',
       delivered: 'Delivered',
