@@ -234,6 +234,9 @@ export default {
     channel: { all: 'All channels', email: 'Email', push: 'Push' },
     status: {
       all: 'All statuses',
+      clicked: 'Clicked',
+      human_opened: 'Human opened',
+      machine_opened: 'Machine opened',
       delivered: 'Delivered',
       sent: 'Sent',
       undelivered: 'Undelivered',
@@ -256,6 +259,8 @@ export default {
     noContentHint:
       'What this message said is not kept: its template is sensitive, or it was sent longer ago than the content is kept (`messages.contentRetentionDays`, 30 days by default).',
     skippedContent: 'Nothing was sent, so there is no content.',
+    today: 'Today',
+    yesterday: 'Yesterday',
     transactional: 'transactional',
     fields: {
       status: 'Status',
@@ -277,6 +282,7 @@ export default {
       from: 'From',
       replyTo: 'Reply to',
       subject: 'Subject',
+      title: 'Title',
       url: 'Opens',
       image: 'Image',
     },

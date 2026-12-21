@@ -442,16 +442,30 @@ export interface SegmentStats {
 /* -------------------------------- Messages -------------------------------- */
 
 /**
- * Where a copy ended: `sent` (the transport has not answered yet, or was never asked to say),
- * `delivered` (the transport took it), `undelivered` (it settled without delivering: a bounce, a
- * dead token) or `skipped` (the step reached the person and sent nothing: no device, opted out).
+ * Where a copy got to, its furthest step: `clicked` (a person clicked a link), `human_opened` (a
+ * person opened it), `machine_opened` (only a machine touched it: Apple's privacy proxy fetching
+ * the pixel on delivery, a security scanner following links), `delivered` (the transport took it),
+ * `sent` (the transport has not answered yet, or was never asked to say), `undelivered` (it settled
+ * without delivering: a bounce, a dead token) or `skipped` (the step reached the person and sent
+ * nothing: no device, opted out). Who opened or clicked is the engine's verdict when it recorded
+ * the open (`message_open.machine`).
  */
-export type MessageLogStatus = 'sent' | 'delivered' | 'undelivered' | 'skipped';
+export type MessageLogStatus =
+  | 'clicked'
+  | 'human_opened'
+  | 'machine_opened'
+  | 'delivered'
+  | 'sent'
+  | 'undelivered'
+  | 'skipped';
 
 export const MESSAGE_LOG_STATUSES = [
+  'clicked',
+  'human_opened',
+  'machine_opened',
   'delivered',
-  'undelivered',
   'sent',
+  'undelivered',
   'skipped',
 ] as const satisfies readonly MessageLogStatus[];
 

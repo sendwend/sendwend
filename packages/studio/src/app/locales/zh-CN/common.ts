@@ -227,6 +227,9 @@ export default {
     channel: { all: '全部渠道', email: '邮件', push: '推送' },
     status: {
       all: '全部状态',
+      clicked: '已点击',
+      human_opened: '真人打开',
+      machine_opened: '机器打开',
       delivered: '已送达',
       sent: '已发送',
       undelivered: '未送达',
@@ -249,6 +252,8 @@ export default {
     noContentHint:
       '这条消息的内容没有保存：模板是敏感模板，或者发送时间已超过内容的保留期（`messages.contentRetentionDays`，默认 30 天）。',
     skippedContent: '这一步没有发送，所以没有内容。',
+    today: '今天',
+    yesterday: '昨天',
     transactional: '事务性',
     fields: {
       status: '状态',
@@ -270,6 +275,7 @@ export default {
       from: '发件人',
       replyTo: '回复地址',
       subject: '主题',
+      title: '标题',
       url: '打开链接',
       image: '图片',
     },

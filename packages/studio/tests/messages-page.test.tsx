@@ -9,6 +9,7 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18next from 'i18next';
 import { afterEach, describe, expect, test } from 'vitest';
+import { ThemeProvider } from '../src/app/integrations/theme/root-provider';
 import { PageChromeProvider } from '../src/app/page-chrome';
 import { messageRoute, messagesRoute } from '../src/app/routes/messages';
 import {
@@ -43,6 +44,14 @@ const entry = (id: string, extra: Partial<MessageLogEntry>): MessageLogEntry => 
 });
 
 const WELCOME = entry('0193a000-0000-7000-8000-000000000001', {});
+const PING = entry('0193a000-0000-7000-8000-000000000003', {
+  template: 'come_back',
+  channel: 'push_ios',
+  title: 'Come back',
+  recipient: 'apns:abc',
+  status: 'human_opened',
+  openedAt: '2026-12-20T10:05:00.000Z',
+});
 const CODE = entry('0193a000-0000-7000-8000-000000000002', {
   template: 'sign_in_code',
   title: null,
@@ -65,6 +74,14 @@ function renderStudio(path: string) {
         subject: 'Welcome, Ada',
         html: '<p>Hello Ada</p>',
       },
+    },
+    [PING.id]: {
+      ...PING,
+      deliveredAt: PING.at,
+      providerMessageId: null,
+      topic: null,
+      unsubscribedAt: null,
+      content: { channel: 'push', title: 'Come back', body: 'We miss you' },
     },
     [CODE.id]: {
       ...CODE,
@@ -115,18 +132,21 @@ function renderStudio(path: string) {
     context: { config, queryClient, i18n: i18next },
   });
   render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router as never} />
-    </QueryClientProvider>
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router as never} />
+      </QueryClientProvider>
+    </ThemeProvider>
   );
   return { calls, router };
 }
 
 describe('the Messages page', () => {
-  test('lists the copies, with the subject where it is kept and a note where it is not', async () => {
+  test('lists the copies, with the subject where it is kept and the template where it is not', async () => {
     renderStudio('/messages');
     expect((await screen.findAllByText('Welcome, Ada')).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Content not kept').length).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText('Content not kept').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('sign_in_code').length).toBeGreaterThan(0);
     expect(screen.getByText('2 messages sent. Open one to see what it said.')).toBeTruthy();
   });
 
@@ -144,6 +164,13 @@ describe('the Messages page', () => {
     expect(await screen.findByText('Acme <hi@acme.test>')).toBeTruthy();
     expect(screen.getByTitle('Welcome, Ada').tagName).toBe('IFRAME');
     expect(screen.getByText('ses-1')).toBeTruthy();
+  });
+
+  test('a push opens on the lock screens the template page previews with', async () => {
+    renderStudio(`/messages/${PING.id}`);
+    expect(await screen.findByRole('group', { name: 'iOS' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Android' })).toBeTruthy();
+    expect(screen.getByText('Human opened')).toBeTruthy();
   });
 
   test('a copy whose content is not kept says why', async () => {

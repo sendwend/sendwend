@@ -207,3 +207,37 @@ describe('message', () => {
     expect(await stats.message?.(uuidv7(1))).toBeNull();
   });
 });
+
+describe('who opened it', () => {
+  test('a copy names its furthest step, a person ahead of a machine, and filters by it', async () => {
+    /* Apple's proxy fetched the welcome email's pixel; a person tapped the push, then clicked. */
+    await db.pg.query('update workflow.message set opened_at = sent_at where id = $1', [
+      ids.welcome,
+    ]);
+    await db.pg.query(
+      `update workflow.message set opened_at = sent_at, human_opened_at = sent_at,
+         clicked_at = sent_at, human_clicked_at = sent_at where id = $1`,
+      [ids.ping]
+    );
+    const statuses = Object.fromEntries(
+      ((await stats.messageLog?.({ limit: 10, offset: 0 }))?.messages ?? []).map((m) => [
+        m.template,
+        m.status,
+      ])
+    );
+    expect(statuses).toEqual({
+      skip: 'skipped',
+      code: 'undelivered',
+      ping: 'clicked',
+      welcome: 'machine_opened',
+    });
+    const only = async (status: string) =>
+      (await stats.messageLog?.({ limit: 10, offset: 0, status } as never))?.messages.map(
+        (m) => m.template
+      );
+    expect(await only('machine_opened')).toEqual(['welcome']);
+    expect(await only('clicked')).toEqual(['ping']);
+    expect(await only('human_opened')).toEqual([]);
+    expect(await only('delivered')).toEqual([]);
+  });
+});

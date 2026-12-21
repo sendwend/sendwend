@@ -95,7 +95,17 @@ export function demoMessages(
               : (person.email ?? null)
             : null,
           title: null,
-          status: STATUS_OF[item.status] ?? 'sent',
+          status:
+            clicked !== undefined
+              ? 'clicked'
+              : opened !== undefined
+                ? 'human_opened'
+                : /* Apple Mail's privacy proxy fetches the pixel on delivery: about one email in six. */
+                  !push &&
+                    item.status === 'delivered' &&
+                    hash(`${person.id}:${item.at}:mpp`) % 6 === 0
+                  ? 'machine_opened'
+                  : (STATUS_OF[item.status] ?? 'sent'),
           reason: item.reason,
           openedAt: opened?.at ?? null,
           clickedAt: clicked?.at ?? null,

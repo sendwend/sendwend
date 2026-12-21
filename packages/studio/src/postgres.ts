@@ -398,15 +398,21 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     return sql`${text} and ${member} and ${email}`;
   };
 
-  /** A copy's status as the Messages page and the timeline name it (`MessageLogStatus`). */
-  const statusOf = (delivered: boolean, reason: string | null): MessageLogStatus =>
-    delivered
-      ? 'delivered'
-      : reason === null
-        ? 'sent'
-        : (SKIP_REASONS as readonly string[]).includes(reason)
-          ? 'skipped'
-          : 'undelivered';
+  /** A copy's status as the Messages page names it (`MessageLogStatus`): its furthest step. */
+  const statusOf = (row: MessageRow): MessageLogStatus =>
+    row.clicked_at !== null
+      ? 'clicked'
+      : row.opened_at !== null
+        ? 'human_opened'
+        : row.machine_touched
+          ? 'machine_opened'
+          : row.delivered
+            ? 'delivered'
+            : row.reason === null
+              ? 'sent'
+              : (SKIP_REASONS as readonly string[]).includes(row.reason)
+                ? 'skipped'
+                : 'undelivered';
 
   /**
    * The Messages page's filter over `message m`, `message_content c` and `profile p`: copies to a
@@ -430,16 +436,26 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           ? sql`m.channel = 'email'`
           : sql`m.channel like 'push%'`;
     const ended = parseMessageLogStatus(status);
+    /* Each status is the copy's furthest step, so the filters never overlap. */
+    const untouched = sql`m.opened_at is null and m.clicked_at is null`;
     const inStatus =
       ended === undefined
         ? sql`true`
-        : ended === 'delivered'
-          ? sql`${reached} is not null`
-          : ended === 'sent'
-            ? sql`${reached} is null and m.undelivered_reason is null`
-            : ended === 'skipped'
-              ? isSkipped
-              : sql`${reached} is null and m.undelivered_reason is not null and not ${isSkipped}`;
+        : ended === 'clicked'
+          ? sql`m.human_clicked_at is not null`
+          : ended === 'human_opened'
+            ? sql`m.human_clicked_at is null and m.human_opened_at is not null`
+            : ended === 'machine_opened'
+              ? sql`m.human_clicked_at is null and m.human_opened_at is null
+                  and (m.opened_at is not null or m.clicked_at is not null)`
+              : ended === 'delivered'
+                ? sql`${untouched} and ${reached} is not null`
+                : ended === 'sent'
+                  ? sql`${untouched} and ${reached} is null and m.undelivered_reason is null`
+                  : ended === 'skipped'
+                    ? sql`${untouched} and ${isSkipped}`
+                    : sql`${untouched} and ${reached} is null and m.undelivered_reason is not null
+                        and not ${isSkipped}`;
     return sql`${toPerson} and ${text} and ${onChannel} and ${inStatus}`;
   };
 
@@ -462,6 +478,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     reason: string | null;
     opened_at: Date | null;
     clicked_at: Date | null;
+    /** Opened or clicked by anyone, a machine included. */
+    machine_touched: boolean;
     has_content: boolean;
   }
 
@@ -472,6 +490,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
     coalesce(c.content->>'subject', c.content->>'title') as title,
     ${reached} is not null as delivered, m.undelivered_reason as reason,
     ${at(sql`m.human_opened_at`)} as opened_at, ${at(sql`m.human_clicked_at`)} as clicked_at,
+    (m.opened_at is not null or m.clicked_at is not null) as machine_touched,
     c.message_id is not null as has_content`;
 
   const messageEntry = (row: MessageRow): MessageLogEntry => {
@@ -489,7 +508,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       personName: row.person_name,
       recipient: row.recipient,
       title: row.title,
-      status: statusOf(row.delivered, row.reason),
+      status: statusOf(row),
       reason: row.reason,
       openedAt: iso(row.opened_at),
       clickedAt: iso(row.clicked_at),
