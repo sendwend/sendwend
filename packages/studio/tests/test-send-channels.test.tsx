@@ -164,6 +164,48 @@ describe('Slack and Discord', () => {
     expect(status({})).toEqual({ state: 'missing', variables: ['OVER', 'TEAM'] });
   });
 
+  test('names ENVIRONMENT when that alone leaves no webhook, and says when webhook() threw', async () => {
+    const withWebhook = (
+      webhook: (env: Record<string, string | undefined>) => string | undefined
+    ) =>
+      defineConfig({
+        workflows: [],
+        templates: {
+          slack: {
+            live: slackTemplate({
+              id: 'live',
+              title: 'Live',
+              props: z.strictObject({}),
+              preview: {},
+              webhook,
+              content: () => ({ text: 'Hi' }),
+            }),
+          },
+        },
+      });
+    const env = { LIVE: SLACK };
+    const liveOnly = withWebhook((all) =>
+      all.ENVIRONMENT === 'production' ? all.LIVE : undefined
+    );
+    const byName = withWebhook((all) => ({ production: all.LIVE })[all.ENVIRONMENT ?? '']);
+    for (const project of [liveOnly, byName]) {
+      expect(webhookStatus('slack', project, 'live', env)).toEqual({
+        state: 'missing',
+        variables: ['ENVIRONMENT'],
+      });
+    }
+    const broken = withWebhook(() => {
+      throw new Error('bug');
+    });
+    expect(webhookStatus('slack', broken, 'live', env)).toEqual({ state: 'failed', variables: [] });
+    await expect(
+      sendTestWebhook({ channel: 'slack', config: broken, request: { key: 'live' }, env })
+    ).rejects.toMatchObject({
+      status: 412,
+      message: "the template's webhook could not be read: its webhook() threw",
+    });
+  });
+
   test('a URL with credentials is refused, not quoted', () => {
     const env = { WEBHOOK_SLACK_CS: 'https://user:secret@proxy.example/hook' };
     expect(webhookStatus('slack', config, 'churn', env)).toEqual({
@@ -189,6 +231,8 @@ describe('Slack and Discord', () => {
       });
     const { id } = webhookStatus('slack', config, 'churn', { WEBHOOK_SLACK_CS: SLACK });
     await expect(send(id, `${SLACK}-live`)).rejects.toMatchObject({ status: 409 });
+    /* A page from before this check. */
+    expect(() => send(undefined, SLACK)).toThrow(/reload the page/);
     expect(sent).toEqual([]);
     await send(id, SLACK);
     expect(sent).toEqual(['churn']);

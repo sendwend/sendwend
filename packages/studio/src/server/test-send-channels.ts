@@ -180,7 +180,7 @@ export const isWebhookChannel = (value: string): value is WebhookChannel =>
 export interface WebhookStatus {
   /**
    * The template's own webhook: usable, not set, set to what is not a URL, or its `webhook()`
-   * failed with only some of what it reads set, which does not tell the two apart.
+   * failed in a way that does not tell the two apart.
    */
   state: 'ready' | 'missing' | 'invalid' | 'failed';
   /** Those that hold it; those to look at when it is not usable. */
@@ -208,8 +208,7 @@ function readWebhook(
   const read = new Set<string>();
   const watched = new Proxy(sending, {
     get(target, name) {
-      /* ENVIRONMENT picks a webhook, and never holds one. */
-      if (typeof name === 'string' && name !== 'ENVIRONMENT') read.add(name);
+      if (typeof name === 'string') read.add(name);
       return Reflect.get(target, name) as unknown;
     },
   });
@@ -221,6 +220,8 @@ function readWebhook(
     /* Its message may quote the value it did not like, which is a secret: the names are enough. */
     threw = true;
   }
+  /* It picks a webhook and never holds one: named only when nothing else explains its absence. */
+  const byMode = read.delete('ENVIRONMENT') ? ['ENVIRONMENT'] : [];
   const names = [...read];
   /* It may read more than the one it uses, such as a fallback. */
   const holding = names.filter((name) => url !== undefined && sending[name] === url);
@@ -230,10 +231,12 @@ function readWebhook(
   }
   const set = names.filter((name) => has(sending, name));
   const unset = names.filter((name) => !has(sending, name));
-  if (threw && set.length > 0 && unset.length > 0) return { state: 'failed', variables: names };
+  if (threw && (names.length === 0 || (set.length > 0 && unset.length > 0))) {
+    return { state: 'failed', variables: names.length > 0 ? names : byMode };
+  }
   const missing = threw ? set.length === 0 : typeof url !== 'string' || url.trim() === '';
   return missing
-    ? { state: 'missing', variables: unset.length > 0 ? unset : names }
+    ? { state: 'missing', variables: unset.length > 0 ? unset : byMode.length > 0 ? byMode : names }
     : { state: 'invalid', variables: holding.length > 0 ? holding : set };
 }
 
@@ -294,7 +297,13 @@ export interface WebhookRequest {
 export function parseWebhookRequest(channel: WebhookChannel, body: string): WebhookRequest {
   const { rest, ...common } = parseBody(body);
   if (rest.webhook === undefined) {
-    return { ...common, ...(typeof rest.own === 'string' ? { own: rest.own } : {}) };
+    if (typeof rest.own !== 'string') {
+      throw new TestSendError(
+        400,
+        'expected `webhook`, or `own`, the template’s webhook as shown: reload the page'
+      );
+    }
+    return { ...common, own: rest.own };
   }
   if (!isWebhookUrl(channel, rest.webhook)) {
     throw new TestSendError(
@@ -320,7 +329,9 @@ export async function sendTestWebhook(options: {
   const own = readWebhook(template, env);
   const url = request.webhook ?? own.url;
   if (url === undefined) {
-    const names = own.variables.join(', ') || 'its webhook() returned nothing';
+    const names =
+      own.variables.join(', ') ||
+      (own.state === 'failed' ? 'its webhook() threw' : 'its webhook() returned nothing');
     const problem = {
       invalid: 'is not a valid URL',
       failed: 'could not be read',
