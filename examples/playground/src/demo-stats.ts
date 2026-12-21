@@ -885,7 +885,7 @@ export const demoStats: StatsSource = {
     };
   },
   reports: (): WorkflowReport[] => WORKFLOWS.map((builder) => reportFor(builder.toIR().id)),
-  /* Made-up launches: the monthly update ran three times, the sale is scheduled for New Year. */
+  /* Made-up launches: the monthly update ran three times; the sale ran once and is scheduled again. */
   broadcastRuns: (id): BroadcastRunReport[] => {
     const at = (days: number, hour = 9) => {
       const day = new Date(Date.now() + days * DAY_MS);
@@ -893,7 +893,11 @@ export const demoStats: StatsSource = {
       return day.toISOString();
     };
     if (id === 'new_year_sale') {
-      return [{ at: '2027-01-01T01:00:00.000Z', status: 'scheduled', entered: 0 }];
+      // Last year's sale went out; this year's is scheduled
+      return [
+        { at: '2027-01-01T01:00:00.000Z', status: 'scheduled', entered: 0 },
+        { at: at(-20), status: 'done', entered: 33_810, finishedAt: at(-20, 12) },
+      ];
     }
     if (id !== 'product_update') return [];
     return [
