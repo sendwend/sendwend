@@ -21,7 +21,7 @@ export function Spark({
   minSpan?: number;
   className?: string;
 }) {
-  if (values.length < 2 || values.every((value) => value === 0)) {
+  if (values.every((value) => value === 0)) {
     return (
       <div className={cn('flex h-6 items-end', className)} aria-hidden>
         <div className="w-[69px] border-t border-dashed border-edge" />
@@ -30,7 +30,8 @@ export function Spark({
   }
   return (
     <Sparkline
-      values={values}
+      /* A first day has nothing to slope from: level, at its figure. */
+      values={values.length === 1 ? [...values, ...values] : values}
       width={69}
       height={24}
       color="var(--color-accent-stroke)"

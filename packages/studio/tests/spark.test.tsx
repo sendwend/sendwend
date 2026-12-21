@@ -14,7 +14,8 @@ function heights(values: number[]): number[] {
   return points === '' ? [] : points.split(' ').map((point) => Number(point.split(',')[1]));
 }
 
-test('no data and nothing but zeros have no line; a steady figure does', () => {
+test('no data and nothing but zeros have no line; a first day and a steady figure do', () => {
+  expect(heights([1200])).toEqual([12, 12]);
   expect(heights([])).toEqual([]);
   expect(heights([0, 0, 0])).toEqual([]);
   expect(heights([5, 5, 5])).toEqual([12, 12, 12]);

@@ -31,6 +31,8 @@ export interface SegmentListItem {
 export interface SegmentListProps {
   items: SegmentListItem[];
   reports?: SegmentReport[];
+  /** What to call a segment a condition names, which `items` may not hold (a search narrows them). */
+  segmentName?: (id: string) => string;
   /** Open a segment's detail; the row is only clickable when this is provided. */
   onOpen?: (id: string) => void;
 }
@@ -43,10 +45,14 @@ const compact = (value: number) =>
     ? `${(value / 1000).toFixed(2).replace(/0+$/, '').replace(/\.$/, '')}k`
     : `${value}`;
 
-export function SegmentList({ items, reports, onOpen }: SegmentListProps) {
+export function SegmentList({
+  items,
+  reports,
+  segmentName = (id) => displayName(items.find((item) => item.id === id)?.label, id),
+  onOpen,
+}: SegmentListProps) {
   const { t } = useTranslation();
   const byId = new Map((reports ?? []).map((report) => [report.id, report]));
-  const nameOf = (id: string) => displayName(items.find((item) => item.id === id)?.label, id);
 
   const rows = items.map((item) => {
     const report = byId.get(item.id);
@@ -64,7 +70,7 @@ export function SegmentList({ items, reports, onOpen }: SegmentListProps) {
             {item.definition === undefined ? (
               <span className="text-amber-700 dark:text-amber-300">{t('segments.notDefined')}</span>
             ) : (
-              <ConditionLine condition={item.definition} segmentName={nameOf} />
+              <ConditionLine condition={item.definition} segmentName={segmentName} />
             )}
           </span>
         </>

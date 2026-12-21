@@ -90,6 +90,32 @@ describe('ConditionLine', () => {
     );
   });
 
+  test("an event's filter is set apart from what follows it", () => {
+    const amount = { type: 'payload', path: 'amount', op: 'gt', value: 50 } as const;
+    const status = { type: 'property', path: 'status', op: 'eq', value: 'ACTIVE' } as const;
+    const bought = { type: 'performed', event: 'purchase', where: amount } as const;
+    const { container } = render(
+      <ConditionLine condition={{ type: 'and', conditions: [bought, status] }} />
+    );
+    expect(container.textContent).toBe(
+      'Did purchase (where amount is more than 50) and status is ACTIVE'
+    );
+  });
+
+  test('a string that would read as another type keeps its quotes', () => {
+    const { container } = render(
+      <ConditionLine
+        condition={{
+          type: 'property',
+          path: 'level',
+          op: 'in_array',
+          values: ['5', 5, 'false', false, ' a', 'b'],
+        }}
+      />
+    );
+    expect(container.textContent).toBe('level is any of "5" or 5 or "false" or false or " a" or b');
+  });
+
   test('a denied fact is worded, not wrapped', () => {
     expect(line(not(performed(e.page_view, { within: '30 days' })))).toBe(
       'Did not do page_view in the last 30 days'
@@ -199,6 +225,16 @@ describe('SegmentList', () => {
     { id: 'active', label: 'Active', usedBy: ['welcome', 'winback'], definition: irOf(active) },
     { id: 'gone', usedBy: [] },
   ];
+
+  test('names a segment the list itself does not hold', () => {
+    render(
+      <SegmentList
+        items={[{ id: 'sample', usedBy: [], definition: irOf(active) }]}
+        segmentName={(id) => (id === 'active' ? 'Active' : id)}
+      />
+    );
+    expect(screen.getByRole('table').textContent).toContain('Is in Active');
+  });
 
   test('a table: name over condition, who uses it, its size', async () => {
     const onOpen = vi.fn<(id: string) => void>();

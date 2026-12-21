@@ -53,6 +53,22 @@ const OPPOSITE: Record<PropertyOperator, Verb> = {
   not_contains: 'contains',
 };
 
+/**
+ * A value as its page shows it: a string bare, unless that would hide what it is. The engine compares
+ * types strictly, so `"5"` is not 5 and `"false"` is not false; and an empty or padded string would
+ * show as less than it is.
+ */
+function valueText(value: unknown): string {
+  if (typeof value !== 'string') return String(value);
+  const ambiguous =
+    value.trim() !== value ||
+    value === '' ||
+    value === 'true' ||
+    value === 'false' ||
+    Number.isFinite(Number(value));
+  return ambiguous ? JSON.stringify(value) : value;
+}
+
 export function conditionShape(c: ConditionIR, negated = false): ConditionShape {
   switch (c.type) {
     case 'not':
@@ -94,10 +110,7 @@ export function conditionShape(c: ConditionIR, negated = false): ConditionShape 
           of: c.type,
           path: c.path,
           verb: negated ? OPPOSITE[c.op] : c.op,
-          values: (c.values ?? (c.value === undefined ? [] : [c.value])).map((value) =>
-            /* An empty string would show as nothing at all. */
-            value === '' ? '""' : String(value)
-          ),
+          values: (c.values ?? (c.value === undefined ? [] : [c.value])).map(valueText),
         },
       };
   }

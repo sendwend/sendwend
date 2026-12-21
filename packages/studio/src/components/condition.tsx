@@ -256,15 +256,12 @@ function Line({
     return (
       <>
         <FactText fact={fact} segmentName={segmentName} linked={false} opening={opening} />
+        {/* In parentheses, so that what follows does not read as more of the event's filter. */}
         {fact.type === 'performed' && fact.where !== undefined && (
           <>
-            {' '}
-            <Line
-              shape={fact.where}
-              segmentName={segmentName}
-              opening={t('condition.where')}
-              nested
-            />
+            {' ('}
+            <Line shape={fact.where} segmentName={segmentName} opening={t('condition.where')} />
+            {')'}
           </>
         )}
       </>
@@ -284,7 +281,7 @@ function Line({
           <Line
             shape={item}
             segmentName={segmentName}
-            opening={index > 0 ? t(`condition.${shape.join}`) : framed ? '' : undefined}
+            opening={index > 0 ? t(`condition.${shape.join}`) : framed ? '' : opening}
             nested
           />
         </Fragment>
