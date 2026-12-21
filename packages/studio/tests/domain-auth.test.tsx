@@ -62,9 +62,14 @@ describe('checkDomain', () => {
     expect(none.spf).toEqual({ status: 'unknown', reason: 'missing' });
   });
 
-  test('a revoked key (empty p=) is no key; nothing found is unknown, not a fail', async () => {
+  test('a revoked key (empty p=) or none (no p=) is no key; nothing found is unknown, not a fail', async () => {
     const auth = await checkDomain('other.io', {
-      lookup: async (name) => (name === 'google._domainkey.other.io' ? ['v=DKIM1; p='] : []),
+      lookup: async (name) =>
+        name === 'google._domainkey.other.io'
+          ? ['v=DKIM1; p=']
+          : name === 'resend._domainkey.other.io'
+            ? ['v=DKIM1; k=rsa']
+            : [],
     });
     expect(auth.dkim).toEqual({ status: 'unknown', reason: 'noSelector' });
   });

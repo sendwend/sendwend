@@ -113,10 +113,10 @@ async function findDmarc(
   return { records: [], inherited: false };
 }
 
-/** A DKIM key record: `v=DKIM1` or a public key (`p=`), and not a revoked one (an empty `p=`). */
+/** A DKIM key record: one with a public key (`p=`, which RFC 6376 requires), not a revoked one. */
 const isDkimKey = (record: string) => {
   const key = tag(record, 'p');
-  return (/^v=DKIM1(\s*;|$)/i.test(record) || key !== undefined) && key !== '';
+  return key !== undefined && key !== '';
 };
 
 /**
