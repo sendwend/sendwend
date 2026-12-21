@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { lastDays, parseIsoDay } from '../components/date-range';
 import { MetricCard, type Trend } from '../components/metric-card';
@@ -36,17 +36,20 @@ export interface TrendCard<T> {
   floating?: boolean;
 }
 
-interface Props<T> {
+/** What a source answers: the range's totals and its days. */
+type Report<T> = { totals: T; days: (T & { date: string })[] };
+
+interface Props<T, R extends Report<T>> {
   title: string;
   subtitle?: string;
   /** Identifies the source in the cache; the range is added to it. */
   queryKey: readonly string[];
-  source: (
-    range: Pick<StatsRange, 'from' | 'to'>
-  ) => MaybePromise<{ totals: T; days: (T & { date: string })[] }>;
+  source: (range: Pick<StatsRange, 'from' | 'to'>) => MaybePromise<R>;
   cards: readonly TrendCard<T>[];
   /** The grid's columns from `xl`. */
   columns?: 3 | 4;
+  /** What stands between the heading and the cards, from the range's answer; may be nothing. */
+  summary?: (report: R | undefined) => ReactNode;
 }
 
 type MaybePromise<T> = T | Promise<T>;
@@ -55,14 +58,15 @@ type MaybePromise<T> = T | Promise<T>;
  * A section of chart cards over 7, 30 or 90 days. Each headline covers the whole range and is
  * compared with the range of the same length before it.
  */
-export function Trends<T extends object>({
+export function Trends<T extends object, R extends Report<T> = Report<T>>({
   title,
   subtitle,
   queryKey,
   source,
   cards,
   columns = 3,
-}: Props<T>) {
+  summary,
+}: Props<T, R>) {
   const { t, i18n } = useTranslation();
   const tabsId = useId();
   const [days, setDays] = useState<Range>(DEFAULT_RANGE);
@@ -92,7 +96,9 @@ export function Trends<T extends object>({
     const format = card.format ?? count;
     const value = report === undefined ? null : card.read(report.totals);
     const was = before === undefined ? null : card.read(before.totals);
-    const delta = value === null || was === null ? undefined : value - was;
+    const raw = value === null || was === null ? undefined : value - was;
+    /* A change too small to show in the card's format is no change: "+0.00%" in red says one. */
+    const delta = raw !== undefined && format(Math.abs(raw)) === format(0) ? 0 : raw;
     return (
       <MetricCard
         key={card.label}
@@ -125,7 +131,7 @@ export function Trends<T extends object>({
 
   return (
     <section>
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3 md:flex-nowrap">
         <div>
           <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
           {subtitle !== undefined && <p className="mt-1 text-sm text-secondary">{subtitle}</p>}
@@ -144,6 +150,10 @@ export function Trends<T extends object>({
           onChange={setDays}
         />
       </div>
+
+      {summary !== undefined && (status === 'ready' || status === 'pending') && (
+        <div className="mb-3 space-y-2 empty:hidden">{summary(report)}</div>
+      )}
 
       {/* While the range loads, the cards stand empty (a dash, no line) in the space they will
           fill, so the page does not jump when the numbers arrive. */}

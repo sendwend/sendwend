@@ -39,6 +39,78 @@ export default {
     openRate: 'Open rate',
     clicked: '{{rate}} clicked',
     conversionHint: '{{rate}} of entered',
+    deliverability: {
+      title: 'Deliverability',
+      subtitle:
+        'Whether your email lands: what the mailbox providers sent back, and who you no longer email.',
+      reputation: 'Sender reputation',
+      standing: { good: 'Good', watch: 'Watch', risk: 'At risk' },
+      status: 'Sending',
+      toFix: '{{count}} to fix',
+      banner: {
+        record: '{{domain}} {{check}}: {{reason}}',
+        forbidden: 'Your {{provider}} key cannot read bounces and complaints',
+        several: '{{count}} things left to set up for sending',
+        open: 'View details',
+      },
+      lastDays: 'Last {{count}} days',
+      hardBounces: 'Hard bounces',
+      bounceLimit: 'SES reviews an account from {{limit}}',
+      complaints: 'Spam complaints',
+      complaintLimit: 'Gmail’s limit is {{limit}}',
+      nothingSent: 'No email sent in this range',
+      bounceRate: 'Bounce rate',
+      bounced: 'All bounces',
+      hard: 'Hard',
+      soft: 'Soft',
+      complaintRate: 'Spam complaint rate',
+      unsubscribeRate: 'Unsubscribe rate',
+      suppressed: 'Suppression list',
+      notReported: 'Not reported by your email provider',
+      feedback: {
+        none: 'Bounces and complaints come from your email provider’s suppression list: set the key you send with (RESEND_API_KEY, CLOUDFLARE_API_TOKEN, or AWS credentials) in .env or .dev.vars.',
+        ok: 'Bounces and complaints from {{provider}}’s suppression list, for the whole account.',
+        truncated:
+          'Bounces and complaints from {{provider}}’s suppression list, for the whole account; the list is long, so only 50,000 entries of each kind are counted.',
+        forbidden: {
+          resend:
+            'Your Resend key can only send. To read bounces and complaints, give it Full access (or add a full-access key) in Resend → API Keys.',
+          cloudflare:
+            'Your Cloudflare token cannot read the suppression list. Add the Email Sending Read permission to it.',
+          ses: 'Your AWS credentials cannot read the suppression list. Allow ses:ListSuppressedDestinations for them.',
+        },
+        failed: {
+          resend: 'Resend did not answer, so bounces and complaints are unknown for now.',
+          cloudflare: 'Cloudflare did not answer, so bounces and complaints are unknown for now.',
+          ses: 'SES did not answer, so bounces and complaints are unknown for now.',
+        },
+      },
+      domains: 'Sending domains',
+      lookingUp: 'Looking up DNS…',
+      lookupFailed: 'Could not look up DNS',
+      checkedAt: 'Checked at {{time}}',
+      selector: 'selector {{selector}}',
+      check: { pass: 'Pass', warn: 'Weak', fail: 'Fail', unknown: 'Not found' },
+      reason: {
+        missing: 'No record',
+        multiple: 'More than one record',
+        allowsAnyone: '+all lets anyone send',
+        neutral: 'Does not end in -all or ~all',
+        monitorOnly: 'p=none: monitors only',
+        invalid: 'Unreadable policy',
+        noSelector: 'No key under the usual selectors',
+      },
+      alerts: {
+        bounce:
+          'Hard bounces are at {{rate}}, past {{limit}}. Check recently imported addresses and stop emailing ones that never engage.',
+        complaint:
+          'Spam complaints are at {{rate}}, past {{limit}}. Make the unsubscribe link easy to find and email inactive people less.',
+        spf: '{{domain}} SPF: {{reason}}. Receivers cannot tell your provider may send as this domain.',
+        dkim: '{{domain}} DKIM: {{reason}}. Gmail and Yahoo require signed mail from bulk senders.',
+        dmarc:
+          '{{domain}} DMARC: {{reason}}. Gmail and Yahoo require a DMARC record from bulk senders.',
+      },
+    },
     performance: {
       notMeasured: 'Nothing measured in this range',
       title: 'Performance',

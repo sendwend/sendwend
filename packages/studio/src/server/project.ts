@@ -221,6 +221,7 @@ export async function loadSnapshot(options: {
 export const STATS_METHODS = [
   'reports',
   'performance',
+  'deliverability',
   'segments',
   'segment',
   'search',

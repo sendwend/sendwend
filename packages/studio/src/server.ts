@@ -14,6 +14,8 @@ import {
 } from 'vite';
 import svgr from 'vite-plugin-svgr';
 import { readCloudflareConfig } from './cloudflare-config';
+import type { DeliverabilityReport, DomainAuth } from './config';
+import { checkDomain, isDomain } from './server/domain-auth';
 import {
   STATS_METHODS,
   type StatsMethod,
@@ -21,7 +23,8 @@ import {
   ssrModulesOf,
   virtualModule,
 } from './server/project';
-import { testSendPlugin } from './server/test-send';
+import { addFeedback } from './server/provider-feedback';
+import { readProjectEnv, testSendPlugin } from './server/test-send';
 
 /**
  * The studio dev server.
@@ -252,7 +255,9 @@ export async function resolveBuiltinStats(
 export function projectPlugin(
   configPath: string,
   statsPath: string | undefined,
-  builtinStats?: BuiltinStatsOptions
+  builtinStats?: BuiltinStatsOptions,
+  /** Where the provider keys are read for bounces and complaints, as the test send reads them. */
+  envDirs: readonly string[] = [dirname(configPath)]
 ): Plugin {
   let server: ViteDevServer | undefined;
   let evaluated = new Set<string>([resolve(configPath)]);
@@ -355,7 +360,15 @@ export function projectPlugin(
               sendJson(404, { error: `stats source defines no '${method}'` });
               return;
             }
-            sendJson(200, (await fn(...args)) ?? null);
+            let answer = (await fn(...args)) ?? null;
+            if (method === 'deliverability' && answer !== null) {
+              answer = await addFeedback(
+                answer as DeliverabilityReport,
+                readProjectEnv(envDirs),
+                builtinStats?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+              );
+            }
+            sendJson(200, answer);
           } catch (error) {
             dev.config.logger.error(`[sendwend] stats ${method} failed: ${String(error)}`);
             sendJson(500, { error: error instanceof Error ? error.message : String(error) });
@@ -415,6 +428,9 @@ export function studioRequestRejection(req: Pick<IncomingMessage, 'headers'>): s
   return undefined;
 }
 
+/** How long a domain's DNS answer is reused. */
+const DOMAIN_AUTH_TTL_MS = 5 * 60_000;
+
 /**
  * The studio's dev-server API — read-only. The studio views source and never
  * writes it: edits happen in the editor, and Vite's watcher and HMR bring them
@@ -459,6 +475,46 @@ export function studioApiPlugin(cwd: string): Plugin {
           return;
         }
         sendJson(res, 200, { file: relative(cwd, found.file), line: found.line });
+      });
+
+      /*
+       * SPF, DKIM and DMARC of a domain the templates send from, for Home's Deliverability
+       * section. A DNS read, nothing else; answers are kept a few minutes so every visit to Home
+       * does not ask again.
+       */
+      const domainAuth = new Map<string, { at: number; answer: Promise<DomainAuth> }>();
+      server.middlewares.use('/__studio/domain-auth', (req, res) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.setHeader('allow', 'GET, HEAD');
+          sendJson(res, 405, { error: 'the studio is read-only: GET only' });
+          return;
+        }
+        const rejection = studioRequestRejection(req);
+        if (rejection !== undefined) {
+          sendJson(res, 403, { error: rejection });
+          return;
+        }
+        const domain = (
+          new URL(req.url ?? '/', 'http://internal').searchParams.get('domain') ?? ''
+        ).toLowerCase();
+        if (!isDomain(domain)) {
+          sendJson(res, 422, { error: `'${domain}' is not a domain` });
+          return;
+        }
+        let cached = domainAuth.get(domain);
+        if (cached === undefined || Date.now() - cached.at > DOMAIN_AUTH_TTL_MS) {
+          cached = { at: Date.now(), answer: checkDomain(domain) };
+          domainAuth.set(domain, cached);
+        }
+        const { answer } = cached;
+        void (async () => {
+          try {
+            sendJson(res, 200, await answer);
+          } catch (error) {
+            domainAuth.delete(domain);
+            sendJson(res, 502, { error: error instanceof Error ? error.message : String(error) });
+          }
+        })();
       });
 
       /* Registered after the routes above, so it only sees what none of them took. */
@@ -716,7 +772,7 @@ export async function startStudio(options: StartOptions = {}): Promise<ViteDevSe
       react(),
       svgr(),
       tailwindcss(),
-      projectPlugin(configPath, statsPath, builtinStats),
+      projectPlugin(configPath, statsPath, builtinStats, [cwd, dirname(configPath)]),
       /* Before the studio API: its catch-all answers 404 for every other /__studio path. */
       testSendPlugin({
         cwd,

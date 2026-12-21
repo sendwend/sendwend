@@ -309,7 +309,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       return Array.from({ length: count }, (_, i) => addDays(today, i - (count - 1)));
     };
 
-    return { onJourneyClock, local, realRange, lastDays };
+    const clock = scale === 1 ? undefined : { now, anchor, scale };
+    return { onJourneyClock, local, realRange, lastDays, clock };
   }
 
   /**
@@ -813,6 +814,66 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         return Object.assign(row, { date, eventsTotal });
       });
       return { totals: { ...read(null), eventsTotal }, days };
+    },
+
+    async deliverability(range) {
+      const { local, realRange, clock } = await openClock();
+      const { from, to } = realRange(range);
+      const [idFrom, idTo] = [uuidFloor(from), uuidFloor(to)];
+      const day = (column: string) => sql`to_char(${local(column)}, 'YYYY-MM-DD')`;
+      // Opt-outs of all email (no topic) are the engine's own suppression list. A resubscribe
+      // deletes the row, so the past is counted from who is opted out now
+      const optOut = sql`s.channel = 'email' and s.topic is null`;
+      // Opted out by a bounce report: the provider's list has the address as well
+      const counts = sql`count(*)::int as count, count(*) filter (where exists (
+        select 1 from ${t('message')} m where m.subject_id = s.subject_id
+          and m.channel = 'email' and m.undelivered_reason = 'bounced'))::int as bounced`;
+      const [messages, before, added, calendar] = await Promise.all([
+        sql<{ day: string | null; sent: number; delivered: number; unsubscribed: number }[]>`
+          select day, count(*)::int as sent,
+            count(*) filter (where delivered)::int as delivered,
+            count(*) filter (where unsubscribed)::int as unsubscribed
+          from (
+            select ${day('sent_at')} as day, delivered_at is not null as delivered,
+              unsubscribed_at is not null as unsubscribed
+            from ${t('message')} m
+            where id >= ${idFrom}::uuid and id < ${idTo}::uuid and channel = 'email'
+              and ${notSkipped()}
+          ) m group by grouping sets ((day), ())`,
+        sql<{ count: number; bounced: number }[]>`
+          select ${counts} from ${t('suppression')} s where ${optOut} and s.ts < ${from}`,
+        sql<{ day: string; count: number; bounced: number }[]>`
+          select ${day('s.ts')} as day, ${counts} from ${t('suppression')} s
+          where ${optOut} and s.ts >= ${from} and s.ts < ${to} group by 1`,
+        sql<{ day: string }[]>`
+          select to_char(d, 'YYYY-MM-DD') as day
+          from generate_series(${range.from}::date, ${range.to}::date, '1 day'::interval) d`,
+      ]);
+      let suppressed = before.at(0)?.count ?? 0;
+      let suppressedBounced = before.at(0)?.bounced ?? 0;
+      const read = (key: string | null) => {
+        const row = messages.find((entry) => entry.day === key);
+        return {
+          sent: row?.sent ?? 0,
+          delivered: row?.delivered ?? 0,
+          bouncedHard: null,
+          bouncedSoft: null,
+          complained: null,
+          unsubscribed: row?.unsubscribed ?? 0,
+        };
+      };
+      const days = calendar.map(({ day: date }) => {
+        const row = added.find((entry) => entry.day === date);
+        suppressed += row?.count ?? 0;
+        suppressedBounced += row?.bounced ?? 0;
+        return Object.assign(read(date), { suppressed, suppressedBounced, date });
+      });
+      return {
+        totals: Object.assign(read(null), { suppressed, suppressedBounced }),
+        days,
+        timeZone,
+        ...(clock === undefined ? {} : { journeyClock: clock }),
+      };
     },
 
     async nodeStats(workflow) {
