@@ -120,12 +120,13 @@ const messageRows = async () =>
   }>('SELECT workflow, node_id, template, topic, subject_id FROM workflow.message ORDER BY id');
 
 describe('POST /messages/email', () => {
-  test('sends a transactional template to the profile address', async () => {
+  test("sends a transactional template to the request's address, never the profile's", async () => {
     const { call, sent, store } = host();
-    await store.mergeProfile('u1', { email: 'ada@acme.test' });
+    await store.mergeProfile('u1', { email: 'old@acme.test' });
     const response = await call('/messages/email', {
       template: 'login_code',
-      to: { userId: 'u1' },
+      userId: 'u1',
+      email: 'ada@acme.test',
       props: { code: '482913' },
       tag: 'sign_in',
     });
@@ -159,67 +160,50 @@ describe('POST /messages/email', () => {
     ]);
   });
 
-  test('a visitor with an address of the request: a sign-up code before any account', async () => {
-    const { call, sent } = host();
-    const response = await call('/messages/email', {
-      template: 'login_code',
-      to: { visitorId: 'v-123', email: 'new@acme.test' },
-      props: { code: '000111' },
-    });
-    expect(response.status).toBe(200);
-    expect(sent[0]?.recipient).toBe('new@acme.test');
-    expect(sent[0]?.nodeId).toBe('login_code');
-  });
-
   test('ignores opt-outs: a code goes out whatever the user unsubscribed from', async () => {
     const { call, sent, store } = host();
-    await store.mergeProfile('u1', { email: 'ada@acme.test' });
     await store.updateSuppressions('u1', 'email', [{ topic: null, suppressed: true }], Date.now());
     const response = await call('/messages/email', {
       template: 'login_code',
-      to: { userId: 'u1' },
+      userId: 'u1',
+      email: 'ada@acme.test',
       props: { code: '482913' },
     });
     expect(response.status).toBe(200);
     expect(sent).toHaveLength(1);
   });
 
-  test('no address settles the copy undelivered', async () => {
-    const { call } = host(async (message) =>
-      message.recipient === undefined ? { delivered: false, reason: 'no_recipient' } : undefined
-    );
-    const response = await call('/messages/email', {
-      template: 'login_code',
-      to: { userId: 'u1' },
-      props: { code: '482913' },
-    });
-    expect(response.status).toBe(200);
-    expect(response.body.messages).toEqual([
-      { messageId: expect.any(String), status: 'undelivered', reason: 'no_recipient' },
-    ]);
-  });
-
   test('refuses a template with a topic, an unknown one and wrong props, each with its code', async () => {
     const { call, sent } = host();
-    const marketing = await call('/messages/email', { template: 'digest', to: { userId: 'u1' } });
+    const marketing = await call('/messages/email', {
+      template: 'digest',
+      userId: 'u1',
+      email: 'ada@acme.test',
+    });
     expect(marketing.status).toBe(400);
     expect(marketing.body.code).toBe('template_not_transactional');
 
-    const unknown = await call('/messages/email', { template: 'nope', to: { userId: 'u1' } });
+    const unknown = await call('/messages/email', {
+      template: 'nope',
+      userId: 'u1',
+      email: 'ada@acme.test',
+    });
     expect(unknown.status).toBe(404);
     expect(unknown.body.code).toBe('template_not_found');
 
     // A push template is not an email one
     const push = await call('/messages/email', {
       template: 'order_shipped',
-      to: { userId: 'u1' },
+      userId: 'u1',
+      email: 'ada@acme.test',
       props: { order: 'A1' },
     });
     expect(push.status).toBe(404);
 
     const props = await call('/messages/email', {
       template: 'login_code',
-      to: { userId: 'u1' },
+      userId: 'u1',
+      email: 'ada@acme.test',
       props: { code: '12' },
     });
     expect(props.status).toBe(400);
@@ -230,12 +214,15 @@ describe('POST /messages/email', () => {
   test('refuses a malformed recipient', async () => {
     const { call } = host();
     const cases = [
+      // no user, no address
       { template: 'login_code', props: { code: '123456' } },
-      { template: 'login_code', to: {}, props: { code: '123456' } },
-      { template: 'login_code', to: { userId: 'u1', visitorId: 'v1' }, props: { code: '123456' } },
-      { template: 'login_code', to: { userId: '' }, props: { code: '123456' } },
-      { template: 'login_code', to: { userId: 'u1', email: 3 }, props: { code: '123456' } },
-      { to: { userId: 'u1' } },
+      { template: 'login_code', userId: 'u1', props: { code: '123456' } },
+      { template: 'login_code', email: 'a@acme.test', props: { code: '123456' } },
+      { template: 'login_code', visitorId: 'v1', email: 'a@acme.test', props: { code: '1' } },
+      { template: 'login_code', userId: '', email: 'a@acme.test', props: { code: '123456' } },
+      { template: 'login_code', userId: 'u1', email: 3, props: { code: '123456' } },
+      // no template
+      { userId: 'u1', email: 'ada@acme.test' },
     ];
     for (const body of cases) {
       const response = await call('/messages/email', body);
@@ -246,7 +233,12 @@ describe('POST /messages/email', () => {
 });
 
 describe('Idempotency-Key', () => {
-  const request = { template: 'login_code', to: { userId: 'u1' }, props: { code: '482913' } };
+  const request = {
+    template: 'login_code',
+    userId: 'u1',
+    email: 'ada@acme.test',
+    props: { code: '482913' },
+  };
 
   test('a repeated request sends nothing and answers with the first copy', async () => {
     const { call, sent } = host();
@@ -271,14 +263,14 @@ describe('Idempotency-Key', () => {
     await call('/messages/email', request, { 'Idempotency-Key': 'k' });
     const reused = await call(
       '/messages/email',
-      { template: 'receipt', to: { userId: 'u1' } },
+      { template: 'receipt', userId: 'u1', email: 'ada@acme.test' },
       { 'Idempotency-Key': 'k' }
     );
     expect(reused.status).toBe(422);
     expect(reused.body.code).toBe('idempotency_key_reused');
     const push = await call(
       '/messages/push',
-      { template: 'order_shipped', to: { userId: 'u1' }, props: { order: 'A1' } },
+      { template: 'order_shipped', userId: 'u1', props: { order: 'A1' } },
       { 'Idempotency-Key': 'k' }
     );
     expect(push.status).toBe(200);
@@ -332,7 +324,7 @@ describe('Idempotency-Key', () => {
 });
 
 describe('POST /messages/push', () => {
-  const request = { template: 'order_shipped', to: { userId: 'u1' }, props: { order: 'a1' } };
+  const request = { template: 'order_shipped', userId: 'u1', props: { order: 'a1' } };
 
   test('one copy per device, and a replay goes to the same devices', async () => {
     const { call, sent, store } = host();
@@ -367,7 +359,7 @@ describe('POST /messages/push', () => {
     const { call } = host();
     const response = await call('/messages/push', {
       ...request,
-      to: { userId: 'u1', email: 'a@b.test' },
+      email: 'a@b.test',
     });
     expect(response.status).toBe(400);
   });

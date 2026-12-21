@@ -1,6 +1,5 @@
 import { deliver } from '../engine/interpreter';
 import type { JourneyObserver, MessageSender, OutboundMessage, PushDevice } from '../engine/ports';
-import { RECIPIENT_PROPERTY } from '../engine/recipient';
 import type { ScalarIR } from '../ir';
 import { UserErasedError } from '../store/erasure';
 import type { JourneyStore, MessageOutcome } from '../store/index';
@@ -38,8 +37,8 @@ export interface TransactionalCopy {
   messageId: string;
   /**
    * `sent`: the transport took it. `undelivered`: it was settled without delivery, under `reason`
-   * (`no_recipient` for an email with no address, `no_device` for a push to nobody, or the
-   * provider's refusal). `pending`: an earlier attempt claimed it and never settled.
+   * (`no_device` for a push to nobody, `no_answer`, or the provider's refusal). `pending`: an
+   * earlier attempt claimed it and never settled.
    */
   status: 'sent' | 'undelivered' | 'pending';
   reason?: string;
@@ -84,9 +83,9 @@ const refuse = (
 });
 
 /**
- * One transactional request. The body is untrusted JSON: `template` (the id), `to` (`{ userId }`
- * or `{ visitorId }`, plus `email` to send an email to an address other than the profile's),
- * `props`, and an optional `tag` that names the call site in the message log.
+ * One transactional request. The body is untrusted JSON: `template` (the id), `userId` (whom the
+ * copy belongs to), `email` (an email's address: the caller's, never the profile's), `props`, and
+ * an optional `tag` that names the call site in the message log.
  */
 export async function sendTransactional(
   channel: TransactionalChannel,
@@ -107,29 +106,18 @@ export async function sendTransactional(
     );
   }
 
-  const { template, to, props = {}, tag } = body;
+  const { template, userId, email, props = {}, tag } = body;
   if (!isNonEmptyString(template)) {
     return refuse(400, 'invalid_request', 'template required');
   }
-  if (!isPlainObject(to)) {
-    return refuse(400, 'invalid_request', 'to required: { userId } or { visitorId }');
+  if (!isNonEmptyString(userId)) {
+    return refuse(400, 'invalid_request', 'userId must be a non-empty string');
   }
-  const { userId, visitorId, email } = to;
-  if ((userId === undefined) === (visitorId === undefined)) {
-    return refuse(400, 'invalid_request', 'to takes exactly one of userId and visitorId');
+  if (channel === 'email' && !isNonEmptyString(email)) {
+    return refuse(400, 'invalid_request', 'email must be a non-empty string');
   }
-  if (userId !== undefined && !isNonEmptyString(userId)) {
-    return refuse(400, 'invalid_request', 'to.userId must be a non-empty string');
-  }
-  if (visitorId !== undefined && !isNonEmptyString(visitorId)) {
-    return refuse(400, 'invalid_request', 'to.visitorId must be a non-empty string');
-  }
-  if (email !== undefined && (channel !== 'email' || !isNonEmptyString(email))) {
-    return refuse(
-      400,
-      'invalid_request',
-      channel === 'email' ? 'to.email must be a non-empty string' : 'to.email is for an email'
-    );
+  if (channel === 'push' && email !== undefined) {
+    return refuse(400, 'invalid_request', 'a push takes no email');
   }
   if (!isPlainObject(props)) {
     return refuse(400, 'invalid_request', 'props must be an object');
@@ -173,8 +161,7 @@ export async function sendTransactional(
     );
   }
 
-  const ids = userId !== undefined ? { userId } : { visitorId: visitorId as string };
-  const { subject } = await store.resolveSubject(ids, now);
+  const { subject } = await store.resolveSubject({ userId }, now);
   const base = {
     workflow: TRANSACTIONAL_WORKFLOW,
     instanceId: key,
@@ -202,8 +189,9 @@ export async function sendTransactional(
   };
 
   if (channel === 'email') {
-    const recipient = isNonEmptyString(email) ? email : await profileEmail(store, subject);
-    await send({ ...base, recipient, idempotencyKey: key });
+    // The caller's address, never the profile's: an `ingest` still on its way (a sign-up, a
+    // changed address) would otherwise send a code to nobody, or to the old address
+    await send({ ...base, recipient: email as string, idempotencyKey: key });
   } else {
     // A replay goes to the devices the first request found, not to ones registered since
     const devices: PushDevice[] =
@@ -236,12 +224,6 @@ export async function sendTransactional(
     };
   }
   return { status: 200, body: { replayed: earlier.length > 0, messages: copies } };
-}
-
-async function profileEmail(store: JourneyStore, subject: string): Promise<string | undefined> {
-  const path = RECIPIENT_PROPERTY.email ?? 'email';
-  const value = (await store.getProfile(subject))?.[path];
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
 /** The devices a push's earlier copies went to, read back from their keys and channels. */

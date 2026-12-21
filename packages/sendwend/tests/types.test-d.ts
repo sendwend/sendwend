@@ -741,42 +741,36 @@ const mailer = new JourneyClient({
   origin: 'https://w.test',
   templates: templateTypes<typeof txRegistry>(),
 });
-void mailer.messages.sendEmail('sign_in_code', { to: { userId: 'u1' }, props: { code: '1' } });
+const ada = { userId: 'u1', email: 'ada@acme.test' };
+void mailer.messages.sendEmail('sign_in_code', { ...ada, props: { code: '1' } });
 void mailer.messages.sendEmail('sign_in_code', {
-  to: { visitorId: 'v1', email: 'new@acme.test' },
+  ...ada,
   props: { code: '1' },
   idempotencyKey: 'k',
   tag: 'sign_up',
 });
 // an optional prop may be left out
-void mailer.messages.sendEmail('invoice', {
-  to: { userId: 'u1' },
-  props: { amount: 1, paidAt: 'x' },
-});
+void mailer.messages.sendEmail('invoice', { ...ada, props: { amount: 1, paidAt: 'x' } });
 // a template with no required prop takes no props
-void mailer.messages.sendPush('pinged', { to: { userId: 'u1' } });
+void mailer.messages.sendPush('pinged', { userId: 'u1' });
 // @ts-expect-error a template with a topic is not transactional
-void mailer.messages.sendEmail('newsletter', { to: { userId: 'u1' } });
+void mailer.messages.sendEmail('newsletter', ada);
 // @ts-expect-error an id no template has
-void mailer.messages.sendEmail('sign_in_cod', { to: { userId: 'u1' }, props: { code: '1' } });
+void mailer.messages.sendEmail('sign_in_cod', { ...ada, props: { code: '1' } });
 // @ts-expect-error a push template is not an email template
-void mailer.messages.sendEmail('pinged', { to: { userId: 'u1' } });
+void mailer.messages.sendEmail('pinged', ada);
 // @ts-expect-error the props are the template's
-void mailer.messages.sendEmail('sign_in_code', { to: { userId: 'u1' }, props: { amount: 1 } });
+void mailer.messages.sendEmail('sign_in_code', { ...ada, props: { amount: 1 } });
 // @ts-expect-error a required prop is missing
-void mailer.messages.sendEmail('invoice', { to: { userId: 'u1' }, props: { paidAt: 'x' } });
-void mailer.messages.sendEmail('invoice', {
-  to: { userId: 'u1' },
-  // @ts-expect-error a prop of the wrong type
-  props: { amount: '1', paidAt: 'x' },
-});
-void mailer.messages.sendEmail('sign_in_code', {
-  // @ts-expect-error one recipient: a user or a visitor
-  to: { userId: 'u1', visitorId: 'v1' },
-  props: { code: '1' },
-});
-// @ts-expect-error a push has no address to override
-void mailer.messages.sendPush('pinged', { to: { userId: 'u1', email: 'a@acme.test' } });
+void mailer.messages.sendEmail('invoice', { ...ada, props: { paidAt: 'x' } });
+// @ts-expect-error a prop of the wrong type
+void mailer.messages.sendEmail('invoice', { ...ada, props: { amount: '1', paidAt: 'x' } });
+// @ts-expect-error an email needs its address
+void mailer.messages.sendEmail('sign_in_code', { userId: 'u1', props: { code: '1' } });
+// @ts-expect-error every message belongs to a user
+void mailer.messages.sendEmail('sign_in_code', { email: 'a@acme.test', props: { code: '1' } });
+// @ts-expect-error a push has no address
+void mailer.messages.sendPush('pinged', { userId: 'u1', email: 'a@acme.test' });
 
 // a registry typed with wide ids names nothing, rather than anything
 const wideMailer = new JourneyClient({
@@ -786,7 +780,7 @@ const wideMailer = new JourneyClient({
   }>(),
 });
 // @ts-expect-error no literal id to name
-void wideMailer.messages.sendEmail('anything', { to: { userId: 'u1' }, props: {} });
+void wideMailer.messages.sendEmail('anything', { ...ada, props: {} });
 
 // without templates any id and props compile
-void untyped.messages.sendEmail('anything', { to: { userId: 'u1' }, props: { a: 1 } });
+void untyped.messages.sendEmail('anything', { ...ada, props: { a: 1 } });

@@ -313,7 +313,8 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     const client = new JourneyClient({ origin: 'https://wf.example', token: 't', fetch: fetchFn });
 
     const result = await client.messages.sendEmail('sign_in_code', {
-      to: { visitorId: 'v1', email: 'new@acme.test' },
+      userId: 'u1',
+      email: 'new@acme.test',
       props: { code: '482913' },
       idempotencyKey: 'signup-v1',
       tag: 'sign_up',
@@ -327,7 +328,8 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     });
     expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
       template: 'sign_in_code',
-      to: { visitorId: 'v1', email: 'new@acme.test' },
+      userId: 'u1',
+      email: 'new@acme.test',
       props: { code: '482913' },
       tag: 'sign_up',
     });
@@ -337,13 +339,13 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     const { calls, fetchFn } = stub(200, { replayed: false, messages: [] });
     const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
 
-    await client.messages.sendPush('ping', { to: { userId: 'u1' } });
+    await client.messages.sendPush('ping', { userId: 'u1' });
 
     expect(calls[0]?.url).toBe('https://wf.example/messages/push');
     expect(calls[0]?.init.headers).not.toHaveProperty('idempotency-key');
     expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
       template: 'ping',
-      to: { userId: 'u1' },
+      userId: 'u1',
       props: {},
     });
   });
@@ -353,7 +355,7 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
 
     const error = await client.messages
-      .sendEmail('digest', { to: { userId: 'u1' } })
+      .sendEmail('digest', { userId: 'u1', email: 'a@acme.test' })
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(JourneyClientError);

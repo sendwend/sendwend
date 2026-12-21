@@ -400,12 +400,9 @@ export type TransactionalProps<R, K extends TransactionalChannel, Id> = [R] exte
 /** Omit `props` only when `{}` satisfies the template's props (no required field). */
 type PropsField<P> = Record<string, never> extends P ? { props?: P } : { props: P };
 
-/** Who a transactional message goes to: one user, or one visitor who has not signed in. */
-export type TransactionalRecipient =
-  | { userId: string; visitorId?: undefined }
-  | { userId?: undefined; visitorId: string };
-
 interface TransactionalOptions {
+  /** Whom the copy belongs to: their timeline and message log show it, and `forgetUser` erases it. */
+  userId: string;
   /**
    * Sent as the `Idempotency-Key` header: a request repeated with the same key (a retry after a
    * timeout or a 503) sends nothing again and answers with the first one's copies. Pass one for
@@ -418,22 +415,22 @@ interface TransactionalOptions {
 
 export type SendEmailOptions<P> = PropsField<P> &
   TransactionalOptions & {
-    /** The recipient; `email` sends to that address instead of the profile's. */
-    to: TransactionalRecipient & { email?: string };
+    /**
+     * Where the email goes. Always the caller's: the profile's address is never read, so a
+     * sign-up's `ingest` still on its way, or an address just changed, cannot misdirect it.
+     */
+    email: string;
   };
 
-export type SendPushOptions<P> = PropsField<P> &
-  TransactionalOptions & {
-    /** The recipient: every device registered to them gets a copy. */
-    to: TransactionalRecipient;
-  };
+/** Every device registered to `userId` gets a copy. */
+export type SendPushOptions<P> = PropsField<P> & TransactionalOptions;
 
 /** One copy a transactional request sent. */
 export interface TransactionalCopy {
   messageId: string;
   /**
    * `sent`: the provider took it. `undelivered`: settled without delivery, under `reason`
-   * (`no_recipient`, `no_device`, `no_answer`, or the provider's refusal). `pending`: an earlier
+   * (`no_device`, `no_answer`, or the provider's refusal). `pending`: an earlier
    * attempt handed it over and never heard back.
    */
   status: 'sent' | 'undelivered' | 'pending';
@@ -991,17 +988,24 @@ export class JourneyClient<
     channel: TransactionalChannel,
     template: string,
     options: {
-      to: { userId?: string; visitorId?: string; email?: string };
+      userId: string;
+      email?: string;
       props?: unknown;
       idempotencyKey?: string;
       tag?: string;
     }
   ): Promise<TransactionalResult> {
-    const { to, props, idempotencyKey, tag } = options;
+    const { userId, email, props, idempotencyKey, tag } = options;
     return this.request<TransactionalResult>(
       'POST',
       `/messages/${channel}`,
-      { template, to, props: props ?? {}, ...(tag === undefined ? {} : { tag }) },
+      {
+        template,
+        userId,
+        ...(email === undefined ? {} : { email }),
+        props: props ?? {},
+        ...(tag === undefined ? {} : { tag }),
+      },
       idempotencyKey === undefined ? {} : { 'idempotency-key': idempotencyKey }
     );
   }

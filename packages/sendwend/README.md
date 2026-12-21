@@ -1315,22 +1315,22 @@ throws `JourneyClientError` with its status and body.
 const journeys = new JourneyClient({ contract, origin, token });
 ```
 
-| Method                                                                  | Endpoint                          | Does                                                                                   |
-| ----------------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
-| `ingest({ userId?, visitorId?, profile?, events? })`                    | `POST /ingest`                    | The one way in: merge a visitor, then the profile, then record the events in order     |
-| `devices.register({ deviceId?, userId?, visitorId?, token, platform })` | `POST /devices`                   | Register a push token for whoever holds the device now                                 |
-| `devices.unbind(token)`                                                 | `POST /devices/unbind`            | Signed out: the token stays, bound to nobody                                           |
-| `devices.remove(token)`                                                 | `POST /devices/remove`            | Forget a token for good                                                                |
-| `messages.sendEmail(template, { to, props?, idempotencyKey?, tag? })`   | `POST /messages/email`            | Send a transactional email now (see [Transactional messages](#transactional-messages)) |
-| `messages.sendPush(template, { to, props?, idempotencyKey?, tag? })`    | `POST /messages/push`             | Send a transactional push now, one copy per device                                     |
-| `messages.opened(userId, messageId)`                                    | `POST /messages/opened`           | A journey push tapped open (the `message_id` it carried)                               |
-| `subscriptions.get(userId)`                                             | `GET /subscriptions/…`            | `{ email, push }`, each `{ all, topics }`, `true` = on                                 |
-| `subscriptions.get({ messageId })`                                      | `GET /subscriptions/by-message/…` | The recipient's record by a copy's id, plus `message: { channel, topic }`              |
-| `subscriptions.unsubscribe(entry \| entries)`                           | `POST /subscriptions/unsubscribe` | Opt out: `{ userId, channel, topic?, at? }` or `{ messageId, all? }`; never opts in    |
-| `subscriptions.subscribe(entry \| entries)`                             | `POST /subscriptions/subscribe`   | Opt back in: the whole channel (every topic), or one topic                             |
-| `forgetUser(userId)`                                                    | `POST /users/forget`              | Stop the user's journeys and erase their data                                          |
-| `forgetVisitor(visitorId)`                                              | `POST /users/forget`              | The same for a visitor who never signed in                                             |
-| `deploy(bundle)`                                                        | `POST /deploy`                    | Deploy a compiled bundle (development; a production host with its own answers 409)     |
+| Method                                                                     | Endpoint                          | Does                                                                                   |
+| -------------------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
+| `ingest({ userId?, visitorId?, profile?, events? })`                       | `POST /ingest`                    | The one way in: merge a visitor, then the profile, then record the events in order     |
+| `devices.register({ deviceId?, userId?, visitorId?, token, platform })`    | `POST /devices`                   | Register a push token for whoever holds the device now                                 |
+| `devices.unbind(token)`                                                    | `POST /devices/unbind`            | Signed out: the token stays, bound to nobody                                           |
+| `devices.remove(token)`                                                    | `POST /devices/remove`            | Forget a token for good                                                                |
+| `messages.sendEmail(template, { userId, email, props?, idempotencyKey? })` | `POST /messages/email`            | Send a transactional email now (see [Transactional messages](#transactional-messages)) |
+| `messages.sendPush(template, { userId, props?, idempotencyKey? })`         | `POST /messages/push`             | Send a transactional push now, one copy per device                                     |
+| `messages.opened(userId, messageId)`                                       | `POST /messages/opened`           | A journey push tapped open (the `message_id` it carried)                               |
+| `subscriptions.get(userId)`                                                | `GET /subscriptions/…`            | `{ email, push }`, each `{ all, topics }`, `true` = on                                 |
+| `subscriptions.get({ messageId })`                                         | `GET /subscriptions/by-message/…` | The recipient's record by a copy's id, plus `message: { channel, topic }`              |
+| `subscriptions.unsubscribe(entry \| entries)`                              | `POST /subscriptions/unsubscribe` | Opt out: `{ userId, channel, topic?, at? }` or `{ messageId, all? }`; never opts in    |
+| `subscriptions.subscribe(entry \| entries)`                                | `POST /subscriptions/subscribe`   | Opt back in: the whole channel (every topic), or one topic                             |
+| `forgetUser(userId)`                                                       | `POST /users/forget`              | Stop the user's journeys and erase their data                                          |
+| `forgetVisitor(visitorId)`                                                 | `POST /users/forget`              | The same for a visitor who never signed in                                             |
+| `deploy(bundle)`                                                           | `POST /deploy`                    | Deploy a compiled bundle (development; a production host with its own answers 409)     |
 
 Pass each event's `id` whenever a caller may retry; see
 [Give each event an `id`](#give-each-event-an-id).
@@ -1357,7 +1357,8 @@ const journeys = new JourneyClient({
 });
 
 await journeys.messages.sendEmail('sign_in_code', {
-  to: { userId }, // or { visitorId, email } before the account exists
+  userId,
+  email, // always the caller's: the profile's address is never read
   props: { code },
   idempotencyKey: `sign-in:${attemptId}`,
 });
@@ -1367,10 +1368,12 @@ With `templates`, the first argument accepts only a transactional template's id 
 props are that template's (an optional prop may be left out). Each template id
 must be a literal, as `emailTemplate({ id: 'sign_in_code', ... })` gives it.
 
-- `to` is `{ userId }` or `{ visitorId }`; an email goes to the profile's `email`, or to
-  `to.email` when given. A push goes to every device registered to them.
+- `userId` is whom the copy belongs to. An email goes to `email`, which is required: the
+  profile's address is never read, so an `ingest` still on its way (a sign-up, a changed
+  address) cannot send a code to nobody or to the old address. A push goes to every device
+  registered to the user.
 - The answer is `{ replayed, messages: [{ messageId, status, reason? }] }`. `status` is
-  `sent`, `undelivered` (with `reason`: `no_recipient`, `no_device`, `no_answer` or the
+  `sent`, `undelivered` (with `reason`: `no_device`, `no_answer` or the
   provider's refusal) or `pending`.
 - `idempotencyKey` travels as the `Idempotency-Key` header. The same key again sends
   nothing and answers with the first request's copies (`replayed: true`); a push replay
@@ -2413,7 +2416,7 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
 - `POST /devices` takes `{ userId, token, platform, ts? }`;
   `POST /devices/unbind` and `POST /devices/remove` take `{ token }`.
 - `POST /messages/opened` takes `{ userId, messageId }`.
-- `POST /messages/email` and `POST /messages/push` take `{ template, to, props?, tag? }`
+- `POST /messages/email` and `POST /messages/push` take `{ template, userId, email, props?, tag? }` (`email` for an email only)
   and an optional `Idempotency-Key` header, and send a transactional template now (see
   [Transactional messages](#transactional-messages)). Every refusal answers
   `{ error, code }`. The bare API (`handleRequest`) answers them 404.
