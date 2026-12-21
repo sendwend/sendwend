@@ -171,7 +171,10 @@ export async function sendTransactional(
     props: input,
     subject,
     topic: null,
-    ...(policy.redelivery === 'resend' ? { redelivery: 'resend' as const } : {}),
+    // At least once unless the template says otherwise: a lost code or receipt costs more than a
+    // second one, and a retry with the same key is the caller's to make. A copy the provider never
+    // answered for is released (a 503) rather than settled `no_answer`, so that retry sends it
+    redelivery: policy.redelivery ?? 'resend',
     ...(policy.sensitive === true ? { sensitive: true as const } : {}),
   } satisfies Omit<OutboundMessage, 'idempotencyKey'>;
   const ctx = { observer: parts.observer, messages: parts.messages };

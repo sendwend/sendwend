@@ -44,6 +44,7 @@ const loginCode = emailTemplate({
 const receipt = emailTemplate({
   id: 'receipt',
   transactional: true,
+  redelivery: 'skip',
   from: 'hi@acme.test',
   title: 'Receipt',
   props: z.strictObject({}),
@@ -309,16 +310,32 @@ describe('Idempotency-Key', () => {
     expect(busy.body.code).toBe('idempotency_key_in_flight');
   });
 
-  test('no answer from the provider is not sent again', async () => {
+  test('no answer from the provider answers 503, and the retry sends it again', async () => {
+    let answer = false;
+    const { call, sent } = host(async () => {
+      if (!answer) throw new UnansweredSendError('timed out');
+      return { delivered: true };
+    });
+    const first = await call('/messages/email', request, { 'Idempotency-Key': 'lost' });
+    expect(first.status).toBe(503);
+    expect(first.body.code).toBe('provider_unavailable');
+    answer = true;
+    const retried = await call('/messages/email', request, { 'Idempotency-Key': 'lost' });
+    expect(retried.body.messages).toEqual([{ messageId: expect.any(String), status: 'sent' }]);
+    expect(sent).toHaveLength(2);
+  });
+
+  test("a template that says redelivery: 'skip' is sent at most once", async () => {
     const { call, sent } = host(async () => {
       throw new UnansweredSendError('timed out');
     });
-    const first = await call('/messages/email', request, { 'Idempotency-Key': 'lost' });
+    const receipt = { template: 'receipt', userId: 'u1', email: 'ada@acme.test' };
+    const first = await call('/messages/email', receipt, { 'Idempotency-Key': 'once' });
     expect(first.status).toBe(200);
     expect(first.body.messages).toEqual([
       { messageId: expect.any(String), status: 'undelivered', reason: 'no_answer' },
     ]);
-    await call('/messages/email', request, { 'Idempotency-Key': 'lost' });
+    await call('/messages/email', receipt, { 'Idempotency-Key': 'once' });
     expect(sent).toHaveLength(1);
   });
 });

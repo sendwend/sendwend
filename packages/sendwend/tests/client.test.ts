@@ -320,7 +320,7 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
       tag: 'sign_up',
     });
 
-    expect(result).toEqual(answer);
+    expect(result).toEqual({ data: answer, error: null });
     expect(calls[0]?.url).toBe('https://wf.example/messages/email');
     expect(calls[0]?.init.headers).toMatchObject({
       authorization: 'Bearer t',
@@ -350,17 +350,57 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     });
   });
 
-  test("a refusal carries the host's code", async () => {
+  test('messages.sendEmail never throws: a refusal is an error with its code', async () => {
     const { fetchFn } = stub(400, { error: 'has a topic', code: 'template_not_transactional' });
     const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
 
-    const error = await client.messages
-      .sendEmail('digest', { userId: 'u1', email: 'a@acme.test' })
-      .catch((caught: unknown) => caught);
+    const result = await client.messages.sendEmail('digest', {
+      userId: 'u1',
+      email: 'a@acme.test',
+    });
 
-    expect(error).toBeInstanceOf(JourneyClientError);
-    expect((error as JourneyClientError).status).toBe(400);
-    expect((error as JourneyClientError).code).toBe('template_not_transactional');
+    expect(result).toEqual({
+      data: null,
+      error: {
+        code: 'template_not_transactional',
+        message: 'has a topic',
+        status: 400,
+        retryable: false,
+      },
+    });
+  });
+
+  test('a provider failure, a 5xx without a code and an unreachable host are retryable', async () => {
+    const send = (fetchFn: typeof fetch) =>
+      new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn }).messages.sendEmail(
+        'sign_in_code',
+        { userId: 'u1', email: 'a@acme.test', idempotencyKey: 'k' }
+      );
+
+    const provider = await send(stub(503, { error: 'down', code: 'provider_unavailable' }).fetchFn);
+    expect(provider.error).toMatchObject({ code: 'provider_unavailable', retryable: true });
+
+    const gateway = await send(async () => new Response('Bad gateway', { status: 502 }));
+    expect(gateway.error).toEqual({
+      code: 'http_502',
+      message: 'Bad gateway',
+      status: 502,
+      retryable: true,
+    });
+
+    const offline = await send(async () => {
+      throw new TypeError('fetch failed');
+    });
+    expect(offline.error).toMatchObject({
+      code: 'network_error',
+      status: undefined,
+      retryable: true,
+    });
+
+    const slow = await send(async () => {
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    expect(slow.error).toMatchObject({ code: 'timeout', retryable: true });
   });
 
   test('messages.opened reports a push tapped open', async () => {
