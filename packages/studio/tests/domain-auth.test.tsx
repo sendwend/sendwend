@@ -52,6 +52,16 @@ describe('checkDomain', () => {
     expect(auth.dmarc).toMatchObject({ status: 'warn', reason: 'monitorOnly' });
   });
 
+  test('SPF at Resend’s send. Return-Path counts; with none anywhere it is unknown', async () => {
+    const resend = await checkDomain('r.io', {
+      lookup: async (name) =>
+        name === 'send.r.io' ? ['v=spf1 include:amazonses.com ~all'] : name === 'r.io' ? [] : [],
+    });
+    expect(resend.spf).toMatchObject({ status: 'pass' });
+    const none = await checkDomain('n.io', { lookup: async () => [] });
+    expect(none.spf).toEqual({ status: 'unknown', reason: 'missing' });
+  });
+
   test('a revoked key (empty p=) is no key; nothing found is unknown, not a fail', async () => {
     const auth = await checkDomain('other.io', {
       lookup: async (name) => (name === 'google._domainkey.other.io' ? ['v=DKIM1; p='] : []),

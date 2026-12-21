@@ -453,7 +453,8 @@ export interface DeliverabilityTotals {
   /**
    * Of `suppressed`, the people opted out because an address of theirs bounced (the provider's
    * report, where the project takes them). Their addresses are on the provider's list too, so
-   * reading it does not count them again.
+   * reading it does not count them again. Someone opted out by a complaint is not told apart
+   * here: the engine records it as an unsubscribe, so that rare person may count twice.
    */
   suppressedBounced?: number;
 }

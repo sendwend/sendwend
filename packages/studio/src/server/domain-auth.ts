@@ -120,6 +120,23 @@ const isDkimKey = (record: string) => {
 };
 
 /**
+ * Receivers check SPF at the envelope sender's domain, which need not be the From address's:
+ * Resend's default Return-Path is `send.<domain>`. With no SPF at the From domain, that one is
+ * tried; with none there either, the envelope domain is not known here, so SPF is `unknown`, not
+ * a failure (a provider may send from a bounce domain of its own).
+ */
+async function envelopeSpf(
+  domain: string,
+  root: string[],
+  lookup: TxtLookup
+): Promise<DomainCheck> {
+  const atFrom = checkSpf(root);
+  if (atFrom.reason !== 'missing') return atFrom;
+  const atSend = checkSpf((await lookup(`send.${domain}`)) ?? []);
+  return atSend.reason === 'missing' ? { status: 'unknown', reason: 'missing' } : atSend;
+}
+
+/**
  * Every domain the project's email templates send from, checked for SPF, DKIM and DMARC. DKIM is
  * a pass on the first selector that has a key; with none found it is `unknown`, not a failure:
  * the key may sit under a selector nobody listed.
@@ -143,7 +160,7 @@ export async function checkDomain(
   const found = keys.find(({ records }) => records.some(isDkimKey));
   return {
     domain,
-    spf: checkSpf(root),
+    spf: await envelopeSpf(domain, root, lookup),
     dkim:
       found === undefined
         ? { status: 'unknown', reason: 'noSelector' }
