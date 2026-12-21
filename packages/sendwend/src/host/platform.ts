@@ -109,6 +109,16 @@ export interface JourneyEnv {
    * is the whole deploy.
    */
   CF_VERSION_METADATA?: { id: string; tag?: string; timestamp: string };
+  /**
+   * The signing secret (`whsec_...`) of a Resend webhook pointed at `POST /feedback/resend`:
+   * with it, the bounces and complaints Resend reports stop the user's email.
+   */
+  RESEND_WEBHOOK_SECRET?: string;
+  /**
+   * The SNS topics (ARNs, comma-separated) that carry SES's bounce and complaint notifications
+   * to `POST /feedback/ses`. Unset, the route is off; a topic not listed is refused.
+   */
+  SES_FEEDBACK_TOPIC_ARN?: string;
   /** Development only: the HTTP/2 relay `cf dev` sends APNs requests through (see `sendwend/apns-relay`). */
   APNS_RELAY_ORIGIN?: string;
 }

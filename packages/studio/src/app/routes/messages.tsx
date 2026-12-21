@@ -689,14 +689,19 @@ function MessagePage() {
           [t('messages.fields.template'), message.template],
           [
             t('messages.fields.workflow'),
-            <Link
-              key="w"
-              to="/workflows/$id"
-              params={{ id: message.workflow }}
-              className="text-accent-text hover:underline"
-            >
-              {message.workflowName}
-            </Link>,
+            // A `$` name is no workflow (`$transactional`: sent by API), so it has no page
+            message.workflow.startsWith('$') ? (
+              message.workflowName
+            ) : (
+              <Link
+                key="w"
+                to="/workflows/$id"
+                params={{ id: message.workflow }}
+                className="text-accent-text hover:underline"
+              >
+                {message.workflowName}
+              </Link>
+            ),
           ],
           [t('messages.fields.step'), message.nodeId],
           [

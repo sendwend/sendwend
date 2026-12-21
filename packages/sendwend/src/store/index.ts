@@ -282,6 +282,29 @@ export interface MessageRecord {
   sentAt: number;
 }
 
+/** What an email provider reported about a copy it sent (see `JourneyReporting.recordEmailFeedback`). */
+export interface EmailFeedback {
+  /** The provider's id for the email: SES's MessageId, Resend's email id. */
+  providerMessageId: string;
+  /** `bounce`: a permanent (hard) bounce; `complaint`: the recipient marked it as spam. */
+  kind: 'bounce' | 'complaint';
+  /** When the provider saw it, epoch milliseconds. */
+  at: number;
+}
+
+/** Where one copy stands, as a repeated transactional request reads it (`messagesByKey`). */
+export interface MessageOutcome {
+  id: string;
+  idempotencyKey: string;
+  template: string;
+  /** Where the copy lands: `email`, `push_ios`, `push_android`, `push_web`. */
+  channel: string;
+  /** When the copy was handed to the transport; undefined before, or after a released claim. */
+  claimedAt: number | undefined;
+  deliveredAt: number | undefined;
+  undeliveredReason: string | undefined;
+}
+
 /** What is known of a copy without its engagement: whose it is, where it went, its topic. */
 export interface MessageSummary {
   subject: string;
@@ -385,6 +408,13 @@ export interface JourneyReporting {
     at: number
   ): Promise<void>;
   /**
+   * The copies sent under one idempotency key: the copy with exactly this key, and those whose
+   * key extends it after a `#` (a transactional push, one copy per device). Read from the
+   * database itself, like `messageSettled`, so a repeated request never trusts a stale cache.
+   * Optional: a store without it serves no transactional messages.
+   */
+  messagesByKey?(idempotencyKey: string): Promise<MessageOutcome[]>;
+  /**
    * An email's tracked links, in document order. A bare URL is a link of the email's content;
    * one with a purpose other than 'link' (the unsubscribe link) is followed and recorded all the
    * same, but a click on it is not engagement: it sets no `clicked_at` on the copy.
@@ -439,6 +469,17 @@ export interface JourneyReporting {
     at: number,
     scope?: 'topic' | 'all'
   ): Promise<{ subject: string; topic: string | null } | undefined>;
+  /**
+   * The email provider reported the copy it knows by `providerMessageId` (the id its send
+   * answered with) as bounced for good, or as marked spam by the recipient. Either one stops every
+   * email with a topic to the copy's owner, the way an unsubscribe from all email does: the
+   * channel-wide suppression row (topic null) is written. Transactional email still goes out.
+   * A complaint also records the copy as unsubscribed; a bounce records it as undelivered
+   * (`undelivered_reason` 'bounced'). In one transaction, under the owner's lock. Repeating a
+   * report changes nothing. Undefined for a copy not on record, or whose owner is being erased.
+   * Optional: a store without it takes no provider feedback.
+   */
+  recordEmailFeedback?(feedback: EmailFeedback): Promise<{ subject: string } | undefined>;
   /** The copy's owner, channel and topic; undefined for an unknown copy. */
   lookupMessage(messageId: string): Promise<MessageSummary | undefined>;
   /** A push copy the device reported it received. False for an unknown copy, or one of another channel. */
@@ -618,6 +659,13 @@ export interface JourneyStore {
    * user: naming it with another one resolves to that other user and moves nothing.
    */
   resolveSubject(ids: SubjectIds, at: number): Promise<ResolvedSubject>;
+  /**
+   * The subject a transactional message to `address` belongs to when it names no user (a sign-up
+   * code, before the account exists): an anonymous subject of its own, made on first use and the
+   * same for the address each time. Nothing merges it into a user who later signs up with the
+   * address. Optional: a store without it sends no message without a user.
+   */
+  addressSubject?(address: string, at: number): Promise<string>;
   /** The subject the ids name, if there is one: nothing is made. A user id wins over a visitor id. */
   findSubject(ids: SubjectIds): Promise<string | undefined>;
   /** The user id that maps to a subject; undefined while it is anonymous. */

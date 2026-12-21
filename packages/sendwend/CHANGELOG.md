@@ -1,5 +1,39 @@
 # sendwend
 
+## 16.7.0
+
+### Minor Changes
+
+- 0503509: Bounces and complaints stop email. `POST /feedback/resend` takes Resend's webhooks (signed with `RESEND_WEBHOOK_SECRET`) and `POST /feedback/ses` takes SES's notifications over SNS (signature checked, only from the topics in `SES_FEEDBACK_TOPIC_ARN`). A permanent bounce or a spam complaint gives the copy's owner the channel-wide email opt-out, so no email with a topic goes to them and `reachable('email')` turns false; transactional email still goes out. A complaint also marks the copy unsubscribed, and a bounce marks it undelivered with the reason `bounced`. The copy is found by the provider's message id, through a new partial index, `message_provider_message_id_index`: regenerate the drizzle schema and migrate (on a large table, create it `CONCURRENTLY`, as the README shows). Table specs gain `partialIndexes`, rendered in both the DDL and the drizzle schema.
+
+## 16.6.0
+
+### Minor Changes
+
+- 01f16e8: `messages.sendEmail` takes an email without a `userId`, for a message sent before the account exists, such as a sign-up code. The copy belongs to an anonymous subject of the address's own, keyed by a SHA-256 digest of the address (identity kind `email`), and is never merged into the user who later signs up with it. `POST /messages/email` and `POST /messages/push` now refuse a field they do not read.
+
+### Patch Changes
+
+- Updated dependencies [01f16e8]
+  - @sendwend/core@0.7.0
+
+## 16.5.0
+
+### Minor Changes
+
+- 617fcf3: Send transactional messages by API. `POST /messages/email` and `POST /messages/push` send a template declared `transactional: true` to one user now (an email to the address the request gives), outside any journey, through the same at-most-once delivery as journey copies. A repeated request with the same `Idempotency-Key` header sends nothing and answers with the first request's copies, and every refusal carries a `code`.
+
+  A message sent this way is delivered at least once unless its template says `redelivery: 'skip'`: a send the provider failed or never answered is tried twice more inside the request.
+
+  `JourneyClient` gains `messages.sendEmail` and `messages.sendPush`. They never throw: they resolve to `{ data }` or `{ error }`, and a request that failed on the way (an unreachable host, a timeout, a 5xx) is retried twice under the same `Idempotency-Key`, one made by the client when the call passes none. With the new `templates` option (or `templateTypes<typeof templates>()`), they accept only a transactional template's id and that template's props. `messages.opened` replaces `messageOpened`, which is deprecated. `JourneyClientError` now carries the host's `code`.
+
+  Template ids are now literal types (`emailTemplate({ id: 'sign_in_code', ... }).id` is `'sign_in_code'`). The Studio shows a transactional copy's workflow as `$transactional`, without a link.
+
+### Patch Changes
+
+- Updated dependencies [617fcf3]
+  - @sendwend/core@0.6.0
+
 ## 16.4.0
 
 ### Minor Changes

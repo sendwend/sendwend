@@ -1315,20 +1315,22 @@ throws `JourneyClientError` with its status and body.
 const journeys = new JourneyClient({ contract, origin, token });
 ```
 
-| Method                                                                  | Endpoint                          | Does                                                                                |
-| ----------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------- |
-| `ingest({ userId?, visitorId?, profile?, events? })`                    | `POST /ingest`                    | The one way in: merge a visitor, then the profile, then record the events in order  |
-| `devices.register({ deviceId?, userId?, visitorId?, token, platform })` | `POST /devices`                   | Register a push token for whoever holds the device now                              |
-| `devices.unbind(token)`                                                 | `POST /devices/unbind`            | Signed out: the token stays, bound to nobody                                        |
-| `devices.remove(token)`                                                 | `POST /devices/remove`            | Forget a token for good                                                             |
-| `messageOpened(userId, messageId)`                                      | `POST /messages/opened`           | A journey push tapped open (the `message_id` it carried)                            |
-| `subscriptions.get(userId)`                                             | `GET /subscriptions/…`            | `{ email, push }`, each `{ all, topics }`, `true` = on                              |
-| `subscriptions.get({ messageId })`                                      | `GET /subscriptions/by-message/…` | The recipient's record by a copy's id, plus `message: { channel, topic }`           |
-| `subscriptions.unsubscribe(entry \| entries)`                           | `POST /subscriptions/unsubscribe` | Opt out: `{ userId, channel, topic?, at? }` or `{ messageId, all? }`; never opts in |
-| `subscriptions.subscribe(entry \| entries)`                             | `POST /subscriptions/subscribe`   | Opt back in: the whole channel (every topic), or one topic                          |
-| `forgetUser(userId)`                                                    | `POST /users/forget`              | Stop the user's journeys and erase their data                                       |
-| `forgetVisitor(visitorId)`                                              | `POST /users/forget`              | The same for a visitor who never signed in                                          |
-| `deploy(bundle)`                                                        | `POST /deploy`                    | Deploy a compiled bundle (development; a production host with its own answers 409)  |
+| Method                                                                     | Endpoint                          | Does                                                                                   |
+| -------------------------------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------- |
+| `ingest({ userId?, visitorId?, profile?, events? })`                       | `POST /ingest`                    | The one way in: merge a visitor, then the profile, then record the events in order     |
+| `devices.register({ deviceId?, userId?, visitorId?, token, platform })`    | `POST /devices`                   | Register a push token for whoever holds the device now                                 |
+| `devices.unbind(token)`                                                    | `POST /devices/unbind`            | Signed out: the token stays, bound to nobody                                           |
+| `devices.remove(token)`                                                    | `POST /devices/remove`            | Forget a token for good                                                                |
+| `messages.sendEmail(template, { userId, email, props?, idempotencyKey? })` | `POST /messages/email`            | Send a transactional email now (see [Transactional messages](#transactional-messages)) |
+| `messages.sendPush(template, { userId, props?, idempotencyKey? })`         | `POST /messages/push`             | Send a transactional push now, one copy per device                                     |
+| `messages.opened(userId, messageId)`                                       | `POST /messages/opened`           | A journey push tapped open (the `message_id` it carried)                               |
+| `subscriptions.get(userId)`                                                | `GET /subscriptions/…`            | `{ email, push }`, each `{ all, topics }`, `true` = on                                 |
+| `subscriptions.get({ messageId })`                                         | `GET /subscriptions/by-message/…` | The recipient's record by a copy's id, plus `message: { channel, topic }`              |
+| `subscriptions.unsubscribe(entry \| entries)`                              | `POST /subscriptions/unsubscribe` | Opt out: `{ userId, channel, topic?, at? }` or `{ messageId, all? }`; never opts in    |
+| `subscriptions.subscribe(entry \| entries)`                                | `POST /subscriptions/subscribe`   | Opt back in: the whole channel (every topic), or one topic                             |
+| `forgetUser(userId)`                                                       | `POST /users/forget`              | Stop the user's journeys and erase their data                                          |
+| `forgetVisitor(visitorId)`                                                 | `POST /users/forget`              | The same for a visitor who never signed in                                             |
+| `deploy(bundle)`                                                           | `POST /deploy`                    | Deploy a compiled bundle (development; a production host with its own answers 409)     |
 
 Pass each event's `id` whenever a caller may retry; see
 [Give each event an `id`](#give-each-event-an-id).
@@ -1336,6 +1338,123 @@ Pass each event's `id` whenever a caller may retry; see
 `ingest` is the only way to report: the profile and the events it belongs to travel
 as one batch, so a journey an event starts always finds its recipient. With separate
 calls an email step could run before the address arrives and settle as `no_recipient`.
+
+### Transactional messages
+
+A sign-in code, a receipt or a password reset is one message to one person, sent now
+because of what they just did: no journey. `messages.sendEmail` and `messages.sendPush`
+send it through the same delivery as a journey's copies (recorded, tracked, sent at most
+once), and only for a template declared `transactional: true`, which no opt-out holds back.
+
+```ts
+import type { templates } from './templates'; // the config's registry, types only
+
+const journeys = new JourneyClient({
+  contract,
+  origin,
+  token,
+  templates: templateTypes<typeof templates>(),
+});
+
+const { data, error } = await journeys.messages.sendEmail('sign_in_code', {
+  userId,
+  email, // always the caller's: the profile's address is never read
+  props: { code },
+  idempotencyKey: `sign-in:${attemptId}`,
+});
+if (error) {
+  // refused (error.code says why), or still failing after the retries
+} else if (data.messages[0]?.status === 'undelivered') {
+  // the provider refused it for good (data.messages[0].reason): ask for another address
+}
+```
+
+With `templates`, the first argument accepts only a transactional template's id and the
+props are that template's (an optional prop may be left out). Each template id
+must be a literal, as `emailTemplate({ id: 'sign_in_code', ... })` gives it.
+
+- `userId` is whom the copy belongs to. An email goes to `email`, which is required: the
+  profile's address is never read, so an `ingest` still on its way (a sign-up, a changed
+  address) cannot send a code to nobody or to the old address. A push goes to every device
+  registered to the user.
+- An email may leave `userId` out when there is no user yet, such as a sign-up code. The
+  copy then belongs to an anonymous subject of the address's own: the same one each time
+  the address is sent to, keyed by a digest of it (the identity kind `email`), and never
+  merged into the user who later signs up with the address. A push needs its `userId`.
+- They never throw. They resolve to `{ data }` or `{ error }`, never both, so a caller
+  branches on the answer rather than wrapping the call in `try`.
+- `data` is `{ replayed, messages: [{ messageId, status, reason? }] }`. `status` is `sent`
+  (the provider took it), `undelivered` (settled for good under `reason`: `no_device`, the
+  provider's refusal such as an address it rejects, or `no_answer` for a template that says
+  `redelivery: 'skip'`) or `pending`.
+- Failures are retried for you. The host tries a send the provider failed (a 5xx, a
+  throttle, no answer) twice more inside the request. The client retries a request that
+  failed on the way (the host unreachable, a timeout, a 5xx, `idempotency_key_in_flight`,
+  `provider_unavailable`) twice more, 500 ms then 1.5 s apart (`retry: { retries, delayMs }`
+  in the options). Every retry carries the same `Idempotency-Key`, so none sends a copy
+  twice.
+- `error` is `{ code, message, status }`, what is left once the retries are spent or the
+  request is refused: `invalid_request`, `invalid_props`, `invalid_idempotency_key` (400),
+  `template_not_found` (404), `template_not_transactional` (400), `idempotency_key_reused`
+  (422: the key was used for another template), `idempotency_key_in_flight` (409),
+  `recipient_erased` (410), `provider_unavailable` (503: nothing went out), and
+  `network_error`, `timeout`, `invalid_response` or `http_<status>` when no proper answer came.
+- `idempotencyKey` travels as the `Idempotency-Key` header. The same key again sends
+  nothing and answers with the first request's copies (`replayed: true`); a push replay
+  goes to the devices the first request found. Without one the client makes a key for its
+  own retries; pass one built from your own record (the order id of a receipt, the id of a
+  sign-in attempt) so that your retries, after a crash or from a queue, are safe too.
+- A message sent by API is delivered at least once unless its template says
+  `redelivery: 'skip'`: a copy the provider never answered for is released and tried again,
+  since a lost code costs more than a second one. A journey's copies stay at most once (see
+  [Delivery guarantee](#delivery-guarantee)).
+- `tag` names the call site in the message log (`sign_in`, `checkout`); the template id
+  when left out. Transactional copies are logged under the workflow `$transactional`.
+
+### Bounces and complaints
+
+An address that bounces for good, or a recipient who marks an email as spam, should get no more
+email with a topic: sending on costs the sender's reputation with every mailbox provider. Point
+the provider's reports at the host and it stops them itself:
+
+| Provider | Route                   | Set on the host                                                    | What stops email                                                                  |
+| -------- | ----------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Resend   | `POST /feedback/resend` | `RESEND_WEBHOOK_SECRET` (the webhook's `whsec_...`)                | `email.bounced` with a `Permanent` bounce, `email.suppressed`, `email.complained` |
+| SES      | `POST /feedback/ses`    | `SES_FEEDBACK_TOPIC_ARN` (the SNS topic, comma-separated for more) | a `Permanent` bounce and a complaint (not a `not-spam` one)                       |
+
+- **Resend**: add a webhook for `https://<host>/feedback/resend` with the events above, and set
+  its signing secret. A request not signed with it answers 401.
+- **SES**: publish bounces and complaints to an SNS topic, either as the identity's feedback
+  notifications or from a configuration set's event destination, and subscribe
+  `https://<host>/feedback/ses` to it over HTTPS. The host checks SNS's signature (with the
+  certificate from SNS's own host) and confirms the subscription itself. Only the topics you list
+  are heard: any AWS account can sign an SNS message, so a topic not listed answers 403.
+- Either route is off (404) until its variable is set.
+
+The report names the email by the id the provider's send answered with, which the host keeps on
+the copy. The copy's owner then gets the channel-wide email opt-out, the one "unsubscribe from all
+emails" writes: no email with a topic goes to them, `reachable('email')` turns false, and the
+waits reading it wake. A complaint also records the copy as unsubscribed; a bounce records it
+as undelivered, with the reason `bounced`. Transactional email still goes out, since a receipt or
+a code is not something to opt out of (the provider keeps its own suppression list for the dead
+address). When the user fixes their address, clear that opt-out alone with
+`PUT /subscriptions/:userId` `{ email: { all: true } }`: topics they opted out of one by one
+stay off.
+
+A soft bounce, a delay or a delivery changes nothing. A report can arrive before its send has
+settled (an address already on the provider's suppression list bounces at once): a report of an
+email not on record answers 503 for ten minutes after the provider saw it, so the provider
+delivers it again, and 200 after that, recording nothing (an email sent by something else on the
+same account). Repeating a report changes nothing, so a provider's redelivery is harmless.
+
+The lookup uses the `message_provider_message_id_index` index (partial, on the copies that have
+a provider id). It comes with this version's tables: regenerate the drizzle schema and migrate,
+or create it yourself, without locking the table:
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "message_provider_message_id_index"
+  ON "workflow"."message" ("provider_message_id") WHERE "provider_message_id" IS NOT NULL;
+```
 
 ### Visitors and devices
 
@@ -2342,7 +2461,8 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
 (`development`, `test`; a host's config can name more), everything but `GET /health` and
 `/t/...` answers 503.
 
-- `GET /health` is the only unauthenticated one. Every other route asks the
+- `GET /health` is the only unauthenticated one, besides the provider reports
+  (`/feedback/...`), which are signed by the provider instead. Every other route asks the
   host's `authorize`, or without one the `API_TOKEN` bearer: its scheme is
   matched case-insensitively and the token compared in constant time.
 - `POST /ingest` takes `{ userId?, visitorId?, profile?, at?, events? }` with at
@@ -2367,6 +2487,16 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
 - `POST /devices` takes `{ userId, token, platform, ts? }`;
   `POST /devices/unbind` and `POST /devices/remove` take `{ token }`.
 - `POST /messages/opened` takes `{ userId, messageId }`.
+- `POST /messages/email` and `POST /messages/push` take `{ template, userId?, email, props?, tag? }` (`email` for an email only, `userId` required for a push); any other field is refused
+  and an optional `Idempotency-Key` header, and send a transactional template now (see
+  [Transactional messages](#transactional-messages)). Every refusal answers
+  `{ error, code }`. The bare API (`handleRequest`) answers them 404.
+- `POST /feedback/resend` and `POST /feedback/ses` take the email providers' bounce and
+  complaint reports (see [Bounces and complaints](#bounces-and-complaints)) and answer
+  `{ ok: true, recorded }`, the number of copies on record they stopped email for; 401 when the
+  signature does not verify, 403 for an SNS topic not listed, 404 while the route is off, and
+  503 (which the providers retry) while a recent report's email is not on record yet, SNS's
+  certificate cannot be fetched or a subscription confirmation failed.
 - `GET /subscriptions/:userId` answers `{ email: { all, topics }, push: { all, topics } }`
   (`true` is subscribed; each channel's `topics` has one key per topic the
   deployed bundle declares). `PUT /subscriptions/:userId` takes a partial body

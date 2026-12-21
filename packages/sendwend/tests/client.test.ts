@@ -307,4 +307,144 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     ]);
     expect(calls).toEqual([]);
   });
+  test('messages.sendEmail posts the template, recipient and props with the Idempotency-Key', async () => {
+    const answer = { replayed: false, messages: [{ messageId: 'm1', status: 'sent' }] };
+    const { calls, fetchFn } = stub(200, answer);
+    const client = new JourneyClient({ origin: 'https://wf.example', token: 't', fetch: fetchFn });
+
+    const result = await client.messages.sendEmail('sign_in_code', {
+      userId: 'u1',
+      email: 'new@acme.test',
+      props: { code: '482913' },
+      idempotencyKey: 'signup-v1',
+      tag: 'sign_up',
+    });
+
+    expect(result).toEqual({ data: answer });
+    expect(calls[0]?.url).toBe('https://wf.example/messages/email');
+    expect(calls[0]?.init.headers).toMatchObject({
+      authorization: 'Bearer t',
+      'idempotency-key': 'signup-v1',
+    });
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
+      template: 'sign_in_code',
+      userId: 'u1',
+      email: 'new@acme.test',
+      props: { code: '482913' },
+      tag: 'sign_up',
+    });
+  });
+
+  test('messages.sendPush without props or a key sends empty props and a key of its own', async () => {
+    const { calls, fetchFn } = stub(200, { replayed: false, messages: [] });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    await client.messages.sendPush('ping', { userId: 'u1' });
+
+    expect(calls[0]?.url).toBe('https://wf.example/messages/push');
+    expect(calls[0]?.init.headers).toMatchObject({ 'idempotency-key': expect.any(String) });
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
+      template: 'ping',
+      userId: 'u1',
+      props: {},
+    });
+  });
+
+  test('messages.sendEmail never throws: a refusal is an error with its code, not retried', async () => {
+    const { calls, fetchFn } = stub(400, {
+      error: 'has a topic',
+      code: 'template_not_transactional',
+    });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    const result = await client.messages.sendEmail('digest', {
+      userId: 'u1',
+      email: 'a@acme.test',
+    });
+
+    expect(result).toEqual({
+      error: { code: 'template_not_transactional', message: 'has a topic', status: 400 },
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a failure on the way is retried under the same key until it passes', async () => {
+    const keys: (string | undefined)[] = [];
+    const answers: (() => Response)[] = [
+      () => {
+        throw new TypeError('fetch failed');
+      },
+      () => new Response('Bad gateway', { status: 502 }),
+      () => new Response(JSON.stringify({ replayed: false, messages: [] }), { status: 200 }),
+    ];
+    const fetchFn: typeof fetch = async (_url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      keys.push(headers['idempotency-key']);
+      const answer = answers[keys.length - 1];
+      if (answer === undefined) throw new Error('one request too many');
+      return answer();
+    };
+    const client = new JourneyClient({
+      origin: 'https://wf.example',
+      fetch: fetchFn,
+      retry: { delayMs: 0 },
+    });
+
+    const result = await client.messages.sendEmail('sign_in_code', {
+      userId: 'u1',
+      email: 'a@acme.test',
+    });
+
+    expect(result).toEqual({ data: { replayed: false, messages: [] } });
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
+  });
+
+  test('past the retries, the last failure is the error', async () => {
+    const send = (fetchFn: typeof fetch) =>
+      new JourneyClient({
+        origin: 'https://wf.example',
+        fetch: fetchFn,
+        retry: { retries: 1, delayMs: 0 },
+      }).messages.sendEmail('sign_in_code', { userId: 'u1', email: 'a@acme.test' });
+
+    const provider = stub(503, { error: 'down', code: 'provider_unavailable' });
+    expect(await send(provider.fetchFn)).toEqual({
+      error: { code: 'provider_unavailable', message: 'down', status: 503 },
+    });
+    expect(provider.calls).toHaveLength(2);
+
+    const offline = await send(async () => {
+      throw new TypeError('fetch failed');
+    });
+    expect(offline.error).toMatchObject({ code: 'network_error', status: undefined });
+
+    const slow = await send(async () => {
+      throw new DOMException('The operation timed out.', 'TimeoutError');
+    });
+    expect(slow.error).toMatchObject({ code: 'timeout' });
+  });
+
+  test('messages.sendEmail without a userId sends none', async () => {
+    const { calls, fetchFn } = stub(200, { replayed: false, messages: [] });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    await client.messages.sendEmail('sign_up_code', { email: 'new@acme.test' });
+
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
+      template: 'sign_up_code',
+      email: 'new@acme.test',
+      props: {},
+    });
+  });
+
+  test('messages.opened reports a push tapped open', async () => {
+    const { calls, fetchFn } = stub(200, { ok: true, recorded: true });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    await client.messages.opened('u1', 'm1');
+
+    expect(calls[0]?.url).toBe('https://wf.example/messages/opened');
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ userId: 'u1', messageId: 'm1' });
+  });
 });

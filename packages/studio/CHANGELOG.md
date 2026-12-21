@@ -1,5 +1,44 @@
 # @sendwend/studio
 
+## 3.11.3
+
+### Patch Changes
+
+- Updated dependencies [0503509]
+  - sendwend@16.7.0
+
+## 3.11.2
+
+### Patch Changes
+
+- 18437ba: Workflow canvas: a long branch condition no longer runs into the `else` label beside it. Arm columns now make room for their own label, and when an empty arm's label hangs on the centre line, the arms beside it move out until the labels clear.
+
+## 3.11.1
+
+### Patch Changes
+
+- Updated dependencies [01f16e8]
+  - sendwend@16.6.0
+
+## 3.11.0
+
+### Minor Changes
+
+- dee2874: Studio: with the Email type picked, the Templates page offers an email kind filter (all, transactional, subscription, or one topic when there are several), and each email row in the list carries a badge saying it is transactional or naming its topic.
+
+### Patch Changes
+
+- 617fcf3: Send transactional messages by API. `POST /messages/email` and `POST /messages/push` send a template declared `transactional: true` to one user now (an email to the address the request gives), outside any journey, through the same at-most-once delivery as journey copies. A repeated request with the same `Idempotency-Key` header sends nothing and answers with the first request's copies, and every refusal carries a `code`.
+
+  A message sent this way is delivered at least once unless its template says `redelivery: 'skip'`: a send the provider failed or never answered is tried twice more inside the request.
+
+  `JourneyClient` gains `messages.sendEmail` and `messages.sendPush`. They never throw: they resolve to `{ data }` or `{ error }`, and a request that failed on the way (an unreachable host, a timeout, a 5xx) is retried twice under the same `Idempotency-Key`, one made by the client when the call passes none. With the new `templates` option (or `templateTypes<typeof templates>()`), they accept only a transactional template's id and that template's props. `messages.opened` replaces `messageOpened`, which is deprecated. `JourneyClientError` now carries the host's `code`.
+
+  Template ids are now literal types (`emailTemplate({ id: 'sign_in_code', ... }).id` is `'sign_in_code'`). The Studio shows a transactional copy's workflow as `$transactional`, without a link.
+
+- Updated dependencies [617fcf3]
+  - sendwend@16.5.0
+
 ## 3.10.2
 
 ### Patch Changes

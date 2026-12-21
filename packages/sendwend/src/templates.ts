@@ -277,7 +277,7 @@ export function registryValidator(registry: TemplateRegistry): {
   describe(message: {
     channel: string;
     template: string;
-  }): { topic?: string | null; redelivery?: 'resend'; sensitive?: true } | undefined;
+  }): { topic?: string | null; redelivery?: 'resend' | 'skip'; sensitive?: true } | undefined;
 } {
   const email = indexTemplates('email', registry.email);
   const push = indexTemplates('push', registry.push);
@@ -310,7 +310,7 @@ export function registryValidator(registry: TemplateRegistry): {
     },
     describe({ channel, template }) {
       const resend = (entry: { redelivery?: 'skip' | 'resend' | undefined }) =>
-        entry.redelivery === 'resend' ? { redelivery: 'resend' as const } : {};
+        entry.redelivery === undefined ? {} : { redelivery: entry.redelivery };
       if (channel === 'email' || channel === 'push') {
         const entry = (channel === 'email' ? email : push).get(template);
         if (entry === undefined) return undefined;
