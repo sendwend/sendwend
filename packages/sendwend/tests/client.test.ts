@@ -425,6 +425,19 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     expect(slow.error).toMatchObject({ code: 'timeout' });
   });
 
+  test('messages.sendEmail without a userId sends none', async () => {
+    const { calls, fetchFn } = stub(200, { replayed: false, messages: [] });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    await client.messages.sendEmail('sign_up_code', { email: 'new@acme.test' });
+
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
+      template: 'sign_up_code',
+      email: 'new@acme.test',
+      props: {},
+    });
+  });
+
   test('messages.opened reports a push tapped open', async () => {
     const { calls, fetchFn } = stub(200, { ok: true, recorded: true });
     const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });

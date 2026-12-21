@@ -1377,6 +1377,10 @@ must be a literal, as `emailTemplate({ id: 'sign_in_code', ... })` gives it.
   profile's address is never read, so an `ingest` still on its way (a sign-up, a changed
   address) cannot send a code to nobody or to the old address. A push goes to every device
   registered to the user.
+- An email may leave `userId` out when there is no user yet, such as a sign-up code. The
+  copy then belongs to an anonymous subject of the address's own: the same one each time
+  the address is sent to, keyed by a digest of it (the identity kind `email`), and never
+  merged into the user who later signs up with the address. A push needs its `userId`.
 - They never throw. They resolve to `{ data }` or `{ error }`, never both, so a caller
   branches on the answer rather than wrapping the call in `try`.
 - `data` is `{ replayed, messages: [{ messageId, status, reason? }] }`. `status` is `sent`
@@ -2437,7 +2441,7 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
 - `POST /devices` takes `{ userId, token, platform, ts? }`;
   `POST /devices/unbind` and `POST /devices/remove` take `{ token }`.
 - `POST /messages/opened` takes `{ userId, messageId }`.
-- `POST /messages/email` and `POST /messages/push` take `{ template, userId, email, props?, tag? }` (`email` for an email only)
+- `POST /messages/email` and `POST /messages/push` take `{ template, userId?, email, props?, tag? }` (`email` for an email only, `userId` required for a push); any other field is refused
   and an optional `Idempotency-Key` header, and send a transactional template now (see
   [Transactional messages](#transactional-messages)). Every refusal answers
   `{ error, code }`. The bare API (`handleRequest`) answers them 404.

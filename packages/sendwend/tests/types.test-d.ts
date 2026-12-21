@@ -767,8 +767,10 @@ void mailer.messages.sendEmail('invoice', { ...ada, props: { paidAt: 'x' } });
 void mailer.messages.sendEmail('invoice', { ...ada, props: { amount: '1', paidAt: 'x' } });
 // @ts-expect-error an email needs its address
 void mailer.messages.sendEmail('sign_in_code', { userId: 'u1', props: { code: '1' } });
-// @ts-expect-error every message belongs to a user
+// an email may go to an address with no user yet (a sign-up code)
 void mailer.messages.sendEmail('sign_in_code', { email: 'a@acme.test', props: { code: '1' } });
+// @ts-expect-error a push goes to a user's devices
+void mailer.messages.sendPush('pinged', {});
 // @ts-expect-error a push has no address
 void mailer.messages.sendPush('pinged', { userId: 'u1', email: 'a@acme.test' });
 

@@ -638,6 +638,13 @@ export interface JourneyStore {
    * user: naming it with another one resolves to that other user and moves nothing.
    */
   resolveSubject(ids: SubjectIds, at: number): Promise<ResolvedSubject>;
+  /**
+   * The subject a transactional message to `address` belongs to when it names no user (a sign-up
+   * code, before the account exists): an anonymous subject of its own, made on first use and the
+   * same for the address each time. Nothing merges it into a user who later signs up with the
+   * address. Optional: a store without it sends no message without a user.
+   */
+  addressSubject?(address: string, at: number): Promise<string>;
   /** The subject the ids name, if there is one: nothing is made. A user id wins over a visitor id. */
   findSubject(ids: SubjectIds): Promise<string | undefined>;
   /** The user id that maps to a subject; undefined while it is anonymous. */
