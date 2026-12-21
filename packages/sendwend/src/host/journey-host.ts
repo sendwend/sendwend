@@ -312,10 +312,15 @@ export function createJourneyHost<Env extends JourneyEnv>(
       onUnsubscribed: async ({ subject, all }) => {
         // A topic opt-out leaves the user reachable by email: only the channel-wide one wakes
         if (!all) return;
-        const email = profileUpdatedEvent(RECIPIENT_PROPERTY.email ?? 'email');
-        await wakeSubscribers(env, store, subject, [email]);
+        await emailStopped(env, store, subject);
       },
     };
+  };
+
+  /** The user's email stopped altogether: the waits reading email reachability wake. */
+  const emailStopped = async (env: Env, store: JourneyStore, subject: string) => {
+    const email = profileUpdatedEvent(RECIPIENT_PROPERTY.email ?? 'email');
+    await wakeSubscribers(env, store, subject, [email]);
   };
 
   const handle = (
@@ -342,6 +347,8 @@ export function createJourneyHost<Env extends JourneyEnv>(
           templates,
         }),
         sweep: () => sweepSegments(env, store, undefined, undefined, maintenance),
+        // A bounce or a complaint stops email as an unsubscribe from all email does
+        feedback: { onSuppressed: (subject) => emailStopped(env, store, subject) },
       },
     });
 
