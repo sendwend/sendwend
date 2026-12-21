@@ -5,7 +5,7 @@ import type { WorkflowReport } from '../src/config';
 
 afterEach(cleanup);
 
-const ir = (id: string, status?: 'stopped') =>
+const ir = (id: string, status?: 'draft' | 'stopped') =>
   ({
     irVersion: 1,
     id,
@@ -30,6 +30,7 @@ describe('workflow state', () => {
     expect(workflowState(ir('a'), 3)).toBe('running');
     expect(workflowState(ir('b', 'stopped'), 3)).toBe('stopping');
     expect(workflowState(ir('c', 'stopped'), 0)).toBe('stopped');
+    expect(workflowState(ir('d', 'draft'), 0)).toBe('draft');
   });
 
   test('each card carries its state', () => {
@@ -39,8 +40,9 @@ describe('workflow state', () => {
           { key: 'live', ir: ir('live') },
           { key: 'draining', ir: ir('draining', 'stopped') },
           { key: 'done', ir: ir('done', 'stopped') },
+          { key: 'sketch', ir: ir('sketch', 'draft') },
         ]}
-        reports={[report('live', 1), report('draining', 2), report('done', 0)]}
+        reports={[report('live', 1), report('draining', 2), report('done', 0), report('sketch', 0)]}
         onOpen={() => {}}
       />
     );
@@ -49,5 +51,6 @@ describe('workflow state', () => {
     expect(card('live').getByText('Running')).toBeTruthy();
     expect(card('draining').getByText('Stopping')).toBeTruthy();
     expect(card('done').getByText('Stopped')).toBeTruthy();
+    expect(card('sketch').getByText('Draft')).toBeTruthy();
   });
 });

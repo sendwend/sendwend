@@ -30,7 +30,7 @@ const bundleOf = (...builders: ReturnType<typeof base>[]) =>
   compileBundle({ workflows: builders, segments: [purchaser, activeSubscriber] });
 
 describe('workflow status', () => {
-  const withStatus = (status?: 'running' | 'stopped') =>
+  const withStatus = (status?: 'draft' | 'running' | 'stopped') =>
     workflow({
       id: 'checkout_recovery',
       reentry: { mode: 'never' },
@@ -61,9 +61,16 @@ describe('workflow status', () => {
     expect(plan(bundleOf(withStatus()), bundleOf(base())).hasChanges).toBe(false);
   });
 
+  test('a draft is its own version too, as plan reports it', () => {
+    const draft = withStatus('draft').toIR();
+    expect(draft.status).toBe('draft');
+    expect(draft.contentHash).not.toBe(base().toIR().contentHash);
+    expect(draft.contentHash).not.toBe(withStatus('stopped').toIR().contentHash);
+  });
+
   test('refuses a status it does not know', () => {
     const paused = withStatus('paused' as unknown as 'stopped');
-    expect(() => paused.toIR()).toThrow(/status must be 'running' or 'stopped'/);
+    expect(() => paused.toIR()).toThrow(/status must be 'draft', 'running' or 'stopped'/);
   });
 });
 

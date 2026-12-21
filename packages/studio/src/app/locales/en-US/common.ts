@@ -72,7 +72,7 @@ export default {
     tabs: { overview: 'Overview', canvas: 'Workflow' },
     failed: '{{count}} failed',
     active: '{{count}} active',
-    state: { running: 'Running', stopping: 'Stopping', stopped: 'Stopped' },
+    state: { draft: 'Draft', running: 'Running', stopping: 'Stopping', stopped: 'Stopped' },
     columns: {
       entered: 'Entered',
       delivered: 'Delivered',

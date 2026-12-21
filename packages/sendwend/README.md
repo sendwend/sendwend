@@ -382,21 +382,26 @@ const u = user<{ userId: string; email: string; plan: string }>();
 
 ### `workflow(definition)`
 
-| Option        | Meaning                                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------ |
-| `id`          | Wire identity; never rename it for readability                                             |
-| `trigger`     | A `trigger.xxx()` asset                                                                    |
-| `reentry`     | Required: whether a user may enter again — see [Re-entry](#re-entry)                       |
-| `goal`        | A condition, or `{ condition, within?, exitOnMatch? }`; exits on match by default          |
-| `exitWhen`    | Leave without counting as a conversion (unsubscribed, no longer eligible)                  |
-| `status`      | `'running'` (the default) or `'stopped'` — see [Stopping a workflow](#stopping-a-workflow) |
-| `name`        | Studio label; metadata, outside the hash                                                   |
-| `description` | One line on what the flow does; metadata, outside the hash                                 |
+| Option        | Meaning                                                                                               |
+| ------------- | ----------------------------------------------------------------------------------------------------- |
+| `id`          | Wire identity; never rename it for readability                                                        |
+| `trigger`     | A `trigger.xxx()` asset                                                                               |
+| `reentry`     | Required: whether a user may enter again — see [Re-entry](#re-entry)                                  |
+| `goal`        | A condition, or `{ condition, within?, exitOnMatch? }`; exits on match by default                     |
+| `exitWhen`    | Leave without counting as a conversion (unsubscribed, no longer eligible)                             |
+| `status`      | `'running'` (the default), `'draft'` or `'stopped'` — see [Drafts and stopping](#drafts-and-stopping) |
+| `name`        | Studio label; metadata, outside the hash                                                              |
+| `description` | One line on what the flow does; metadata, outside the hash                                            |
 
 The goal is checked before each node runs. A `performed()` inside a goal counts
 from workflow entry, so earlier history cannot satisfy it.
 
-### Stopping a workflow
+### Drafts and stopping
+
+`status: 'draft'` is a workflow not live yet: the Studio shows its graph,
+numbers and previews, and a deploy carries its IR without a trigger route, so
+nobody enters. Removing the line (or writing `'running'`) and deploying puts it
+live.
 
 `status: 'stopped'` keeps a workflow deployed but takes it off its trigger:
 nobody new enters, and the journeys already in it run on to their end, on the
@@ -409,7 +414,8 @@ workflow({ id: 'checkout_recovery', trigger, reentry: { mode: 'never' }, status:
 
 - **Starting it again** is removing the line (or writing `'running'`) and
   deploying. Nobody who qualified while it was stopped enters then: an event
-  that arrived meanwhile is not replayed, a segment member who joined meanwhile
+  that arrived meanwhile is not replayed (though one the producer retries
+  after the restart is routed like a new one), a segment member who joined meanwhile
   is already a member. A date that passed meanwhile is not run either, with
   one exception: when the workflow was deployed running before that date and
   starts again within a day of it, the date runs late, as it would for a sweep

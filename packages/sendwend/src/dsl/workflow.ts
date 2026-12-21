@@ -93,7 +93,7 @@ function reentryIR(value: unknown): ReentryIR {
 }
 
 /** `workflow({ status })`: whether a deployed workflow takes new entries. */
-export type WorkflowStatus = 'running' | 'stopped';
+export type WorkflowStatus = 'draft' | 'running' | 'stopped';
 
 export interface WorkflowDefinition {
   /**
@@ -123,7 +123,9 @@ export interface WorkflowDefinition {
   exitWhen?: Condition;
 
   /**
-   * Whether new users enter it, `'running'` by default. `'stopped'` deploys the workflow without
+   * Whether new users enter it, `'running'` by default. `'draft'` is one not live yet: the Studio
+   * shows its graph and previews, and a deploy carries it without a trigger, so nobody enters.
+   * `'stopped'` deploys the workflow without
    * its trigger: nobody new enters, and the journeys already in it run on to their end, on the
    * version they entered on. Set it back (or remove it) and deploy to start it again; nobody who
    * qualified while it was stopped enters then. To retire a workflow for good, remove it from
@@ -243,13 +245,13 @@ class WorkflowBuilderImpl extends FlowBuilderImpl implements WorkflowBuilder {
     };
   }
 
-  private statusIR(): 'stopped' | undefined {
+  private statusIR(): 'draft' | 'stopped' | undefined {
     // Unknown to the types, not to a caller without them (plain JS, a value cast through `any`)
     const status: unknown = this.options.status;
     if (status === undefined || status === 'running') return undefined;
-    if (status === 'stopped') return 'stopped';
+    if (status === 'draft' || status === 'stopped') return status;
     throw new Error(
-      `workflow(): status must be 'running' or 'stopped', got ${JSON.stringify(status)}`
+      `workflow(): status must be 'draft', 'running' or 'stopped', got ${JSON.stringify(status)}`
     );
   }
 

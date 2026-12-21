@@ -70,7 +70,7 @@ export default {
     tabs: { overview: '概览', canvas: '流程图' },
     failed: '{{count}} 失败',
     active: '{{count}} 进行中',
-    state: { running: '运行中', stopping: '停止中', stopped: '已停止' },
+    state: { draft: '草稿', running: '运行中', stopping: '停止中', stopped: '已停止' },
     columns: {
       entered: '已进入',
       delivered: '已送达',
