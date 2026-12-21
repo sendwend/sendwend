@@ -143,8 +143,9 @@ describe('a push template', () => {
   beforeEach(() => {
     status = {
       web: { publicKey: key, own: false },
-      ios: { missing: [], environment: 'sandbox' },
+      ios: { missing: [] },
       android: { missing: ['push.fcm'] },
+      lookup: 'no_source',
     };
     shown.mockClear();
     unsubscribe.mockClear();
@@ -238,5 +239,56 @@ describe('a push template', () => {
     /* Its own tab clicked again mid-send leaves the send on its way. */
     await user.click(screen.getByRole('tab', { name: 'iOS' }));
     expect(screen.getByRole('button', { name: 'Sending…' })).toHaveProperty('disabled', true);
+  });
+
+  test('a phone is found by its owner, the latest first, and another can be chosen', async () => {
+    status = { ...(status as object), lookup: 'ready' };
+    const user = await openPush();
+    await user.click(screen.getByRole('tab', { name: 'iOS' }));
+    const send = () => screen.getByRole('button', { name: 'Send' });
+    /* Enter finds them, and does not send. */
+    await user.type(screen.getByLabelText('Email or user ID'), 'ada@acme.test{Enter}');
+    await waitFor(() => expect(posts).toEqual([{ who: 'ada@acme.test', platform: 'ios' }]));
+    answer(
+      json([
+        {
+          id: 'ada',
+          name: 'Ada',
+          email: 'ada@acme.test',
+          devices: [
+            { ref: 'r1', ending: 'aaaaaa' },
+            { ref: 'r2', ending: 'bbbbbb' },
+          ],
+        },
+      ])
+    );
+    const first = await screen.findByLabelText(/aaaaaa/);
+    expect(first).toHaveProperty('checked', true);
+    await user.click(screen.getByLabelText(/bbbbbb/));
+    await user.click(send());
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]).toEqual({
+      key: 'nudge',
+      platform: 'ios',
+      who: 'ada@acme.test',
+      device: 'r2',
+    });
+  });
+
+  test("someone else's name in the field is not sent to the device found before", async () => {
+    status = { ...(status as object), lookup: 'ready' };
+    localStorage.setItem('sendwend-studio-test-person', 'ada');
+    const user = await openPush();
+    await user.click(screen.getByRole('tab', { name: 'iOS' }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    answer(json([{ id: 'ada', devices: [{ ref: 'r1', ending: 'aaaaaa' }] }]));
+    await screen.findByLabelText(/aaaaaa/);
+    await user.type(screen.getByLabelText('Email or user ID'), 'm');
+    expect(screen.queryByLabelText(/aaaaaa/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true);
+    await user.click(screen.getByRole('button', { name: 'Find' }));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    answer(json([]));
+    await screen.findByText('Nobody has this email or user ID');
   });
 });

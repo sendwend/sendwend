@@ -305,10 +305,10 @@ function Names({ names }: { names: readonly string[] }) {
   );
 }
 
-function Loading({ error }: { error: Error | null }) {
+function Loading({ error, text }: { error: Error | null; text?: string }) {
   const { t } = useTranslation();
   return error === null ? (
-    <p className="text-xs text-muted">{t('emails.testSend.checking')}</p>
+    <p className="text-xs text-muted">{text ?? t('emails.testSend.checking')}</p>
   ) : (
     <p role="alert" className="text-xs text-red-600 dark:text-red-400">
       {error.message}
@@ -512,11 +512,21 @@ type Platform = 'web' | 'ios' | 'android';
 
 interface PushStatus {
   web: { publicKey: string; own: boolean };
-  ios: { missing: string[]; environment: 'sandbox' | 'production' };
+  ios: { missing: string[] };
   android: { missing: string[] };
+  /** Whether people can be looked up, and if not, why. */
+  lookup: 'ready' | 'no_source' | 'no_devices';
+}
+
+interface FoundOwner {
+  id: string;
+  name?: string;
+  email?: string;
+  devices: { ref: string; ending: string; updatedAt?: string }[];
 }
 
 const PLATFORM_KEY = 'sendwend-studio-test-platform';
+const PERSON_KEY = 'sendwend-studio-test-person';
 const PLATFORMS: readonly Platform[] = ['web', 'ios', 'android'];
 const storedPlatform = (): Platform =>
   PLATFORMS.find((platform) => platform === localStorage.getItem(PLATFORM_KEY)) ?? 'web';
@@ -529,6 +539,11 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
   const [tokens, setTokens] = useState<Record<Platform, string>>({ web: '', ios: '', android: '' });
   const statusKey = ['test-send-status', 'push'];
 
+  /* Whose device: what is typed, and what was last looked up. Remembered, as an email's recipient is. */
+  const [who, setWho] = useState(() => localStorage.getItem(PERSON_KEY) ?? '');
+  const [asked, setAsked] = useState(who);
+  const [chosen, setChosen] = useState<string | undefined>();
+  const [byToken, setByToken] = useState(false);
   const [open, setOpen] = useState(false);
   const status = useQuery({
     queryKey: statusKey,
@@ -538,7 +553,30 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
     staleTime: 0,
     retry: false,
   });
-  const post = (to: { platform: Platform; token: string; publicKey?: string }) =>
+  const lookup = status.data?.lookup;
+  const byPerson = platform !== 'web' && !byToken && lookup === 'ready';
+  const people = useQuery({
+    queryKey: ['test-send-devices', platform, asked],
+    queryFn: () =>
+      studioPost<FoundOwner[]>('/__studio/test-send/devices', { who: asked, platform }),
+    enabled: open && byPerson && asked !== '',
+    staleTime: 0,
+    retry: false,
+  });
+  /* The latest first, as the server orders them, and that one unless another is chosen. */
+  const devices = (people.data ?? []).flatMap((owner) =>
+    owner.devices.map((device) => ({ ...device, owner }))
+  );
+  const device = devices.find(({ ref }) => ref === chosen) ?? devices[0];
+  /* Devices found for someone else than the field names now are not theirs to send to. */
+  const current = who.trim() === asked;
+
+  const post = (
+    to: { platform: Platform } & (
+      | { token: string; publicKey?: string }
+      | { who: string; device: string }
+    )
+  ) =>
     studioPost<{ platform: Platform }>('/__studio/test-send/push', {
       key: templateKey,
       ...to,
@@ -549,6 +587,7 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
     setOpen,
     statusKey,
     send: async () => {
+      if (byPerson) return post({ platform, who: asked, device: device?.ref ?? '' });
       if (platform !== 'web') return post({ platform, token: tokens[platform].trim() });
       const publicKey = status.data?.web.publicKey ?? '';
       const registration = await registerPush();
@@ -579,6 +618,7 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
     /* The platform it went to, not the tab in front by now. */
     onSent: ({ platform: sentTo, local }) => {
       localStorage.setItem(PLATFORM_KEY, sentTo);
+      if (byPerson) localStorage.setItem(PERSON_KEY, asked);
       if (local === undefined) toast.success(t(`emails.testSend.pushed.${sentTo}`));
       else toast.warning(t('emails.testSend.shownLocally', { reason: local }));
     },
@@ -594,7 +634,9 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
       ready={
         status.data !== undefined &&
         missing?.length === 0 &&
-        (platform === 'web' || tokens[platform].trim() !== '')
+        (byPerson
+          ? current && device !== undefined && !people.isFetching
+          : platform === 'web' || tokens[platform].trim() !== '')
       }
       blocked={blocked}
     >
@@ -619,10 +661,58 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
           mutation.reset();
         }}
       />
-      {platform !== 'web' && (
+      {byPerson && (
+        <>
+          <Field id={`${id}-who`} label={t('emails.testSend.who')}>
+            <div className="flex gap-2">
+              <Input
+                id={`${id}-who`}
+                size="sm"
+                className="min-w-0 flex-1"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="you@example.com"
+                value={who}
+                onChange={(event) => setWho(event.target.value)}
+                onKeyDown={(event) => {
+                  /* Enter finds them; it sends only once their device is on screen. */
+                  if (event.key !== 'Enter' || current) return;
+                  event.preventDefault();
+                  setAsked(who.trim());
+                }}
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={who.trim() === '' || people.isFetching}
+                onClick={() => {
+                  if (current) void people.refetch();
+                  else setAsked(who.trim());
+                }}
+              >
+                {t('emails.testSend.find')}
+              </Button>
+            </div>
+          </Field>
+          {current && asked !== '' && (
+            <FoundDevices
+              name={`${id}-device`}
+              pending={people.isPending}
+              error={people.error}
+              owners={people.data ?? []}
+              chosen={device?.ref}
+              disabled={mutation.isPending}
+              platform={t(`emails.testSend.platform.${platform}`)}
+              onChoose={setChosen}
+            />
+          )}
+        </>
+      )}
+      {platform !== 'web' && !byPerson && status.data !== undefined && (
         <Field id={`${id}-token`} label={t('emails.testSend.token')}>
           <Textarea
             id={`${id}-token`}
+            size="sm"
             rows={2}
             spellCheck={false}
             className="font-mono text-xs"
@@ -630,6 +720,22 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
             onChange={(event) => setTokens((all) => ({ ...all, [platform]: event.target.value }))}
           />
         </Field>
+      )}
+      {platform !== 'web' && lookup === 'ready' && (
+        <button
+          type="button"
+          disabled={mutation.isPending}
+          className="self-start rounded-sm text-xs text-secondary underline decoration-edge-strong underline-offset-4 outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-black/20 dark:focus-visible:ring-white/30"
+          onClick={() => {
+            setByToken(!byToken);
+            mutation.reset();
+          }}
+        >
+          {t(byToken ? 'emails.testSend.usePerson' : 'emails.testSend.useToken')}
+        </button>
+      )}
+      {platform !== 'web' && (lookup === 'no_source' || lookup === 'no_devices') && (
+        <p className="text-xs text-muted">{t(`emails.testSend.lookup.${lookup}`)}</p>
       )}
       {status.data === undefined || missing === undefined ? (
         <Loading error={status.error} />
@@ -648,12 +754,87 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
       ) : (
         <Note>
           <p>
-            {platform === 'ios'
-              ? t('emails.testSend.iosHint', { environment: status.data.ios.environment })
-              : t('emails.testSend.androidHint')}
+            {platform === 'ios' ? t('emails.testSend.iosHint') : t('emails.testSend.androidHint')}
           </p>
         </Note>
       )}
     </TestSendPopover>
+  );
+}
+
+/** Who was found, and their devices on this platform to choose from. */
+function FoundDevices({
+  name,
+  pending,
+  error,
+  owners,
+  chosen,
+  disabled,
+  platform,
+  onChoose,
+}: {
+  name: string;
+  pending: boolean;
+  error: Error | null;
+  owners: readonly FoundOwner[];
+  chosen: string | undefined;
+  disabled: boolean;
+  /** The platform's name, for saying there is none. */
+  platform: string;
+  onChoose: (ref: string) => void;
+}) {
+  const { t, i18n } = useTranslation();
+  if (pending || error !== null)
+    return <Loading error={error} text={t('emails.testSend.finding')} />;
+  if (owners.length === 0) {
+    return (
+      <p className="text-xs text-amber-700 dark:text-amber-400">{t('emails.testSend.nobody')}</p>
+    );
+  }
+  return (
+    <fieldset disabled={disabled} className="flex flex-col gap-2">
+      <legend className="sr-only">{t('emails.testSend.device')}</legend>
+      {owners.map((owner) => (
+        <div key={owner.id} className="flex flex-col gap-1">
+          <p className="text-xs wrap-anywhere text-secondary">
+            <span className="font-medium text-primary">
+              {owner.name ?? owner.email ?? owner.id}
+            </span>
+            {owner.name !== undefined && owner.email !== undefined && ` · ${owner.email}`}
+          </p>
+          {owner.devices.length === 0 ? (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              {t('emails.testSend.noDevices', { platform })}
+            </p>
+          ) : (
+            owner.devices.map((device) => (
+              <label
+                key={device.ref}
+                className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-xs ring-1 ring-edge transition-colors hover:bg-hover has-checked:bg-hover has-checked:ring-edge-strong has-focus-visible:ring-3"
+              >
+                <input
+                  type="radio"
+                  name={name}
+                  className="accent-primary"
+                  checked={device.ref === chosen}
+                  onChange={() => onChoose(device.ref)}
+                />
+                <span className="flex-1 font-mono">…{device.ending}</span>
+                {device.updatedAt !== undefined && (
+                  <span className="text-muted">
+                    {t('emails.testSend.registered', {
+                      date: new Date(device.updatedAt).toLocaleDateString(i18n.language),
+                    })}
+                  </span>
+                )}
+              </label>
+            ))
+          )}
+        </div>
+      ))}
+      {owners.some(({ devices }) => devices.length > 0) && (
+        <p className="text-xs text-muted">{t('emails.testSend.realPerson')}</p>
+      )}
+    </fieldset>
   );
 }

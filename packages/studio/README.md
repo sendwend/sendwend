@@ -207,11 +207,15 @@ It is a real message, so everyone in the channel sees it.
   `VAPID_PRIVATE_KEY`) or, without one, with a pair kept in
   `~/.cache/sendwend-studio`. Where the push service cannot be reached, the
   browser shows the notification itself and the page says so.
-- **iOS** and **Android** take a device token, and go through APNs and FCM as
-  configured: `push.apns` with `APNS_PRIVATE_KEY_BASE64`, `push.fcm` with
+- **iOS** and **Android** go to a device you find by its owner's email or user
+  id, the latest registered first; or give a device token yourself. The lookup
+  needs a database (`sendwend dev --database-url`), or `devices` in a
+  `workflow.stats.ts` of your own; `postgresStats` has it. The page sees the
+  last characters of a token, never the token. It is a real push to a real
+  device. They go through APNs and FCM as configured: `push.apns` with `APNS_PRIVATE_KEY_BASE64`, `push.fcm` with
   `GOOGLE_APPLICATION_CREDENTIALS_BASE64`. The popover names what is missing.
-  APNs is the sandbox, where a build run from Xcode gets its token, unless
-  `ENVIRONMENT` or `push.apns.environment` says otherwise.
+  An iOS token is offered to both APNs environments, sandbox and production, until
+  one knows it.
 
 ## Views
 

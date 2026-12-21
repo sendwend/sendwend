@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +14,7 @@ import {
 } from 'sendwend';
 import { channelsFromConfig, createProviderCache, http2Fetch } from 'sendwend/node';
 import { type VapidKeys, generateVapidKeys } from 'sendwend/webpush';
+import type { DeviceOwner, StatsSource } from '../config';
 import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
 
 /**
@@ -93,7 +94,12 @@ async function deliver(
   }
   if (result === undefined) return {};
   if (!result.delivered) {
-    throw new TestSendError(DROPPED.has(result.reason) ? 410 : 502, refusal(result.reason));
+    throw new TestSendError(
+      DROPPED.has(result.reason) ? 410 : 502,
+      refusal(result.reason),
+      undefined,
+      result.reason
+    );
   }
   return result.providerMessageId === undefined
     ? {}
@@ -122,8 +128,7 @@ function refusal(reason: string): string {
 const HINTS: Record<string, string> = {
   UnknownWebhook: 'The webhook was deleted, or its URL is not complete.',
   no_service: 'The webhook was deleted or turned off.',
-  BadDeviceToken:
-    'The token is not one of this APNs environment: a build run from Xcode is sandbox, TestFlight and the App Store are production (set ENVIRONMENT).',
+  BadDeviceToken: 'Neither APNs environment, sandbox or production, knows this token.',
   DeviceTokenNotForTopic: 'The token is another app’s: check push.apns.topic.',
   Unregistered: 'The app was removed from the device, or the token is an old one.',
   UNREGISTERED: 'The app was removed from the device, or the token is an old one.',
@@ -275,8 +280,10 @@ export interface PushStatus {
     own: boolean;
   };
   /** `missing` names what to add, in the config or the environment; empty when it can be sent to. */
-  ios: { missing: string[]; environment: 'sandbox' | 'production' };
+  ios: { missing: string[] };
   android: { missing: string[] };
+  /** Whether people can be looked up: not without a stats source, nor by one without `devices`. */
+  lookup: 'ready' | 'no_source' | 'no_devices';
 }
 
 const has = (env: Env, name: string): boolean => (env[name] ?? '').trim() !== '';
@@ -290,6 +297,12 @@ function pushEnv(env: Env): Env {
   const { APNS_RELAY_ORIGIN: _, ...rest } = env;
   return { ...rest, ENVIRONMENT: has(env, 'ENVIRONMENT') ? env.ENVIRONMENT : 'development' };
 }
+
+const apnsEnvironmentOf = (
+  apns: NonNullable<JourneyConfig['push']>['apns'],
+  mode: string
+): 'sandbox' | 'production' =>
+  apns?.environment?.[mode] ?? (mode === 'production' ? 'production' : 'sandbox');
 
 async function webKeys(
   config: JourneyConfig,
@@ -309,11 +322,11 @@ async function webKeys(
 export async function pushStatus(
   config: unknown,
   env: Env,
-  vapid: () => Promise<VapidKeys>
+  vapid: () => Promise<VapidKeys>,
+  stats?: object
 ): Promise<PushStatus> {
   const project = projectConfig(config);
   const { apns, fcm } = project.push ?? {};
-  const mode = pushEnv(env).ENVIRONMENT ?? 'development';
   const { keys, own } = await webKeys(project, env, vapid);
   const missing = (configured: boolean, entry: string, secret: string) => [
     ...(configured ? [] : [entry]),
@@ -323,11 +336,12 @@ export async function pushStatus(
     web: { publicKey: keys.publicKey, own },
     ios: {
       missing: missing(apns !== undefined, 'push.apns', 'APNS_PRIVATE_KEY_BASE64'),
-      environment: apns?.environment?.[mode] ?? (mode === 'production' ? 'production' : 'sandbox'),
     },
     android: {
       missing: missing(fcm !== undefined, 'push.fcm', 'GOOGLE_APPLICATION_CREDENTIALS_BASE64'),
     },
+    lookup:
+      stats === undefined ? 'no_source' : devicesOf(stats) === undefined ? 'no_devices' : 'ready',
   };
 }
 
@@ -335,8 +349,11 @@ export interface PushRequest {
   key: string;
   props?: Record<string, unknown>;
   platform: Platform;
-  /** A device token, or a browser's subscription as JSON. */
-  token: string;
+  /**
+   * A device token, or a browser's subscription as JSON; or someone's device as the lookup named
+   * it, whose token the server reads again.
+   */
+  to: { token: string } | { who: string; device: string };
   /** The VAPID key the browser subscribed with: a push signed with another is refused by its service. */
   publicKey?: string;
 }
@@ -345,13 +362,16 @@ export function parsePushRequest(body: string): PushRequest {
   const { rest, ...common } = parseBody(body);
   const platform = PLATFORMS.find((name) => name === rest.platform);
   if (platform === undefined) throw new TestSendError(400, 'expected web, ios or android');
+  if (platform !== 'web' && typeof rest.who === 'string' && typeof rest.device === 'string') {
+    return { ...common, platform, to: { who: rest.who, device: rest.device } };
+  }
   const token = typeof rest.token === 'string' ? rest.token.trim() : '';
   if (token === '') throw new TestSendError(400, 'expected the device token to send to');
-  if (platform !== 'web') return { ...common, platform, token };
+  if (platform !== 'web') return { ...common, platform, to: { token } };
   if (typeof rest.publicKey !== 'string' || rest.publicKey === '') {
     throw new TestSendError(400, 'expected the key the browser subscribed with');
   }
-  return { ...common, platform, token, publicKey: rest.publicKey };
+  return { ...common, platform, to: { token }, publicKey: rest.publicKey };
 }
 
 export async function sendTestPush(options: {
@@ -359,9 +379,10 @@ export async function sendTestPush(options: {
   request: PushRequest;
   env: Env;
   vapid: () => Promise<VapidKeys>;
+  stats?: object | undefined;
   senders?: SenderFactory;
 }): Promise<{ platform: Platform; providerMessageId?: string }> {
-  const { request, env, vapid } = options;
+  const { request, env, vapid, stats } = options;
   const config = projectConfig(options.config);
   const template: PushTemplate = templateOf(
     config.templates?.push,
@@ -384,19 +405,126 @@ export async function sendTestPush(options: {
       throw new TestSendError(412, `not set up for ${request.platform}: ${missing.join(', ')}`);
     }
   }
-  const sender = (options.senders ?? projectSenders)(
-    { ...config, templates: { push: { [template.id]: template } }, push },
-    sendEnv
-  );
-  const sent = await deliver(sender, {
-    channel: 'push',
-    template: template.id,
-    props: (request.props ?? { ...template.preview }) as OutboundMessage['props'],
-    recipient: request.token,
-    device: { token: request.token, platform: request.platform },
-    topic: template.topic,
+  const token = 'token' in request.to ? request.to.token : await tokenOf(stats, request);
+  const send = (to: JourneyConfig['push']) =>
+    deliver(
+      (options.senders ?? projectSenders)(
+        { ...config, templates: { push: { [template.id]: template } }, push: to },
+        sendEnv
+      ),
+      {
+        channel: 'push',
+        template: template.id,
+        props: (request.props ?? { ...template.preview }) as OutboundMessage['props'],
+        recipient: token,
+        device: { token, platform: request.platform },
+        topic: template.topic,
+      }
+    );
+  const apns = push?.apns;
+  const sent = await send(push).catch((error: unknown) => {
+    /*
+     * A token says nothing of the APNs environment it is from, and someone's devices may be from
+     * either: a build run from Xcode, or the App Store's. Refused by one, it is offered to the other.
+     */
+    const elsewhere =
+      request.platform === 'ios' &&
+      apns !== undefined &&
+      error instanceof TestSendError &&
+      error.reason === 'BadDeviceToken';
+    if (!elsewhere) throw error;
+    const mode = sendEnv.ENVIRONMENT ?? 'development';
+    const other = apnsEnvironmentOf(apns, mode) === 'sandbox' ? 'production' : 'sandbox';
+    return send({
+      ...push,
+      apns: { ...apns, environment: { ...apns.environment, [mode]: other } },
+    });
   });
   return { platform: request.platform, ...sent };
+}
+
+/* ------------------------------ Whose devices ------------------------------ */
+
+const devicesOf = (stats: object | undefined): StatsSource['devices'] => {
+  const source: StatsSource = stats ?? {};
+  return typeof source.devices === 'function' ? source.devices.bind(source) : undefined;
+};
+
+/** A device as the page sees it. `ref` names it in a send; the token itself stays here. */
+export interface FoundDevice {
+  ref: string;
+  /** The token's last characters, to tell one from another. */
+  ending: string;
+  updatedAt: string | undefined;
+}
+
+export interface FoundOwner {
+  id: string;
+  name: string | undefined;
+  email: string | undefined;
+  devices: FoundDevice[];
+}
+
+/** One-way, so it can be named to the page and found again without keeping anything. */
+const refOf = (token: string) => createHash('sha256').update(token).digest('hex').slice(0, 24);
+
+async function ownersOf(stats: object | undefined, who: string): Promise<DeviceOwner[]> {
+  const devices = devicesOf(stats);
+  if (devices === undefined) {
+    throw new TestSendError(
+      412,
+      stats === undefined
+        ? 'no database to look people up in: start the studio with sendwend dev --database-url'
+        : 'the stats source defines no devices()'
+    );
+  }
+  return devices(who);
+}
+
+export function parseDevicesRequest(body: string): { who: string; platform: Platform } {
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    throw new TestSendError(400, 'the body must be JSON');
+  }
+  const { who, platform } = (value ?? {}) as Record<string, unknown>;
+  const wanted = PLATFORMS.find((name) => name === platform);
+  if (typeof who !== 'string' || who.trim() === '' || wanted === undefined) {
+    throw new TestSendError(400, 'expected an email or user id, and a platform');
+  }
+  return { who: who.trim(), platform: wanted };
+}
+
+export async function findDevices(
+  stats: object | undefined,
+  who: string,
+  platform: Platform
+): Promise<FoundOwner[]> {
+  const owners = await ownersOf(stats, who);
+  /* Field by field: whatever else the source answers, its tokens above all, goes no further. An
+     undefined one is left out of the JSON. */
+  return owners.map(({ id, name, email, devices }) => ({
+    id,
+    name,
+    email,
+    devices: devices
+      .filter((device) => device.platform === platform)
+      .map(({ token, updatedAt }) => ({ ref: refOf(token), ending: token.slice(-6), updatedAt })),
+  }));
+}
+
+/** The token the page chose by its `ref`, read again: it may have been replaced since. */
+async function tokenOf(stats: object | undefined, request: PushRequest): Promise<string> {
+  if ('token' in request.to) return request.to.token;
+  const { who, device } = request.to;
+  const found = (await ownersOf(stats, who))
+    .flatMap(({ devices }) => devices)
+    .find(({ token, platform }) => platform === request.platform && refOf(token) === device);
+  if (found === undefined) {
+    throw new TestSendError(409, 'that device is no longer registered to them: choose another');
+  }
+  return found.token;
 }
 
 /**

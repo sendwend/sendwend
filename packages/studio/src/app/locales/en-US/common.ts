@@ -457,6 +457,21 @@ export default {
       device: 'Device',
       platform: { web: 'This browser', ios: 'iOS', android: 'Android' },
       token: 'Device token',
+      who: 'Email or user ID',
+      find: 'Find',
+      finding: 'Looking for their devices…',
+      nobody: 'Nobody has this email or user ID',
+      noDevices: 'No {{platform}} device is registered to them',
+      registered: 'registered {{date}}',
+      realPerson: 'It is a real push, to that person’s own device.',
+      useToken: 'Use a device token instead',
+      usePerson: 'Find a device by email instead',
+      lookup: {
+        no_source:
+          'To find a device by email instead, start the studio with sendwend dev --database-url <url>.',
+        no_devices:
+          'To find a device by email instead, add devices() to the stats source (workflow.stats.ts).',
+      },
       webHint:
         'Sent through this browser’s push service, and shown as your computer shows notifications. The browser asks for permission the first time.',
       webOwnKey: 'Signed with the project’s VAPID key.',
@@ -465,8 +480,7 @@ export default {
       pushMissing: 'Not set up yet',
       pushMissingHint:
         'The push entry goes in workflow.config.ts, the secret in .env or .dev.vars beside it; no restart needed.',
-      iosHint:
-        'Sent through APNs, {{environment}} environment. A build run from Xcode has a sandbox token; ENVIRONMENT=production switches to TestFlight and App Store ones.',
+      iosHint: 'Sent through APNs, to the environment the token is from, sandbox or production.',
       androidHint: 'Sent through FCM, with the project’s service account.',
       pushed: {
         web: 'Test push sent to this browser',

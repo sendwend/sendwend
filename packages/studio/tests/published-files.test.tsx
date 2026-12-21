@@ -89,11 +89,12 @@ describe('the published tarball', () => {
       .filter((file) => /\.tsx?$/.test(file))
       .flatMap((file) =>
         Array.from(
-          readFileSync(file, 'utf8').matchAll(/studioPost<[^>]*>\(\s*'([^']+)'/g),
+          readFileSync(file, 'utf8').matchAll(/studioPost<.*?>\(\s*'([^']+)'/g),
           (match) => match[1]
         )
       );
     expect([...new Set(posted)].sort()).toEqual([
+      '/__studio/test-send/devices',
       '/__studio/test-send/discord',
       '/__studio/test-send/email',
       '/__studio/test-send/push',

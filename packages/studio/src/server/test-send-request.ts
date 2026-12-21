@@ -8,7 +8,9 @@ export class TestSendError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    readonly issues?: readonly { path: string; message: string }[]
+    readonly issues?: readonly { path: string; message: string }[],
+    /** The provider's own word for a refusal. */
+    readonly reason?: string
   ) {
     super(message);
   }

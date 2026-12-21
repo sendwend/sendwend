@@ -12,8 +12,10 @@ import { describe, expect, test } from 'vitest';
 import * as z from 'zod/mini';
 import {
   type SenderFactory,
+  findDevices,
   isWebhookUrl,
   loadVapidKeys,
+  parseDevicesRequest,
   parsePushRequest,
   parseWebhookRequest,
   pushStatus,
@@ -181,8 +183,13 @@ describe('push', () => {
   test('names what a phone still needs, and nothing for this browser', async () => {
     expect(await pushStatus(config, {}, vapid)).toEqual({
       web: { publicKey: 'studio-public', own: false },
-      ios: { missing: ['push.apns', 'APNS_PRIVATE_KEY_BASE64'], environment: 'sandbox' },
+      ios: { missing: ['push.apns', 'APNS_PRIVATE_KEY_BASE64'] },
       android: { missing: ['push.fcm', 'GOOGLE_APPLICATION_CREDENTIALS_BASE64'] },
+      lookup: 'no_source',
+    });
+    expect(await pushStatus(config, {}, vapid, {})).toMatchObject({ lookup: 'no_devices' });
+    expect(await pushStatus(config, {}, vapid, { devices: () => [] })).toMatchObject({
+      lookup: 'ready',
     });
     const set = configWith({ apns, web: { subject: 'mailto:a@acme.test' } });
     expect(
@@ -198,7 +205,7 @@ describe('push', () => {
       )
     ).toMatchObject({
       web: { publicKey: 'own-public', own: true },
-      ios: { missing: [], environment: 'production' },
+      ios: { missing: [] },
     });
   });
 
@@ -209,7 +216,7 @@ describe('push', () => {
       request: {
         key: 'nudge',
         platform: 'web',
-        token: '{"endpoint":"x"}',
+        to: { token: '{"endpoint":"x"}' },
         publicKey: 'studio-public',
       },
       env: {},
@@ -234,7 +241,7 @@ describe('push', () => {
     const { calls, senders } = capture(() =>
       Promise.resolve({ delivered: true, providerMessageId: 'id' })
     );
-    const request = { key: 'nudge', platform: 'ios', token: 'abc' } as const;
+    const request = { key: 'nudge', platform: 'ios', to: { token: 'abc' } } as const;
     const env = { APNS_PRIVATE_KEY_BASE64: 'k', APNS_RELAY_ORIGIN: 'http://localhost:8280' };
     expect(
       await sendTestPush({ config: configWith({ apns }), request, env, vapid, senders })
@@ -250,7 +257,7 @@ describe('push', () => {
     const request = {
       key: 'nudge',
       platform: 'web',
-      token: '{}',
+      to: { token: '{}' },
       publicKey: 'studio-public',
     } as const;
     const attempt = (answer: () => ReturnType<Sender['send']>) =>
@@ -271,7 +278,7 @@ describe('push', () => {
     await expect(
       sendTestPush({
         config,
-        request: { key: 'nudge', platform: 'web', token: '{}', publicKey: 'older' },
+        request: { key: 'nudge', platform: 'web', to: { token: '{}' }, publicKey: 'older' },
         env: {},
         vapid,
         senders,
@@ -280,11 +287,93 @@ describe('push', () => {
     expect(messages).toEqual([]);
   });
 
+  test("finds someone's devices on one platform, and names them without their tokens", async () => {
+    const asked: string[] = [];
+    const stats = {
+      devices: (who: string) => {
+        asked.push(who);
+        return [
+          {
+            id: 'ada',
+            name: 'Ada',
+            email: 'ada@acme.test',
+            devices: [
+              { token: 'secret-ios-new', platform: 'ios', updatedAt: '2026-12-20T00:00:00.000Z' },
+              { token: 'secret-android', platform: 'android' },
+              { token: 'secret-ios-old', platform: 'ios' },
+            ],
+          },
+        ];
+      },
+    };
+    const found = await findDevices(stats, 'ada@acme.test', 'ios');
+    expect(JSON.stringify(found)).not.toContain('secret');
+    expect(found[0]?.devices.map(({ ending }) => ending)).toEqual(['os-new', 'os-old']);
+
+    /* The page names the device it chose, and the server reads its token again. */
+    const { messages, senders } = capture();
+    const send = (device: string) =>
+      sendTestPush({
+        config: configWith({ apns }),
+        request: { key: 'nudge', platform: 'ios', to: { who: 'ada@acme.test', device } },
+        env: { APNS_PRIVATE_KEY_BASE64: 'k' },
+        vapid,
+        stats,
+        senders,
+      });
+    await send(found[0]?.devices[1]?.ref ?? '');
+    expect(messages[0]).toMatchObject({ recipient: 'secret-ios-old' });
+    await expect(send('gone')).rejects.toMatchObject({ status: 409 });
+    const android = (await findDevices(stats, 'ada@acme.test', 'android'))[0]?.devices[0]?.ref;
+    await expect(send(android ?? '')).rejects.toMatchObject({ status: 409 });
+    expect(new Set(asked)).toEqual(new Set(['ada@acme.test']));
+  });
+
+  test('says what to set where people cannot be looked up', async () => {
+    await expect(findDevices(undefined, 'ada', 'ios')).rejects.toMatchObject({
+      status: 412,
+      message: expect.stringContaining('--database-url') as string,
+    });
+    await expect(findDevices({}, 'ada', 'ios')).rejects.toThrow(/defines no devices/);
+    expect(() => parseDevicesRequest('{"who":" ","platform":"ios"}')).toThrow(/email or user id/);
+  });
+
+  test('offers an iOS token to the other APNs environment when one does not know it', async () => {
+    const tried: unknown[] = [];
+    const attempt = (known: 'sandbox' | 'production' | 'neither') => {
+      tried.length = 0;
+      const senders: SenderFactory = (sending) => ({
+        send: () => {
+          const environment = sending.push?.apns?.environment?.development ?? 'sandbox';
+          tried.push(environment);
+          return Promise.resolve(
+            environment === known
+              ? { delivered: true }
+              : { delivered: false, reason: 'BadDeviceToken' }
+          );
+        },
+      });
+      return sendTestPush({
+        config: configWith({ apns }),
+        request: { key: 'nudge', platform: 'ios', to: { token: 'abc' } },
+        env: { APNS_PRIVATE_KEY_BASE64: 'k' },
+        vapid,
+        senders,
+      });
+    };
+    await attempt('sandbox');
+    expect(tried).toEqual(['sandbox']);
+    await attempt('production');
+    expect(tried).toEqual(['sandbox', 'production']);
+    await expect(attempt('neither')).rejects.toThrow(/Neither APNs environment/);
+    expect(tried).toEqual(['sandbox', 'production']);
+  });
+
   test('takes one platform and one token', () => {
     expect(parsePushRequest('{"key":"nudge","platform":"ios","token":" abc "}')).toEqual({
       key: 'nudge',
       platform: 'ios',
-      token: 'abc',
+      to: { token: 'abc' },
     });
     expect(() => parsePushRequest('{"key":"nudge","platform":"web","token":"{}"}')).toThrow(
       /subscribed/

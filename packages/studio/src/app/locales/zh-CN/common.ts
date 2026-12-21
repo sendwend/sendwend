@@ -440,6 +440,19 @@ export default {
       device: '设备',
       platform: { web: '本机浏览器', ios: 'iOS', android: 'Android' },
       token: '设备 token',
+      who: '邮箱或用户 ID',
+      find: '查找',
+      finding: '正在查找设备…',
+      nobody: '没有人使用这个邮箱或用户 ID',
+      noDevices: '这个用户没有注册 {{platform}} 设备',
+      registered: '注册于 {{date}}',
+      realPerson: '这是一条真实推送，会发到这个用户自己的设备。',
+      useToken: '改用设备 token',
+      usePerson: '改为按邮箱查找设备',
+      lookup: {
+        no_source: '想按邮箱查找设备，请用 sendwend dev --database-url <url> 启动 Studio。',
+        no_devices: '想按邮箱查找设备，请在数据源（workflow.stats.ts）中添加 devices()。',
+      },
       webHint:
         '通过这个浏览器的推送服务发送，按你电脑的通知样式显示。第一次发送时浏览器会请求权限。',
       webOwnKey: '使用项目自己的 VAPID 密钥签名。',
@@ -447,8 +460,7 @@ export default {
       pushMissing: '还没有配置好',
       pushMissingHint:
         'push 配置写在 workflow.config.ts 中，密钥放在它旁边的 .env 或 .dev.vars；无需重启。',
-      iosHint:
-        '通过 APNs 的 {{environment}} 环境发送。从 Xcode 运行的版本使用 sandbox token；设置 ENVIRONMENT=production 可改用 TestFlight 和 App Store 的 token。',
+      iosHint: '通过 APNs 发送，自动使用 token 对应的环境（sandbox 或 production）。',
       androidHint: '使用项目的服务账号通过 FCM 发送。',
       pushed: {
         web: '测试推送已发到本机浏览器',

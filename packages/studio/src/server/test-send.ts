@@ -17,7 +17,9 @@ export { TestSendError } from './test-send-request';
 import {
   PUSH_WORKER,
   WEBHOOK_CHANNELS,
+  findDevices,
   isWebhookChannel,
+  parseDevicesRequest,
   parsePushRequest,
   parseWebhookRequest,
   pushStatus,
@@ -336,8 +338,10 @@ export function testSendPlugin(options: {
   cwd: string;
   configPath: string;
   rejection: (req: IncomingMessage) => string | undefined;
+  /** The studio's stats source, if it has one: who has which devices. */
+  stats: (dev: ViteDevServer) => Promise<object | undefined>;
 }): Plugin {
-  const { cwd, configPath, rejection } = options;
+  const { cwd, configPath, rejection, stats } = options;
   const envDirs = [cwd, dirname(configPath)];
   const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
     res.statusCode = status;
@@ -388,12 +392,18 @@ export function testSendPlugin(options: {
         request,
         env: readProjectEnv(envDirs),
         vapid: studioVapidKeys,
+        stats: await stats(dev),
       });
       dev.config.logger.info(
         `[sendwend] test push '${request.key}' sent to one ${request.platform} device`
       );
       return result;
     },
+  };
+  /* A POST, though it only reads: an email address does not belong in a URL. */
+  senders['/devices'] = async (dev, body) => {
+    const { who, platform } = parseDevicesRequest(body);
+    return findDevices(await stats(dev), who, platform);
   };
   for (const channel of WEBHOOK_CHANNELS) {
     senders[`/${channel}`] = async (dev, body) => {
@@ -450,7 +460,8 @@ export function testSendPlugin(options: {
               return status;
             }
             const config = await projectConfig(dev);
-            if (channel === 'push') return pushStatus(config, env, studioVapidKeys);
+            if (channel === 'push')
+              return pushStatus(config, env, studioVapidKeys, await stats(dev));
             if (isWebhookChannel(channel)) return webhookStatus(channel, config, key, env);
             throw new TestSendError(404, `no test send for '${channel}'`);
           });

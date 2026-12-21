@@ -304,6 +304,22 @@ export type TimelineItem =
   | { kind: 'device'; at: string; platform: string; token: string }
   | { kind: 'not_entered'; at: string; workflow: string; name: string; reason: string };
 
+/** Someone a test push can be sent to, with the devices registered to them, the latest first. */
+export interface DeviceOwner {
+  /** The app's user id. */
+  id: string;
+  name?: string;
+  email?: string;
+  devices: {
+    /** The provider's token (a browser's: its subscription as JSON). Stays on the dev server. */
+    token: string;
+    /** `ios`, `android` or `web`, as the app registered it. */
+    platform: string;
+    /** ISO timestamp of its last registration. */
+    updatedAt?: string;
+  }[];
+}
+
 /** A People query: a page, optionally narrowed by text, by segment and by email status. */
 export interface PeopleQuery extends ProfileQuery {
   /** Matches name, email or user id. */
@@ -484,6 +500,12 @@ export interface StatsSource {
   links?: (workflowName: string, query: StatsRange) => Promise<LinkStat[]> | LinkStat[];
   /** Per-send funnel, one row per message node. */
   messages?: (workflowName: string, query: StatsRange) => Promise<MessageStat[]> | MessageStat[];
+  /**
+   * Whoever has exactly this email or user id, with their push devices (a push template's test
+   * send). Only the dev server calls it: the page is given a device's last characters, not its
+   * token.
+   */
+  devices?: (emailOrId: string) => Promise<DeviceOwner[]> | DeviceOwner[];
 }
 
 /**
