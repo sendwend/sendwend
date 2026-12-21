@@ -388,7 +388,7 @@ export type TransactionalId<R, K extends TransactionalChannel> = [R] extends [un
   ? string
   : LiteralId<TransactionalOf<R, K>>;
 
-/** The props of the template `Id`, as the caller writes them (the schema's input). */
+/** The props of the template `Id`, as the caller writes them. */
 export type TransactionalProps<R, K extends TransactionalChannel, Id> = [R] extends [undefined]
   ? Record<string, unknown>
   : Extract<TransactionalOf<R, K>, { readonly id: Id }> extends {

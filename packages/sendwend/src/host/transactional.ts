@@ -149,12 +149,11 @@ export async function sendTransactional(
       `${channel} template '${template}' has a topic: only a transactional template (transactional: true) can be sent by API`
     );
   }
-  // A refusal throws TemplateValidationError, which the route answers with a 400 and its issues
-  const resolved = templates.validate({
-    channel,
-    template,
-    props: props as Record<string, ScalarIR | undefined>,
-  });
+  // A refusal throws TemplateValidationError, which the route answers with a 400 and its issues.
+  // The senders get the caller's props, not the parsed ones: the renderers parse them again, and
+  // a transform's output (a string turned into a Date) would not parse a second time
+  const input = props as Record<string, ScalarIR | undefined>;
+  templates.validate({ channel, template, props: input });
 
   const key = `${TRANSACTIONAL_WORKFLOW}:${channel}:${idempotencyKey ?? crypto.randomUUID()}`;
   const earlier = idempotencyKey === null ? [] : await messagesByKey(key);
@@ -182,7 +181,7 @@ export async function sendTransactional(
     nodeId: tag ?? template,
     channel,
     template,
-    props: resolved,
+    props: input,
     subject,
     topic: null,
     ...(policy.redelivery === 'resend' ? { redelivery: 'resend' as const } : {}),

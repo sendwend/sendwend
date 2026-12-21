@@ -332,7 +332,7 @@ describe('Idempotency-Key', () => {
 });
 
 describe('POST /messages/push', () => {
-  const request = { template: 'order_shipped', to: { userId: 'u1' }, props: { order: 'A1' } };
+  const request = { template: 'order_shipped', to: { userId: 'u1' }, props: { order: 'a1' } };
 
   test('one copy per device, and a replay goes to the same devices', async () => {
     const { call, sent, store } = host();
@@ -341,6 +341,8 @@ describe('POST /messages/push', () => {
     const first = await call('/messages/push', request, { 'Idempotency-Key': 'ship-A1' });
     expect(first.status).toBe(200);
     expect(first.body.messages).toHaveLength(2);
+    // The caller's props, which the renderer parses itself
+    expect(sent[0]?.props).toEqual({ order: 'a1' });
     expect(new Set(sent.map((message) => message.recipient))).toEqual(
       new Set(['tok-android', 'tok-ios'])
     );

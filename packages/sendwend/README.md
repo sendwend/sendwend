@@ -1364,7 +1364,7 @@ await journeys.messages.sendEmail('sign_in_code', {
 ```
 
 With `templates`, the first argument accepts only a transactional template's id and the
-props are that template's (their input type: a default may be left out). Each template id
+props are that template's (an optional prop may be left out). Each template id
 must be a literal, as `emailTemplate({ id: 'sign_in_code', ... })` gives it.
 
 - `to` is `{ userId }` or `{ visitorId }`; an email goes to the profile's `email`, or to

@@ -699,8 +699,8 @@ const invoice = txTemplates.emailTemplate({
   title: 'Invoice',
   props: z.strictObject({
     amount: z.number(),
-    currency: z.string().default('USD'),
-    paidAt: z.string().transform((s) => new Date(s)),
+    currency: z.string().optional(),
+    paidAt: z.string(),
   }),
   subject: 'Invoice',
   preview: { amount: 1, paidAt: '2026-12-21' },
@@ -748,7 +748,7 @@ void mailer.messages.sendEmail('sign_in_code', {
   idempotencyKey: 'k',
   tag: 'sign_up',
 });
-// a default may be left out; the input of a transform is what the caller writes
+// an optional prop may be left out
 void mailer.messages.sendEmail('invoice', {
   to: { userId: 'u1' },
   props: { amount: 1, paidAt: 'x' },
@@ -767,8 +767,8 @@ void mailer.messages.sendEmail('sign_in_code', { to: { userId: 'u1' }, props: { 
 void mailer.messages.sendEmail('invoice', { to: { userId: 'u1' }, props: { paidAt: 'x' } });
 void mailer.messages.sendEmail('invoice', {
   to: { userId: 'u1' },
-  // @ts-expect-error the transform's output is not what the caller writes
-  props: { amount: 1, paidAt: new Date() },
+  // @ts-expect-error a prop of the wrong type
+  props: { amount: '1', paidAt: 'x' },
 });
 void mailer.messages.sendEmail('sign_in_code', {
   // @ts-expect-error one recipient: a user or a visitor
