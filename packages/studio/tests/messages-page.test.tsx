@@ -166,10 +166,10 @@ describe('the Messages page', () => {
     expect(screen.getByText('ses-1')).toBeTruthy();
   });
 
-  test('a push opens on the lock screens the template page previews with', async () => {
+  test('a push opens on the lock screen it went to, as the template page draws it', async () => {
     renderStudio(`/messages/${PING.id}`);
     expect(await screen.findByRole('group', { name: 'iOS' })).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Android' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Android' })).toBeNull();
     expect(screen.getByText('Human opened')).toBeTruthy();
   });
 

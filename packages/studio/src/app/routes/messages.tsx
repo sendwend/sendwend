@@ -16,7 +16,7 @@ import {
   type PreviewScheme,
   PreviewStage,
 } from '../../components/preview-stage';
-import { PushPreview } from '../../components/push-preview';
+import { type PushPlatform, PushPreview } from '../../components/push-preview';
 import { Select } from '../../components/select';
 import {
   MESSAGE_LOG_STATUSES,
@@ -37,6 +37,12 @@ import { Route as rootRoute } from './__root';
 const PAGE_SIZE = 50;
 /** The selects' value for "every channel" / "every status". */
 const ALL = 'all';
+
+/** The lock screen a push copy went to; a web push has none of its own, so it shows both. */
+const PLATFORM_OF: Record<string, PushPlatform | undefined> = {
+  push_ios: 'ios',
+  push_android: 'android',
+};
 
 const STATUS_TONE: Record<MessageLogStatus, BadgeTone> = {
   clicked: 'violet',
@@ -465,7 +471,16 @@ function Messages() {
  * What the copy said, on the same stage the template page previews with: the email in its frame,
  * a push on both platforms' lock screens, with the stage's light/dark, device and zoom controls.
  */
-function ContentView({ content, appName }: { content: MessageContentView; appName: string }) {
+function ContentView({
+  content,
+  channel,
+  appName,
+}: {
+  content: MessageContentView;
+  /** Where the copy landed (`push_ios`, `push_android`…): a push shows that platform's lock screen. */
+  channel: string;
+  appName: string;
+}) {
   const { t } = useTranslation();
   const { resolved: studioScheme } = useTheme();
   /* The stage follows the studio theme until the toggle is clicked, like the template page. */
@@ -537,6 +552,7 @@ function ContentView({ content, appName }: { content: MessageContentView; appNam
             body={content.body}
             scheme={scheme}
             zoom={zoom}
+            {...(PLATFORM_OF[channel] === undefined ? {} : { platforms: [PLATFORM_OF[channel]] })}
           />
         )}
       </PreviewStage>
@@ -671,7 +687,11 @@ function MessagePage() {
                   </p>
                 </div>
               ) : (
-                <ContentView content={message.content} appName={config.title ?? 'App'} />
+                <ContentView
+                  content={message.content}
+                  channel={message.channel}
+                  appName={config.title ?? 'App'}
+                />
               )}
             </Card>
           </div>
