@@ -259,20 +259,19 @@ function Messages() {
               <>
                 <div className="hidden overflow-x-auto md:block">
                   <table className="w-full table-fixed text-sm">
-                    <colgroup>
-                      <col className="w-[34%]" />
-                      <col className="w-[22%]" />
-                      <col className="w-[18%]" />
-                      <col className="w-[12%]" />
-                      <col className="w-[14%]" />
-                    </colgroup>
                     <thead className="text-left text-xs text-secondary">
                       <tr className="border-b">
                         <th className="px-5 py-2 font-medium">{t('messages.columns.message')}</th>
-                        <th className="px-3 py-2 font-medium">{t('messages.columns.to')}</th>
-                        <th className="px-3 py-2 font-medium">{t('messages.columns.workflow')}</th>
-                        <th className="px-3 py-2 font-medium">{t('messages.columns.status')}</th>
-                        <th className="px-5 py-2 text-right font-medium">
+                        <th className="w-[28%] px-3 py-2 font-medium">
+                          {t('messages.columns.to')}
+                        </th>
+                        <th className="hidden w-[18%] px-3 py-2 font-medium xl:table-cell">
+                          {t('messages.columns.workflow')}
+                        </th>
+                        <th className="w-40 px-3 py-2 font-medium">
+                          {t('messages.columns.status')}
+                        </th>
+                        <th className="w-36 px-5 py-2 text-right font-medium">
                           {t('messages.columns.sent')}
                         </th>
                       </tr>
@@ -311,7 +310,7 @@ function Messages() {
                               </span>
                             </span>
                           </td>
-                          <td className="truncate px-3 py-2.5 text-secondary">
+                          <td className="hidden truncate px-3 py-2.5 text-secondary xl:table-cell">
                             {entry.workflowName}
                           </td>
                           <td className="px-3 py-2.5">
@@ -525,8 +524,8 @@ function MessagePage() {
             {t('common.loading')}
           </Card>
         ) : (
-          <div className="grid items-start gap-6 lg:grid-cols-3">
-            <Card className="lg:col-span-1">
+          <div className="grid items-start gap-6 lg:grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)]">
+            <Card>
               <CardHeader title={t('messages.delivery')} />
               <dl
                 className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2 px-4 py-3 text-sm sm:px-5"
@@ -537,12 +536,12 @@ function MessagePage() {
                   .map(([label, value]) => (
                     <div key={label} className="col-span-2 grid grid-cols-subgrid">
                       <dt className="whitespace-nowrap text-secondary">{label}</dt>
-                      <dd className="min-w-0 truncate">{value}</dd>
+                      <dd className="min-w-0 [overflow-wrap:anywhere]">{value}</dd>
                     </div>
                   ))}
               </dl>
             </Card>
-            <Card className="overflow-hidden lg:col-span-2">
+            <Card className="overflow-hidden">
               <CardHeader
                 title={t('messages.content')}
                 description={message.content === null ? undefined : t('messages.contentHint')}
