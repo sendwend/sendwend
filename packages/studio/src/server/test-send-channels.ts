@@ -2,14 +2,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { type JourneyConfig, type PushTemplate, isConfig, isPushTemplate } from 'sendwend';
+import {
+  type DiscordTemplate,
+  type JourneyConfig,
+  type PushTemplate,
+  type SlackTemplate,
+  isConfig,
+  isDiscordTemplate,
+  isPushTemplate,
+  isSlackTemplate,
+} from 'sendwend';
 import { channelsFromConfig, createProviderCache, http2Fetch } from 'sendwend/node';
 import { type VapidKeys, generateVapidKeys } from 'sendwend/webpush';
 import type { DeviceOwner, StatsSource } from '../config';
 import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
 
 /**
- * Test sends to a device, through the senders a deployed journey uses
+ * Test sends to Slack, Discord and a device, through the senders a deployed journey uses
  * (`channelsFromConfig`): the same rendering, the same request, the same reading of the answer.
  * Only who receives it is the studio's to say.
  */
@@ -131,6 +140,8 @@ function refusal(reason: string): string {
 }
 
 const HINTS: Record<string, string> = {
+  UnknownWebhook: 'The webhook was deleted, or its URL is not complete.',
+  no_service: 'The webhook was deleted or turned off.',
   BadDeviceToken: 'APNs does not know this token, in sandbox or in production.',
   DeviceTokenNotForTopic: 'The token is another app’s: check push.apns.topic.',
   Unregistered: 'The app was removed from the device, or the token is an old one.',
@@ -138,6 +149,137 @@ const HINTS: Record<string, string> = {
   SENDER_ID_MISMATCH: 'The token belongs to another Firebase project.',
   INVALID_ARGUMENT: 'FCM did not accept the token.',
 };
+
+/* ---------------------------- Slack and Discord ---------------------------- */
+
+export const WEBHOOK_CHANNELS = ['slack', 'discord'] as const;
+export type WebhookChannel = (typeof WEBHOOK_CHANNELS)[number];
+
+export const isWebhookChannel = (value: string): value is WebhookChannel =>
+  (WEBHOOK_CHANNELS as readonly string[]).includes(value);
+
+/** What the page may know: which variables name the template's webhook, never the URL. */
+export interface WebhookStatus {
+  /** The template's own webhook is set. */
+  ready: boolean;
+  variables: string[];
+}
+
+function webhookTemplate(
+  channel: WebhookChannel,
+  config: JourneyConfig,
+  key: string
+): SlackTemplate | DiscordTemplate {
+  return channel === 'slack'
+    ? templateOf(config.templates?.slack, isSlackTemplate, channel, key)
+    : templateOf(config.templates?.discord, isDiscordTemplate, channel, key);
+}
+
+/** The template's webhook in this environment, and the variables its `webhook(env)` read. */
+function readWebhook(template: SlackTemplate | DiscordTemplate, env: Env) {
+  const variables = new Set<string>();
+  const watched = new Proxy(env, {
+    get(target, name) {
+      if (typeof name === 'string') variables.add(name);
+      return Reflect.get(target, name) as unknown;
+    },
+  });
+  let url: unknown;
+  try {
+    url = template.webhook(watched);
+  } catch {
+    /* It read something this environment does not have: not set, as far as a send goes. */
+    url = undefined;
+  }
+  return {
+    url: typeof url === 'string' && url !== '' ? url : undefined,
+    variables: [...variables],
+  };
+}
+
+export function webhookStatus(
+  channel: WebhookChannel,
+  config: unknown,
+  key: string,
+  env: Env
+): WebhookStatus {
+  const { url, variables } = readWebhook(webhookTemplate(channel, projectConfig(config), key), env);
+  return { ready: url !== undefined, variables };
+}
+
+/**
+ * Whether a pasted URL is an incoming webhook of that service, and nothing else: the dev server
+ * makes the request, so it must not be told to make one anywhere the page likes.
+ */
+export function isWebhookUrl(channel: WebhookChannel, value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '') {
+    return false;
+  }
+  return channel === 'slack'
+    ? url.hostname === 'hooks.slack.com' &&
+        /^\/(?:services|workflows|triggers)\/./.test(url.pathname)
+    : /^(?:(?:ptb|canary)\.)?discord(?:app)?\.com$/.test(url.hostname) &&
+        /^\/api\/(?:v\d+\/)?webhooks\/\d+\/./.test(url.pathname);
+}
+
+export interface WebhookRequest {
+  key: string;
+  props?: Record<string, unknown>;
+  /** A webhook given for this send; the template's own without one. */
+  webhook?: string;
+}
+
+export function parseWebhookRequest(channel: WebhookChannel, body: string): WebhookRequest {
+  const { rest, ...common } = parseBody(body);
+  if (rest.webhook === undefined) return common;
+  if (!isWebhookUrl(channel, rest.webhook)) {
+    throw new TestSendError(
+      400,
+      channel === 'slack'
+        ? 'expected a Slack incoming webhook, https://hooks.slack.com/services/…'
+        : 'expected a Discord webhook, https://discord.com/api/webhooks/…'
+    );
+  }
+  return { ...common, webhook: rest.webhook };
+}
+
+export async function sendTestWebhook(options: {
+  channel: WebhookChannel;
+  config: unknown;
+  request: WebhookRequest;
+  env: Env;
+  senders?: SenderFactory;
+}): Promise<{ target: 'template' | 'given' }> {
+  const { channel, request, env } = options;
+  const config = projectConfig(options.config);
+  const template = webhookTemplate(channel, config, request.key);
+  const own = readWebhook(template, env);
+  const url = request.webhook ?? own.url;
+  if (url === undefined) {
+    throw new TestSendError(
+      412,
+      `the template's webhook is not set: ${own.variables.join(', ') || 'its webhook() returned nothing'}`
+    );
+  }
+  const only = { [template.id]: { ...template, webhook: () => url } };
+  const sender = (options.senders ?? projectSenders)(
+    { ...config, templates: { [channel]: only } },
+    env
+  );
+  await deliver(sender, {
+    channel,
+    template: template.id,
+    props: (request.props ?? { ...template.preview }) as OutboundMessage['props'],
+  });
+  return { target: request.webhook === undefined ? 'template' : 'given' };
+}
 
 /* ----------------------------------- Push ---------------------------------- */
 

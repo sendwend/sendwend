@@ -153,8 +153,8 @@ button.
 
 ## Test send
 
-An email or push template's page has **Send test** at the top right, the way
-react-email's preview does. The dev server renders the template with the props on the page,
+Every template's page has **Send test** at the top right, the way react-email's
+preview does. The dev server renders the template with the props on the page,
 exactly as a deployed journey would, and sends that one copy. The page never
 hands the server content or a sender: it names a registered template and who
 receives it. What a send needs comes from the environment beside the project,
@@ -190,6 +190,14 @@ allows a few sends a minute. `SENDWEND_TEST_RELAY=off` turns it off.
 
 A send uses the provider the popover named: if `.env` changed since, it is
 refused and the popover shows the new one.
+
+### Slack and Discord
+
+The message goes to the template's own `webhook(env)`; the popover names the
+variable it reads, never the URL. Without one, or to use another channel, paste
+an incoming webhook (`https://hooks.slack.com/…`,
+`https://discord.com/api/webhooks/…`): it is used for that send and not stored.
+It is a real message, so everyone in the channel sees it.
 
 ### Push
 
