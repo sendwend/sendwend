@@ -10,6 +10,8 @@ import {
   type NodeProps,
   Position,
   ReactFlow,
+  useReactFlow,
+  useViewportStore,
 } from '@xyflow/react';
 import {
   AlarmClock,
@@ -32,7 +34,7 @@ import {
   User,
   Zap,
 } from 'lucide-react';
-import { type CSSProperties, createContext, useContext, useMemo } from 'react';
+import { type CSSProperties, createContext, useContext, useEffect, useMemo } from 'react';
 import type { WorkflowIR } from 'sendwend';
 import type { NodeStats } from '../config';
 import { superellipse } from './corner-shape';
@@ -73,7 +75,30 @@ export interface WorkflowCanvasProps {
   selectedId?: string | undefined;
   /** Node clicked, or undefined when the click landed on empty canvas. */
   onSelectNode?: (id: string | undefined) => void;
+  /** A test run to draw over the graph: the path it took, lit, and the rest set back. */
+  run?: CanvasRun | undefined;
+  /** Bring a node into view, beside room for its details; `n` changes to ask again. */
+  focus?: { id: string; n: number } | undefined;
 }
+
+/** How a test run marks a node it reached. */
+export type RunMarkTone = 'done' | 'forced' | 'skipped' | 'failed';
+
+/** What a test run shows on the canvas (see test-run-panel.tsx). */
+export interface CanvasRun {
+  /** Canvas node ids in the order the run reached them, `__trigger` first, `__end` if it got there. */
+  path: readonly string[];
+  /** A pill per reached node: when the run got there, and whether it was forced or failed. */
+  marks: Readonly<Record<string, { label: string; tone: RunMarkTone }>>;
+  /**
+   * The arm a decision is about to take, while a run is walked and stopped on it: its connector
+   * lights ahead of the card it leads to. `label` names the arm as the connector does; a decision
+   * that does not fork names the card it goes on to as `target` instead.
+   */
+  next?: { source: string; label?: string; target?: string } | undefined;
+}
+
+const RunContext = createContext<CanvasRun | undefined>(undefined);
 
 /** The callback travels by context: react-flow node data should carry serializable data only. */
 /** Same reason: selection is view state, not node data, so it must not enter the layout. */
@@ -222,6 +247,38 @@ const subtitleStyle: CSSProperties = {
   textOverflow: 'ellipsis',
 };
 
+/** A test run's pill on the card's top-right corner: when it got there, and how. */
+const markStyle: CSSProperties = {
+  position: 'absolute',
+  top: -10,
+  right: 12,
+  height: 20,
+  padding: '0 8px',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 4,
+  borderRadius: 10,
+  fontFamily: "'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif",
+  fontSize: 11,
+  lineHeight: '16px',
+  fontWeight: 600,
+  fontVariantNumeric: 'tabular-nums',
+  pointerEvents: 'none',
+  whiteSpace: 'nowrap',
+};
+
+const MARK_TONE: Record<RunMarkTone, CSSProperties> = {
+  /* The path's own colour, so a run adds one colour, not two; the text reads on it in both themes. */
+  done: { background: 'var(--color-accent-text)', color: 'var(--color-card)' },
+  forced: { background: 'var(--color-amber-400, #fbbf24)', color: '#451a03' },
+  skipped: {
+    background: 'var(--color-card)',
+    color: 'var(--color-secondary, inherit)',
+    border: '1px dashed currentColor',
+  },
+  failed: { background: 'var(--color-red-500, #ef4444)', color: '#fff' },
+};
+
 const handleStyle: CSSProperties = { opacity: 0, width: 1, height: 1, minWidth: 0, minHeight: 0 };
 
 /** Open-template button: a borderless icon button in the card's top-right corner. */
@@ -234,20 +291,40 @@ function WorkflowNode({ id, data }: NodeProps<WfNode>) {
    * border takes the accent text color and a translucent halo sits outside it. A solid ring on top of the
    * existing border instead looked like two borders stacked.
    */
-  const selected =
-    useContext(SelectedContext) === id
-      ? {
-          borderColor: 'var(--color-accent-text)',
-          boxShadow: '0 0 0 3px var(--color-accent-badge)',
-        }
-      : undefined;
-
+  const run = useContext(RunContext);
+  const mark = run?.marks[id];
+  const onPath = run?.path.includes(id) === true;
+  /*
+   * A test run lights its path, thicker and marked with a pill; what it never reached is drawn
+   * just as without a run.
+   */
+  const runStyle: CSSProperties | undefined =
+    run === undefined
+      ? undefined
+      : mark?.tone === 'failed'
+        ? { borderColor: 'var(--color-red-500, #ef4444)', borderWidth: 2 }
+        : onPath
+          ? {
+              borderColor:
+                mark?.tone === 'forced'
+                  ? 'var(--color-amber-500, #f59e0b)'
+                  : 'var(--color-accent-text)',
+              borderWidth: 2,
+            }
+          : undefined;
+  const isSelected = useContext(SelectedContext) === id;
+  const selected = isSelected
+    ? {
+        borderColor: 'var(--color-accent-text)',
+        boxShadow: '0 0 0 3px var(--color-accent-badge)',
+      }
+    : undefined;
   const body =
     data.variant === 'icon' ? (
       // Small pill (exit): icon plus a short label, with reason in the tooltip
       <div style={iconWrapStyle}>
         <div
-          style={{ ...iconStyle, ...selected }}
+          style={{ ...iconStyle, ...runStyle, ...selected }}
           title={data.subtitle ? `${data.title} · ${data.subtitle}` : data.title}
         >
           <Icon size={16} color={CATEGORY_COLOR[data.category]} strokeWidth={2} aria-hidden />
@@ -255,7 +332,7 @@ function WorkflowNode({ id, data }: NodeProps<WfNode>) {
         </div>
       </div>
     ) : (
-      <div style={{ ...cardStyle, ...selected }}>
+      <div style={{ ...cardStyle, ...runStyle, ...selected }}>
         <div style={headerStyle}>
           <Icon size={16} color={CATEGORY_COLOR[data.category]} strokeWidth={2} aria-hidden />
           <span style={titleStyle}>{data.title}</span>
@@ -274,6 +351,11 @@ function WorkflowNode({ id, data }: NodeProps<WfNode>) {
     <>
       <Handle type="target" position={Position.Top} style={handleStyle} isConnectable={false} />
       {body}
+      {mark !== undefined && (
+        <span style={{ ...markStyle, ...MARK_TONE[mark.tone] }} data-testid="run-mark">
+          {mark.label}
+        </span>
+      )}
       <Handle type="source" position={Position.Bottom} style={handleStyle} isConnectable={false} />
     </>
   );
@@ -294,7 +376,9 @@ const edgeLabelStyle: CSSProperties = {
   padding: '0 12px',
   borderRadius: 16,
   background: 'var(--color-card)',
-  border: '1px solid var(--color-canvas-edge)',
+  borderWidth: 1,
+  borderStyle: 'solid',
+  borderColor: 'var(--color-canvas-edge)',
   fontFamily: "'Inter Variable', Inter, ui-sans-serif, system-ui, sans-serif",
   fontSize: 12,
   lineHeight: '16px',
@@ -337,7 +421,9 @@ const dotStyle: CSSProperties = {
   height: DOT_R * 2,
   borderRadius: '50%',
   background: 'var(--color-card)',
-  border: '1px solid var(--color-canvas-edge)',
+  borderWidth: 1,
+  borderStyle: 'solid',
+  borderColor: 'var(--color-canvas-edge)',
   pointerEvents: 'none',
 };
 /**
@@ -463,6 +549,10 @@ function WorkflowEdge({
         <div
           style={{
             ...dotStyle,
+            /* Lit with its line; above an unlit dot where two arms meet one card. */
+            ...(style?.strokeWidth === undefined
+              ? {}
+              : { borderColor: 'var(--color-accent-text)', borderWidth: 2, zIndex: 1 }),
             transform: `translate(-50%, -50%) translate(${targetX}px, ${targetY + HANDLE_INSET - DOT_R}px)`,
           }}
         />
@@ -470,6 +560,14 @@ function WorkflowEdge({
           <div
             style={{
               ...edgeLabelStyle,
+              /* On a test run's path, the arm's pill lights with its line. */
+              ...(style?.strokeWidth === undefined
+                ? {}
+                : {
+                    borderColor: 'var(--color-accent-text)',
+                    boxShadow: '0 0 0 1px var(--color-accent-text)',
+                    color: 'var(--color-primary)',
+                  }),
               transform: `translate(-50%, -50%) translate(${labelPos.x}px, ${labelPos.y}px)`,
             }}
           >
@@ -489,18 +587,69 @@ export function WorkflowCanvas({
   colorMode = 'light',
   selectedId,
   onSelectNode,
+  run,
+  focus,
 }: WorkflowCanvasProps) {
-  const { nodes, edges } = useMemo(() => layout(ir, stats), [ir, stats]);
+  const { nodes, edges: laidOut } = useMemo(() => layout(ir, stats), [ir, stats]);
+  /* An edge is on the run's path when its two ends were reached one after the other. */
+  const edges = useMemo(() => {
+    if (run === undefined) return laidOut;
+    const taken = new Set<string>();
+    for (let i = 1; i < run.path.length; i++) taken.add(`${run.path[i - 1]}>${run.path[i]}`);
+    const lit = laidOut.map((edge) => ({
+      ...edge,
+      style:
+        taken.has(`${edge.source}>${edge.target}`) ||
+        (run.next?.source === edge.source &&
+          (run.next.label === undefined
+            ? run.next.target === edge.target
+            : run.next.label === edge.label))
+          ? { stroke: 'var(--color-accent-text)', strokeWidth: 3 }
+          : { stroke: 'var(--color-canvas-edge)' },
+    }));
+    /* Lit connectors last, so an untaken line never draws over one. */
+    return [
+      ...lit.filter((edge) => edge.style.strokeWidth === undefined),
+      ...lit.filter((edge) => edge.style.strokeWidth !== undefined),
+    ];
+  }, [laidOut, run]);
   return (
     <SelectedContext value={selectedId}>
-      <CanvasSurface
-        nodes={nodes}
-        edges={edges}
-        colorMode={colorMode}
-        {...(onSelectNode !== undefined ? { onSelectNode } : {})}
-      />
+      <RunContext value={run}>
+        <CanvasSurface
+          nodes={nodes}
+          edges={edges}
+          colorMode={colorMode}
+          focus={focus}
+          {...(onSelectNode !== undefined ? { onSelectNode } : {})}
+        />
+      </RunContext>
     </SelectedContext>
   );
+}
+
+/**
+ * Pans to a node asked for from outside the canvas (a step of a test run) and shows it at full
+ * size at least, however long the flow: a zoomed-out overview stays a click on Fit View away.
+ */
+function FocusNode({ focus }: { focus: { id: string; n: number } | undefined }) {
+  const flow = useReactFlow();
+  const paneWidth = useViewportStore((state) => state.width);
+  useEffect(() => {
+    if (focus === undefined) return;
+    const node = flow.getNode(focus.id);
+    if (node === undefined) return;
+    const width = node.measured?.width ?? CARD_SIZE.w;
+    const height = node.measured?.height ?? CARD_SIZE.h;
+    const zoom = Math.min(Math.max(flow.getZoom(), 1), (paneWidth - 48) / width);
+    void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+      zoom,
+      duration: 300,
+    });
+    // Only a new ask pans: `n` changes with each one
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.id, focus?.n]);
+  return null;
 }
 
 function CanvasSurface({
@@ -508,11 +657,13 @@ function CanvasSurface({
   edges,
   colorMode,
   onSelectNode,
+  focus,
 }: {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
   colorMode: 'light' | 'dark';
   onSelectNode?: (id: string | undefined) => void;
+  focus?: { id: string; n: number } | undefined;
 }) {
   return (
     <div style={{ width: '100%', height: '100%' }}>
@@ -539,6 +690,7 @@ function CanvasSurface({
         {/* bgColor: in dark colorMode react-flow fills this layer #141414, over the canvas. */}
         <Background gap={16} color="var(--color-grid)" bgColor="var(--color-canvas)" />
         <Controls showInteractive={false} />
+        <FocusNode focus={focus} />
       </ReactFlow>
     </div>
   );

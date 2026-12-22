@@ -72,6 +72,8 @@ export interface CanvasEdge {
    * turns back to its target below the arms, with its label hanging in the column.
    */
   data?: { anchor: 'source' | 'target'; lane?: number };
+  /** The connector's stroke, set over the default one (a test run lights its path). */
+  style?: { stroke: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number };
 }
 
 /**
@@ -130,7 +132,7 @@ export function triggerLabel(t: WorkflowIR['trigger']): string {
   return 'webhook';
 }
 
-function conditionLabel(c: ConditionIR, fallback: string): string {
+export function conditionLabel(c: ConditionIR, fallback: string): string {
   if (c.type === 'segment') return c.segment;
   if (c.type === 'not') return `not ${conditionLabel(c.condition, fallback)}`;
   if (c.type === 'property' || c.type === 'trigger_payload') {
@@ -156,7 +158,7 @@ function conditionLabel(c: ConditionIR, fallback: string): string {
   return fallback;
 }
 
-function groupsOf(n: NodeIR): Group[] | null {
+export function groupsOf(n: NodeIR): Group[] | null {
   switch (n.type) {
     case 'branch': {
       const groups = n.cases.map((c, i) => ({

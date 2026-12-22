@@ -649,6 +649,9 @@ async function runNode(node: NodeIR, ir: WorkflowIR, ctx: JourneyContext): Promi
     }
 
     case 'cohort': {
+      const forced = ctx.cohortArm?.(node.id);
+      const forcedArm = node.arms.find((arm) => arm.name === forced);
+      if (forcedArm !== undefined) return runFlow(forcedArm.flow, ir, ctx);
       // Deterministic bucketing, so replay needs no checkpoint. An explicit
       // experiment key is global on purpose: two workflows naming the same
       // experiment bucket a user identically. The fallback is namespaced by the

@@ -14,6 +14,7 @@ import {
 import { type Plugin, type ViteDevServer, loadEnv } from 'vite';
 import { parseDevVars } from '../cloudflare-config';
 export { TestSendError } from './test-send-request';
+import { findTestPerson, parseTestRunRequest, runWorkflowTest } from './test-run';
 import {
   PUSH_WORKER,
   WEBHOOK_CHANNELS,
@@ -400,6 +401,29 @@ export function testSendPlugin(options: {
       return result;
     },
   };
+  /*
+   * A workflow's test run (server/test-run.ts): it sends nothing, so it needs no provider, but it
+   * reads a person and runs the project's code, so it takes the same own-origin JSON POST.
+   */
+  senders['/workflow'] = async (dev, body) => {
+    const request = parseTestRunRequest(body);
+    const result = await runWorkflowTest({
+      config: await projectConfig(dev),
+      request,
+      stats: await stats(dev),
+    });
+    dev.config.logger.info(
+      `[sendwend] test run of '${request.workflow}': ${result.ok ? result.outcome.status : 'failed'}`
+    );
+    return result;
+  };
+  /* Who a test run would start from, and with what: the Find step, before anything runs. */
+  senders['/workflow/person'] = async (dev, body) =>
+    findTestPerson({
+      config: await projectConfig(dev),
+      request: parseTestRunRequest(body),
+      stats: await stats(dev),
+    });
   /* A POST, though it only reads: an email address does not belong in a URL. */
   senders['/devices'] = async (dev, body) => {
     const { who, platform } = parseDevicesRequest(body);
