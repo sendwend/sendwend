@@ -206,6 +206,12 @@ function TestSendPopover<T>({
   const canSend = ready && !blocked && !mutation.isPending;
   const { error } = mutation;
   const inline = size === 'xs';
+  /* Opened in a row, the whole form is brought into view, its buttons too. */
+  const inlineForm = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (inline && open)
+      inlineForm.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [inline, open]);
 
   const sendButton = (
     <Button
@@ -275,6 +281,7 @@ function TestSendPopover<T>({
     }
     return (
       <form
+        ref={inlineForm}
         className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3"
         style={superellipse}
         aria-label={title}
