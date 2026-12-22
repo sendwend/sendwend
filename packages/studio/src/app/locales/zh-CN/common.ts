@@ -578,6 +578,8 @@ export default {
       checking: '正在检查邮件服务…',
       via: '在开发服务器上渲染，用本页的 props 通过 {{provider}} 发送。',
       relay: '通过 react.email 的免费中转发送',
+      relayShort: '通过 react.email 的免费中转发送，发件人是 preview@react.email，对方会保留一份。',
+      details: '详情',
       relaySender: '发件人是 preview@react.email，不会用这个模板自己的发件人、回复地址和退订头。',
       relayStored: '收件人、主题和 HTML 会发到 react.email 的服务器并被保存。',
       relayAccepted: '显示已发送只代表中转收下了请求，它不会转告送达失败。每分钟只能发几封。',

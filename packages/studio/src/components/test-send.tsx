@@ -458,19 +458,42 @@ function EmailTest({ templateKey, props, blocked = false, label, size }: TestPro
           <ProviderVariables />
         </Note>
       ) : provider === 'react-email' ? (
-        <Note title={t('emails.testSend.relay')}>
-          <ul className="mt-1 list-disc space-y-0.5 pl-4">
-            <li>{t('emails.testSend.relaySender')}</li>
-            <li>{t('emails.testSend.relayStored')}</li>
-            <li>{t('emails.testSend.relayAccepted')}</li>
-          </ul>
-          <p className="mt-1.5">{t('emails.testSend.relayOwn')}</p>
-          <ProviderVariables />
-          <p className="mt-1.5 text-muted">
-            <code className="font-mono text-[11px]">SENDWEND_TEST_RELAY=off</code>{' '}
-            {t('emails.testSend.relayOff')}
-          </p>
-        </Note>
+        size === 'xs' ? (
+          /* In a test run's row: one line that says who sends it and who keeps it; the rest folded. */
+          <Note>
+            <p>{t('emails.testSend.relayShort')}</p>
+            <details className="mt-1">
+              <summary className="cursor-pointer text-muted hover:text-secondary">
+                {t('emails.testSend.details')}
+              </summary>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                <li>{t('emails.testSend.relaySender')}</li>
+                <li>{t('emails.testSend.relayStored')}</li>
+                <li>{t('emails.testSend.relayAccepted')}</li>
+              </ul>
+              <p className="mt-1.5">{t('emails.testSend.relayOwn')}</p>
+              <ProviderVariables />
+              <p className="mt-1.5 text-muted">
+                <code className="font-mono text-[11px]">SENDWEND_TEST_RELAY=off</code>{' '}
+                {t('emails.testSend.relayOff')}
+              </p>
+            </details>
+          </Note>
+        ) : (
+          <Note title={t('emails.testSend.relay')}>
+            <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              <li>{t('emails.testSend.relaySender')}</li>
+              <li>{t('emails.testSend.relayStored')}</li>
+              <li>{t('emails.testSend.relayAccepted')}</li>
+            </ul>
+            <p className="mt-1.5">{t('emails.testSend.relayOwn')}</p>
+            <ProviderVariables />
+            <p className="mt-1.5 text-muted">
+              <code className="font-mono text-[11px]">SENDWEND_TEST_RELAY=off</code>{' '}
+              {t('emails.testSend.relayOff')}
+            </p>
+          </Note>
+        )
       ) : (
         <p className="text-xs text-muted">
           {t('emails.testSend.via', { provider: PROVIDER_NAME[provider] })}

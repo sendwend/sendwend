@@ -600,6 +600,8 @@ export default {
       checking: 'Checking the email provider…',
       via: 'Rendered on the dev server and sent through {{provider}}, with the props on this page.',
       relay: 'Sent through react.email’s free relay',
+      relayShort: 'Sent via react.email’s free relay, from preview@react.email; they keep a copy.',
+      details: 'Details',
       relaySender:
         'From preview@react.email: this template’s sender, reply-to and unsubscribe header are not used.',
       relayStored: 'The recipient, subject and HTML go to react.email’s servers, which keep them.',
