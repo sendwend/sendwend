@@ -18,19 +18,21 @@ import { RequestError, messageOf, readBody, sendJson } from './http';
 import { findTestPerson, parseTestRunRequest, runWorkflowTest } from './test-run';
 import {
   PUSH_WORKER,
-  WEBHOOK_CHANNELS,
   findDevices,
-  isWebhookChannel,
   parseDevicesRequest,
   parsePushRequest,
-  parseWebhookRequest,
   pushStatus,
   sendTestPush,
-  sendTestWebhook,
   studioVapidKeys,
-  webhookStatus,
-} from './test-send-channels';
+} from './test-send-push';
 import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
+import {
+  WEBHOOK_CHANNELS,
+  isWebhookChannel,
+  parseWebhookRequest,
+  sendTestWebhook,
+  webhookStatus,
+} from './test-send-webhook';
 
 /**
  * Test send: one email template, rendered on the dev server exactly as the Worker renders it

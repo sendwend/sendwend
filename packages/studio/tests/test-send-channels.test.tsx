@@ -10,19 +10,21 @@ import {
 } from 'sendwend';
 import { describe, expect, test } from 'vitest';
 import * as z from 'zod/mini';
+import type { SenderFactory } from '../src/server/test-send-deliver';
 import {
-  type SenderFactory,
   findDevices,
-  isWebhookUrl,
   loadVapidKeys,
   parseDevicesRequest,
   parsePushRequest,
-  parseWebhookRequest,
   pushStatus,
   sendTestPush,
+} from '../src/server/test-send-push';
+import {
+  isWebhookUrl,
+  parseWebhookRequest,
   sendTestWebhook,
   webhookStatus,
-} from '../src/server/test-send-channels';
+} from '../src/server/test-send-webhook';
 
 /* Test sends to Slack, Discord and a device: where they go, and what they refuse. */
 

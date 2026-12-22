@@ -74,7 +74,7 @@ export function PushTest({ templateKey, props, blocked = false, push, label, inl
   const devices = (people.data ?? []).flatMap((owner) =>
     owner.devices.map((device) => ({ ...device, owner }))
   );
-  const device = devices.find(({ ref }) => ref === chosen) ?? devices[0];
+  const device = devices.find(({ ref }) => ref === chosen) ?? devices.at(0);
   /* Devices found for someone else than the field names now are not theirs to send to. */
   const current = who.trim() === asked;
 
