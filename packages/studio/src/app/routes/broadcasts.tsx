@@ -327,8 +327,6 @@ function TimeZones({ zones, total }: { zones: Record<string, number>; total: num
     ([a, left], [b, right]) => right - left || a.localeCompare(b)
   );
   const shown = all ? rows : rows.slice(0, ZONES_SHOWN);
-  /* Bars are against the largest zone, so the first fills its track. */
-  const max = rows[0]?.[1] ?? 1;
   const offset = (zone: string) =>
     new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' })
       .formatToParts(new Date())
@@ -338,9 +336,9 @@ function TimeZones({ zones, total }: { zones: Record<string, number>; total: num
       <p className="text-xs font-medium text-secondary">
         {t('broadcasts.byTimeZone', { count: rows.length })}
       </p>
-      <ul className="mt-3 grid grid-cols-[minmax(0,14rem)_minmax(3rem,1fr)_auto_2.5rem] items-center gap-x-3 gap-y-2.5 text-sm">
+      <ul className="mt-3 grid grid-cols-[minmax(0,1fr)_auto_2.5rem] items-center gap-x-3 gap-y-2.5 text-sm">
         {shown.map(([zone, count]) => (
-          <li key={zone} className="col-span-4 grid grid-cols-subgrid items-center">
+          <li key={zone} className="col-span-3 grid grid-cols-subgrid items-center">
             <span className="flex min-w-0 items-baseline gap-1.5">
               <span className={cn('truncate', zone === '' && 'text-secondary')}>
                 {zone === '' ? t('broadcasts.noTimeZone') : zone.replaceAll('_', ' ')}
@@ -348,15 +346,6 @@ function TimeZones({ zones, total }: { zones: Record<string, number>; total: num
               {zone !== '' && (
                 <span className="shrink-0 text-xs text-secondary tabular-nums">{offset(zone)}</span>
               )}
-            </span>
-            <span className="h-2 overflow-hidden rounded-full bg-black/5 dark:bg-white/10">
-              <span
-                className={cn(
-                  'block h-full rounded-full',
-                  zone === '' ? 'bg-secondary/40' : 'bg-accent-stroke'
-                )}
-                style={{ width: `${Math.max(1.5, (count / max) * 100)}%` }}
-              />
             </span>
             <span className="text-right font-medium tabular-nums">
               {count.toLocaleString(i18n.language)}
