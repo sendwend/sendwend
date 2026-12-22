@@ -438,6 +438,7 @@ function RunSteps({
               overrides={testRun.overrides}
               current={!atEnd && index === current}
               selected={nodeId !== undefined && nodeId === selectedId}
+              revision={testRun.query.dataUpdatedAt}
               onLocate={onLocate}
               onForce={testRun.force}
             />
@@ -525,6 +526,7 @@ function Row({
   title,
   current = false,
   selected = false,
+  revision = 0,
   onLocate,
   children,
 }: {
@@ -533,13 +535,15 @@ function Row({
   title: ReactNode;
   current?: boolean;
   selected?: boolean;
+  /** Changes with each new run: the step in view is brought back into view after a rerun. */
+  revision?: number;
   onLocate?: (() => void) | undefined;
   children?: ReactNode;
 }) {
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
     if (current || selected) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [current, selected]);
+  }, [current, selected, revision]);
   const heading = cn(
     'font-medium wrap-anywhere',
     tone === 'skipped' ? 'text-secondary' : 'text-primary'
@@ -607,6 +611,7 @@ function TraceRow({
   overrides,
   current,
   selected,
+  revision,
   onLocate,
   onForce,
 }: {
@@ -617,13 +622,14 @@ function TraceRow({
   overrides: Overrides;
   current: boolean;
   selected: boolean;
+  revision: number;
   onLocate: (nodeId: string) => void;
   onForce: (nodeId: string, value: OverrideValue | undefined) => void;
 }) {
   const { t } = useTranslation();
   const at = offsetLabel(entry.at - startAt);
   const title = (nodeId: string) => titles.get(nodeId) ?? nodeId;
-  const marks = { current, selected };
+  const marks = { current, selected, revision };
   switch (entry.kind) {
     case 'entered':
       return <Row at={at} title={t('testRun.entered')} {...marks} />;

@@ -691,7 +691,7 @@ export default {
       exit_when: '满足退出条件',
     },
     case: '条件 {{n}}',
-    otherwise: '否则',
+    otherwise: 'else',
     pass: '通过',
     drop: '不通过',
     met: '等到了',
@@ -749,7 +749,7 @@ export default {
     notFound: '没找到 {{who}}：改用按合约生成的示例用户来走。',
     reason: {
       matched: '满足「{{case}}」',
-      none: '条件都不满足，走「否则」',
+      none: '条件都不满足，走「else」',
       kept: '满足条件，继续往下走',
       dropped: '不满足条件，在这里停下',
       forced: '已强制；按数据会走「{{to}}」',

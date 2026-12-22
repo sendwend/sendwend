@@ -722,7 +722,7 @@ export default {
       exit_when: 'Exit condition met',
     },
     case: 'Case {{n}}',
-    otherwise: 'Otherwise',
+    otherwise: 'else',
     pass: 'Passes',
     drop: 'Drops them',
     met: 'Condition met',
@@ -784,7 +784,7 @@ export default {
     notFound: 'No one found for {{who}}: a made-up person from the contract walks it instead.',
     reason: {
       matched: 'Matched “{{case}}”',
-      none: 'No case matched, so Otherwise',
+      none: 'No case matched, so else',
       kept: 'The condition holds, so they go on',
       dropped: 'The condition does not hold, so they stop here',
       forced: 'Forced; their data takes “{{to}}”',
