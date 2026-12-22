@@ -279,6 +279,9 @@ export function useTestRun(
     onSuccess: (start, who) => {
       if (who.includes('@')) localStorage.setItem(RECIPIENT_KEY, who);
       setFormError(undefined);
+      /* Someone else now: real sending is asked for again, never carried over to them. */
+      setPlaying(false);
+      setLive(false);
       update({
         ...saved,
         found: start,
@@ -412,6 +415,15 @@ export function useTestRun(
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [playing, shown, sending, atEnd, enabled]);
 
+  /* Where the run's email goes, as the send will take it: its own recipient, else who was found. */
+  const liveTo = useMemo(() => {
+    for (const entry of result?.trace ?? []) {
+      if (entry.kind === 'message' && entry.message.recipient !== undefined)
+        return entry.message.recipient;
+    }
+    return request?.who;
+  }, [result, request]);
+
   const play = () => {
     /* Without motion, and with nothing to send, the end is shown at once. */
     if (!live && prefersReducedMotion()) advance(steps.length);
@@ -500,5 +512,6 @@ export function useTestRun(
     },
     sends,
     sending,
+    liveTo,
   };
 }
