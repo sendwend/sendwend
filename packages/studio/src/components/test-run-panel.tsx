@@ -572,7 +572,8 @@ function Row({
         <div
           className={cn(
             'rounded-lg px-2 py-1.5',
-            current && 'bg-[var(--color-accent-badge)]',
+            /* Muted words stay legible on the lit step's tint in the dark theme. */
+            current && 'bg-[var(--color-accent-badge)] dark:[&_.text-muted]:text-secondary',
             selected && !current && 'bg-hover ring-1 ring-border'
           )}
         >
