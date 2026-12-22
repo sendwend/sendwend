@@ -179,8 +179,10 @@ function TestSendPopover<T>({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
+  const inline = size === 'xs';
   const { refs, floatingStyles, context } = useFloating({
-    open,
+    /* In a row there is nothing floating: a press in its form is not one outside a popover. */
+    open: open && !inline,
     onOpenChange: (next) => {
       setOpen(next);
       /* A send still on its way stays one: reset, the button would send a second copy. */
@@ -199,13 +201,12 @@ function TestSendPopover<T>({
     setReference: (this: void, node: ReferenceType | null) => void;
   } = refs;
   const { getReferenceProps, getFloatingProps } = useInteractions([
-    useClick(context),
-    useDismiss(context),
-    useRole(context, { role: 'dialog' }),
+    useClick(context, { enabled: !inline }),
+    useDismiss(context, { enabled: !inline }),
+    useRole(context, { role: 'dialog', enabled: !inline }),
   ]);
   const canSend = ready && !blocked && !mutation.isPending;
   const { error } = mutation;
-  const inline = size === 'xs';
   /* Opened in a row, the whole form is brought into view, its buttons too. */
   const inlineForm = useRef<HTMLFormElement>(null);
   useEffect(() => {
