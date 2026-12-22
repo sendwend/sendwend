@@ -1,5 +1,6 @@
 import { collectConditionRefs } from '../dsl/bundle';
 import type { BundleIR, ConditionIR, WorkflowIR } from '../ir';
+import { countBroadcastAudience } from '../store/audience';
 import type { BroadcastRevision, BroadcastRun, JourneyStore } from '../store/index';
 
 /**
@@ -10,9 +11,6 @@ import type { BroadcastRevision, BroadcastRun, JourneyStore } from '../store/ind
 
 /** How far the audience may have moved between the preview and the launch: a tenth of it. */
 const AUDIENCE_TOLERANCE = 0.1;
-
-/** Users counted per page of a preview. */
-const PREVIEW_PAGE = 5_000;
 
 /** How far ahead a launch may be scheduled. */
 const MAX_SCHEDULE_MS = 90 * 24 * 60 * 60 * 1000;
@@ -87,25 +85,6 @@ function revisionOf(bundle: BundleIR, workflow: BroadcastWorkflow): BroadcastRev
   return { hash: workflow.contentHash, segments };
 }
 
-/** Everyone the broadcast's filter may enter now, counted page by page as the sweep reads them. */
-async function countAudience(
-  store: JourneyStore,
-  filter: ConditionIR | undefined,
-  now: number
-): Promise<number> {
-  let count = 0;
-  let after: string | undefined;
-  for (;;) {
-    const page = await store.listDateCandidates({ filter, now, after, limit: PREVIEW_PAGE });
-    count += page.length;
-    if (page.length < PREVIEW_PAGE) return count;
-    const last = page.at(-1)?.subject;
-    // A store that ignores `after` would hand back the same page forever
-    if (last === undefined || last === after) return count;
-    after = last;
-  }
-}
-
 const notFound = (id: string) =>
   refuse(404, 'broadcast_not_found', `'${id}' is not a deployed broadcast`);
 
@@ -118,7 +97,7 @@ export async function previewBroadcast(
 ): Promise<BroadcastAnswer> {
   const workflow = broadcastOf(bundle, id);
   if (workflow === undefined) return notFound(id);
-  const audience = await countAudience(store, workflow.trigger.filter, now);
+  const audience = await countBroadcastAudience(store, workflow.trigger.filter, now);
   return { status: 200, body: { id, audience } };
 }
 
@@ -167,7 +146,7 @@ export async function launchBroadcast(
   }
   const workflow = broadcastOf(bundle, id);
   if (bundle === undefined || workflow === undefined) return notFound(id);
-  const audience = await countAudience(store, workflow.trigger.filter, now);
+  const audience = await countBroadcastAudience(store, workflow.trigger.filter, now);
   if (Math.abs(audience - confirm) > Math.ceil(confirm * AUDIENCE_TOLERANCE)) {
     return refuse(
       409,

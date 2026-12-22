@@ -895,6 +895,7 @@ export interface JourneyStore {
   unsubscribe(handle: string): Promise<void>;
 }
 
+export { countBroadcastAudience } from './audience';
 export { PostgresJourneyStore } from './postgres';
 export { PostgresReporting } from './postgres-reporting';
 export {

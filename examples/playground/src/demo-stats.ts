@@ -1,4 +1,5 @@
 import {
+  type BroadcastAudience,
   type BroadcastRunReport,
   type DeviceOwner,
   type Granularity,
@@ -885,6 +886,15 @@ export const demoStats: StatsSource = {
     };
   },
   reports: (): WorkflowReport[] => WORKFLOWS.map((builder) => reportFor(builder.toIR().id)),
+  /* A made-up count, a little different each time it is asked, as a live audience is. */
+  broadcastAudience: async (id): Promise<BroadcastAudience> => {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const base = id === 'new_year_sale' ? 34_200 : 10_150;
+    return {
+      audience: base + Math.floor(Math.random() * 40),
+      countedAt: new Date().toISOString(),
+    };
+  },
   /* Made-up launches: the monthly update ran three times; the sale ran once and is scheduled again. */
   broadcastRuns: (id): BroadcastRunReport[] => {
     const at = (days: number, hour = 9) => {

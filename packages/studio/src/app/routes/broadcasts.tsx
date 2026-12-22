@@ -1,10 +1,12 @@
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { Link, Outlet, createRoute, useLocation, useNavigate } from '@tanstack/react-router';
 import { clsx } from 'clsx';
+import { RotateCw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { NodeIR, WorkflowIR } from 'sendwend';
 import { Badge, type BadgeTone } from '../../components/badge';
+import { Button } from '../../components/button';
 import { Card, CardHeader } from '../../components/card';
 import { ConditionRules } from '../../components/condition';
 import { SearchInput } from '../../components/input/search-input';
@@ -238,6 +240,14 @@ function OverviewTab() {
   const { config } = broadcastDetailRoute.useRouteContext();
   const { t, i18n } = useTranslation();
   const ir = lookup(config.workflows, id);
+  const audienceQuery = useQuery({
+    queryKey: ['broadcast-audience', id],
+    queryFn: () => config.stats?.broadcastAudience?.(id),
+    enabled: config.stats?.broadcastAudience !== undefined,
+    // A count of the whole audience: asked for again, not on every focus
+    refetchOnWindowFocus: false,
+  });
+  const counted = audienceQuery.data ?? undefined;
   const runsQuery = useQuery({
     queryKey: ['broadcast-runs', id],
     queryFn: async () => (await config.stats?.broadcastRuns?.(id)) ?? [],
@@ -248,6 +258,8 @@ function OverviewTab() {
   const time = (iso: string) =>
     new Date(iso).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' });
   const steps = messageSteps(ir.flow);
+  /* The count the page shows is the one a launch confirms with. */
+  const confirm = counted === undefined ? '<N>' : String(counted.audience);
   const segmentName = (segment: string) =>
     displayName(config.segments.find((other) => other.id === segment)?.meta?.name, segment);
   const runs = runsQuery.data ?? [];
@@ -261,6 +273,48 @@ function OverviewTab() {
       <div className="flex min-w-0 flex-col gap-4">
         <Card>
           <CardHeader title={t('broadcasts.audience')} description={t('broadcasts.audienceHint')} />
+          {config.stats?.broadcastAudience === undefined ? (
+            <div className="px-4 pt-4 sm:px-5">
+              <SourceNotice
+                stats={config.stats}
+                functions={['broadcastAudience']}
+                title={t('broadcasts.noAudienceSource')}
+              />
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-end justify-between gap-3 border-b px-4 py-4 sm:px-5">
+              <div>
+                <p className="text-xs text-secondary">{t('broadcasts.wouldReach')}</p>
+                <p className="mt-0.5 text-2xl font-semibold tabular-nums">
+                  {counted === undefined
+                    ? audienceQuery.isError
+                      ? '—'
+                      : '…'
+                    : counted.audience.toLocaleString(i18n.language)}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {audienceQuery.isError
+                    ? t('broadcasts.audienceFailed')
+                    : counted === undefined
+                      ? t('broadcasts.counting')
+                      : t('broadcasts.countedAt', { at: time(counted.countedAt) })}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="gap-1.5"
+                disabled={audienceQuery.isFetching}
+                onClick={() => void audienceQuery.refetch()}
+              >
+                <RotateCw
+                  className={clsx('size-3.5', audienceQuery.isFetching && 'animate-spin')}
+                  aria-hidden
+                />
+                {t('broadcasts.recount')}
+              </Button>
+            </div>
+          )}
           <div className="px-4 py-4 text-sm sm:px-5">
             {audience === undefined ? (
               <p className="text-secondary">{t('broadcasts.everyone')}</p>
@@ -338,18 +392,17 @@ function OverviewTab() {
           <ol className="flex flex-col gap-3 px-4 py-4 text-sm sm:px-5">
             {(
               [
-                ['preview', `sendwend broadcast preview ${id}`],
-                ['launch', `sendwend broadcast launch ${id} --confirm <N>`],
+                ['launch', `sendwend broadcast launch ${id} --confirm ${confirm}`],
                 [
                   'schedule',
-                  `sendwend broadcast launch ${id} --confirm <N> --at 2026-12-31T09:00:00Z`,
+                  `sendwend broadcast launch ${id} --confirm ${confirm} --at 2026-12-31T09:00:00Z`,
                 ],
                 ['cancel', `sendwend broadcast cancel ${id}`],
               ] as const
             ).map(([step, command]) => (
               <li key={step}>
                 <p className="text-secondary">{t(`broadcasts.steps.${step}`)}</p>
-                <pre className="mt-1.5 overflow-x-auto rounded-lg border border-border bg-page px-3 py-2 font-mono text-xs text-primary">
+                <pre className="mt-1.5 rounded-lg border border-border bg-page px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap text-primary">
                   {command}
                 </pre>
               </li>

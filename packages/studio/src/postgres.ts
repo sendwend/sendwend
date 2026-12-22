@@ -1,7 +1,9 @@
 import postgres from 'postgres';
 import { type JourneyConfig, resolveRuntime } from 'sendwend';
-import { DEFAULT_SCHEMA } from 'sendwend/store';
+import { postgresJsClient } from 'sendwend/postgres-js';
+import { DEFAULT_SCHEMA, PostgresJourneyStore, countBroadcastAudience } from 'sendwend/store';
 import {
+  type BroadcastAudience,
   type BroadcastRunReport,
   type DeviceOwner,
   type EmailSubscriptionStatus,
@@ -814,6 +816,20 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
         return Object.assign(row, { date, eventsTotal });
       });
       return { totals: { ...read(null), eventsTotal }, days };
+    },
+
+    async broadcastAudience(id): Promise<BroadcastAudience> {
+      const builder = options.config.broadcasts?.find((each) => each.toIR().id === id);
+      if (builder === undefined) throw new Error(`no broadcast '${id}' in the config`);
+      const trigger = builder.toIR().trigger;
+      const filter = trigger.type === 'broadcast' ? trigger.filter : undefined;
+      // The engine's own count, so the page says what a launch confirms
+      const store = new PostgresJourneyStore(postgresJsClient(sql), { schema });
+      const now = Date.now();
+      return {
+        audience: await countBroadcastAudience(store, filter, now),
+        countedAt: new Date(now).toISOString(),
+      };
     },
 
     async broadcastRuns(id) {
