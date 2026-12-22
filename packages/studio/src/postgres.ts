@@ -1,7 +1,7 @@
 import postgres from 'postgres';
 import { type JourneyConfig, resolveRuntime } from 'sendwend';
 import { postgresJsClient } from 'sendwend/postgres-js';
-import { DEFAULT_SCHEMA, PostgresJourneyStore, countBroadcastAudience } from 'sendwend/store';
+import { DEFAULT_SCHEMA, PostgresJourneyStore, broadcastAudienceByTimeZone } from 'sendwend/store';
 import {
   type BroadcastAudience,
   type BroadcastRunReport,
@@ -826,10 +826,8 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
       // The engine's own count, so the page says what a launch confirms
       const store = new PostgresJourneyStore(postgresJsClient(sql), { schema });
       const now = Date.now();
-      return {
-        audience: await countBroadcastAudience(store, filter, now),
-        countedAt: new Date(now).toISOString(),
-      };
+      const { audience, timeZones } = await broadcastAudienceByTimeZone(store, filter, now);
+      return { audience, timeZones, countedAt: new Date(now).toISOString() };
     },
 
     async broadcastRuns(id) {

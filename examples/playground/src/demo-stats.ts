@@ -890,10 +890,27 @@ export const demoStats: StatsSource = {
   broadcastAudience: async (id): Promise<BroadcastAudience> => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     const base = id === 'new_year_sale' ? 34_200 : 10_150;
-    return {
-      audience: base + Math.floor(Math.random() * 40),
-      countedAt: new Date().toISOString(),
-    };
+    const audience = base + Math.floor(Math.random() * 40);
+    // Where a typical audience lives; the rest have no time zone set
+    const shares: [string, number][] = [
+      ['America/New_York', 0.27],
+      ['America/Los_Angeles', 0.14],
+      ['Europe/London', 0.12],
+      ['Europe/Berlin', 0.1],
+      ['America/Chicago', 0.08],
+      ['Asia/Singapore', 0.06],
+      ['Asia/Tokyo', 0.05],
+      ['Australia/Sydney', 0.04],
+      ['Europe/Paris', 0.03],
+      ['', 0.11],
+    ];
+    const timeZones = Object.fromEntries(
+      shares.map(([zone, share]) => [zone, Math.round(audience * share)])
+    );
+    // The rounding's remainder goes to those without one, so the zones add up to the audience
+    const counted = Object.values(timeZones).reduce((sum, count) => sum + count, 0);
+    timeZones[''] = (timeZones[''] ?? 0) + audience - counted;
+    return { audience, timeZones, countedAt: new Date().toISOString() };
   },
   /* Made-up launches: the monthly update ran three times; the sale ran once and is scheduled again. */
   broadcastRuns: (id): BroadcastRunReport[] => {

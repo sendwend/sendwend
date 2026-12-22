@@ -18,26 +18,27 @@ function host(answers: Record<string, { status: number; body: unknown }>) {
 const run = { at: '2026-12-02T09:00:00.000Z', status: 'scheduled', entered: 0 };
 
 describe('sendwend broadcast', () => {
-  test('preview prints the audience and the launch command to confirm it with', async () => {
-    const { fetchFn } = host({
+  test('launch without --confirm prints the audience now and launches nothing', async () => {
+    const { calls, fetchFn } = host({
       'POST /broadcasts/news/preview': { status: 200, body: { id: 'news', audience: 1200 } },
     });
     const result = await runBroadcast({
-      action: 'preview',
+      action: 'launch',
       id: 'news',
       origin: 'https://wf.test',
       fetch: fetchFn,
     });
     expect(result).toEqual({
-      failed: false,
+      failed: true,
       lines: [
-        'news would reach 1200 people now.',
+        'news would reach 1200 people now; nothing was launched.',
         'Launch it with: sendwend broadcast launch news --confirm 1200',
       ],
     });
+    expect(calls).toEqual(['POST /broadcasts/news/preview']);
   });
 
-  test('launch needs --confirm, and says why the host refused one', async () => {
+  test('launch needs a whole --confirm, and says why the host refused one', async () => {
     const { calls, fetchFn } = host({
       'POST /broadcasts/news/launch': {
         status: 409,
@@ -48,7 +49,7 @@ describe('sendwend broadcast', () => {
       },
     });
     const command = { action: 'launch', id: 'news', origin: 'https://wf.test', fetch: fetchFn };
-    expect((await runBroadcast(command)).failed).toBe(true);
+    expect((await runBroadcast({ ...command, confirm: 'many' })).failed).toBe(true);
     expect(calls).toEqual([]);
     expect(await runBroadcast({ ...command, confirm: '1200' })).toEqual({
       failed: true,
@@ -76,10 +77,10 @@ describe('sendwend broadcast', () => {
   });
 
   test('needs the host and an id', async () => {
-    expect((await runBroadcast({ action: 'preview', id: 'news', origin: undefined })).failed).toBe(
+    expect((await runBroadcast({ action: 'status', id: 'news', origin: undefined })).failed).toBe(
       true
     );
-    expect((await runBroadcast({ action: 'preview', id: undefined, origin: 'x' })).failed).toBe(
+    expect((await runBroadcast({ action: 'status', id: undefined, origin: 'x' })).failed).toBe(
       true
     );
   });

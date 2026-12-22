@@ -22,6 +22,8 @@ export type NodeStats = Record<string, number>;
 /** A broadcast's audience as the host's preview counts it. */
 export interface BroadcastAudience {
   audience: number;
+  /** How many of it are in each `time_zone` (`''`: none set, or not a time zone). */
+  timeZones?: Record<string, number>;
   /** When it was counted, ISO 8601. */
   countedAt: string;
 }

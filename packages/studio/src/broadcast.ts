@@ -1,9 +1,10 @@
 import { type BroadcastRunStatus, JourneyClient } from 'sendwend/client';
 
 /**
- * `sendwend broadcast <preview|launch|status|cancel> <id>`: a broadcast (`broadcast()`)
- * driven from the terminal, through the host's `/broadcasts` routes. A launch needs
- * `--confirm <n>`, the audience the preview printed, so nobody launches one blind.
+ * `sendwend broadcast <launch|status|cancel> <id>`: a broadcast (`broadcast()`) driven from the
+ * terminal, through the host's `/broadcasts` routes. A launch needs `--confirm <n>`, the audience
+ * its Studio page shows, so nobody launches one blind; without it the command prints the count
+ * now and launches nothing.
  */
 
 export interface BroadcastCommand {
@@ -19,7 +20,6 @@ export interface BroadcastCommand {
 }
 
 export const BROADCAST_USAGE = [
-  'sendwend broadcast preview <id>',
   'sendwend broadcast launch <id> --confirm <audience> [--at <ISO time>]',
   'sendwend broadcast status <id>',
   'sendwend broadcast cancel <id>',
@@ -50,23 +50,20 @@ export async function runBroadcast(
   const refused = (error: { code: string; message: string }) =>
     fail(`${id}: ${error.message} (${error.code})`);
 
-  if (action === 'preview') {
-    const { data, error } = await client.broadcasts.preview(id);
-    if (error !== undefined) return refused(error);
-    return {
-      lines: [
-        `${id} would reach ${data.audience} people now.`,
-        `Launch it with: sendwend broadcast launch ${id} --confirm ${data.audience}`,
-      ],
-      failed: false,
-    };
-  }
   if (action === 'launch') {
-    const confirm = command.confirm === undefined ? Number.NaN : Number(command.confirm);
-    if (!Number.isInteger(confirm) || confirm < 0) {
+    if (command.confirm === undefined) {
+      // Nothing is sent without the count confirmed: say what it is now
+      const { data, error } = await client.broadcasts.preview(id);
+      if (error !== undefined) return refused(error);
+      const at = command.at === undefined ? '' : ` --at ${command.at}`;
       return fail(
-        `launch needs --confirm <audience>: run \`sendwend broadcast preview ${id}\` first`
+        `${id} would reach ${data.audience} people now; nothing was launched.`,
+        `Launch it with: sendwend broadcast launch ${id} --confirm ${data.audience}${at}`
       );
+    }
+    const confirm = Number(command.confirm);
+    if (!Number.isInteger(confirm) || confirm < 0) {
+      return fail('--confirm must be the audience to launch to (a whole number)');
     }
     const { data, error } = await client.broadcasts.launch(id, {
       confirm,

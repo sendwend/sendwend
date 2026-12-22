@@ -443,7 +443,7 @@ export class PostgresJourneyStore implements JourneyStore {
            LIMIT ${boundWindow}::int
          ),
          matched AS (
-           SELECT u.subject_id
+           SELECT u.subject_id, p.props->>'time_zone' AS time_zone
            FROM u
            CROSS JOIN (SELECT to_timestamp(${clock}::double precision / 1000) AS now) c
            LEFT JOIN ${this.t.profile} p ON p.subject_id = u.subject_id
@@ -455,7 +455,7 @@ export class PostgresJourneyStore implements JourneyStore {
            (SELECT count(*)::int FROM u) AS scanned,
            (SELECT subject_id FROM u ORDER BY subject_id DESC LIMIT 1) AS last_scanned,
            coalesce(
-             (SELECT json_agg(json_build_object('subject', subject_id) ORDER BY subject_id) FROM matched),
+             (SELECT json_agg(json_strip_nulls(json_build_object('subject', subject_id, 'timeZone', time_zone)) ORDER BY subject_id) FROM matched),
              '[]'::json
            ) AS rows`,
         params

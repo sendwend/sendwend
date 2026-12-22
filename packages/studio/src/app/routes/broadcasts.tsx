@@ -13,6 +13,7 @@ import { SearchInput } from '../../components/input/search-input';
 import { Tabs } from '../../components/tabs';
 import { WorkflowList, WorkflowStateBadge, workflowState } from '../../components/workflow-list';
 import type { BroadcastRunReport } from '../../config';
+import { cn } from '../../utils/cn';
 import { displayName } from '../../utils/label';
 import { lookup } from '../../utils/lookup';
 import { LoadError, Missing, NoMatches, SourceNotice } from '../empty';
@@ -235,6 +236,63 @@ function messageSteps(nodes: readonly NodeIR[]): Extract<NodeIR, { type: 'messag
   });
 }
 
+/** Rows shown before "show all". */
+const ZONES_SHOWN = 6;
+
+/** The audience per time zone, most first; the people with none set on a line of their own. */
+function TimeZones({ zones, total }: { zones: Record<string, number>; total: number }) {
+  const { t, i18n } = useTranslation();
+  const [all, setAll] = useState(false);
+  const rows = Object.entries(zones).sort(
+    ([a, left], [b, right]) => right - left || a.localeCompare(b)
+  );
+  const shown = all ? rows : rows.slice(0, ZONES_SHOWN);
+  const offset = (zone: string) =>
+    new Intl.DateTimeFormat('en-US', { timeZone: zone, timeZoneName: 'shortOffset' })
+      .formatToParts(new Date())
+      .find((part) => part.type === 'timeZoneName')?.value ?? '';
+  return (
+    <div className="border-b px-4 py-3 sm:px-5">
+      <p className="text-xs text-secondary">{t('broadcasts.byTimeZone', { count: rows.length })}</p>
+      <ul className="mt-2 flex flex-col gap-1.5">
+        {shown.map(([zone, count]) => (
+          <li key={zone} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 text-sm">
+            <div className="min-w-0">
+              <div className="flex items-baseline gap-2">
+                <span className={cn('truncate', zone === '' && 'text-secondary italic')}>
+                  {zone === '' ? t('broadcasts.noTimeZone') : zone}
+                </span>
+                {zone !== '' && <span className="text-xs text-muted">{offset(zone)}</span>}
+              </div>
+              <div className="mt-1 h-1 rounded-full bg-page">
+                <div
+                  className="h-1 rounded-full bg-accent-badge"
+                  style={{ width: `${Math.max(1, (count / total) * 100)}%` }}
+                />
+              </div>
+            </div>
+            <span className="tabular-nums">
+              {count.toLocaleString(i18n.language)}
+              <span className="ml-1.5 text-xs text-muted">
+                {Math.round((count / total) * 100)}%
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {rows.length > ZONES_SHOWN && (
+        <button
+          type="button"
+          onClick={() => setAll(!all)}
+          className="mt-2 text-xs font-medium text-accent-text hover:underline"
+        >
+          {all ? t('broadcasts.fewerZones') : t('broadcasts.allZones', { count: rows.length })}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function OverviewTab() {
   const { id } = broadcastDetailRoute.useParams();
   const { config } = broadcastDetailRoute.useRouteContext();
@@ -314,6 +372,9 @@ function OverviewTab() {
                 {t('broadcasts.recount')}
               </Button>
             </div>
+          )}
+          {counted?.timeZones !== undefined && counted.audience > 0 && (
+            <TimeZones zones={counted.timeZones} total={counted.audience} />
           )}
           <div className="px-4 py-4 text-sm sm:px-5">
             {audience === undefined ? (

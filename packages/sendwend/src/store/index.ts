@@ -532,6 +532,8 @@ export interface DueDateTrigger {
 /** A user a date trigger's fan-out starts: known, not a visitor, and the filter holds. */
 export interface DateCandidate {
   subject: string;
+  /** Their `time_zone` profile property, as it is (a time window's `tz: 'user'` reads the same). */
+  timeZone?: string | undefined;
 }
 
 /**
@@ -895,7 +897,11 @@ export interface JourneyStore {
   unsubscribe(handle: string): Promise<void>;
 }
 
-export { countBroadcastAudience } from './audience';
+export {
+  type AudienceByTimeZone,
+  broadcastAudienceByTimeZone,
+  countBroadcastAudience,
+} from './audience';
 export { PostgresJourneyStore } from './postgres';
 export { PostgresReporting } from './postgres-reporting';
 export {

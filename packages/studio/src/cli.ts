@@ -10,7 +10,7 @@ import { startStudio } from './server';
  *   sendwend plan --database-url $DATABASE_URL
  *   sendwend check-env [--env ./src/env.ts] [--cf-config ./cloudflare.config.ts] [--local]
  *   sendwend vapid-keys
- *   sendwend broadcast <preview|launch|status|cancel> <id> [--confirm <n>] [--at <time>]
+ *   sendwend broadcast <launch|status|cancel> <id> [--confirm <n>] [--at <time>]
  */
 
 interface Args {
@@ -74,7 +74,7 @@ const HELP = `
     $ sendwend plan --database-url <url> [--config <path>]
     $ sendwend check-env [--config <path>] [--env <schema>] [--cf-config <path>] [--local]
     $ sendwend vapid-keys
-    $ sendwend broadcast <preview|launch|status|cancel> <id> [--confirm <n>] [--at <time>]
+    $ sendwend broadcast <launch|status|cancel> <id> [--confirm <n>] [--at <time>]
 
   Commands
     dev                  Start the studio: workflows, templates and reports in the browser
@@ -103,7 +103,7 @@ const HELP = `
         --mode <mode>      check-env: target mode (default production, or development with --local)
         --local            check-env: validate against .dev.vars + process.env
         --origin <url>     broadcast: the host (default $WORKFLOW_ORIGIN)
-        --confirm <n>      broadcast launch: the audience the preview gave
+        --confirm <n>      broadcast launch: the audience its Studio page shows
         --at <time>        broadcast launch: when to start (ISO 8601; default now)
     -h, --help             Show this message
 `;
