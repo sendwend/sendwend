@@ -3,34 +3,23 @@ import { Link, createRoute, useNavigate } from '@tanstack/react-router';
 import { Lock } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge, type BadgeTone } from '../../components/badge';
 import { Button } from '../../components/button';
 import { Card, CardHeader } from '../../components/card';
-import { CHANNEL_ICON, TEMPLATE_ICON } from '../../components/channel-icon';
-import { EmailFrame } from '../../components/email-frame';
 import { SearchInput } from '../../components/input/search-input';
+import { ContentView } from '../../components/message-log/content-view';
+import { groupByDay } from '../../components/message-log/group-by-day';
+import { MessageTable } from '../../components/message-log/message-table';
+import { StatusBadge } from '../../components/message-log/row';
 import { useNextPage } from '../../components/people-list';
-import { useAgo } from '../../components/person-item';
-import {
-  type PreviewDevice,
-  type PreviewScheme,
-  PreviewStage,
-} from '../../components/preview-stage';
-import { type PushPlatform, PushPreview } from '../../components/push-preview';
 import { Select } from '../../components/select';
 import {
   MESSAGE_LOG_STATUSES,
-  type MessageContentView,
   type MessageDetail,
   type MessageLogChannel,
-  type MessageLogEntry,
   type MessageLogStatus,
-  type MetricChannel,
   searchWords,
 } from '../../config';
-import { emailDocument } from '../../utils/email-document';
 import { LoadError, LoadFailure, Missing, MissingSource, NoMatches } from '../empty';
-import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
 import { useDebounced } from '../use-debounced';
 import { Route as rootRoute } from './__root';
@@ -51,151 +40,6 @@ const drop = (search: MessagesSearch): MessagesSearch =>
     Object.entries(search).filter(([, value]) => value !== undefined)
   ) as MessagesSearch;
 
-/** The lock screen a push copy went to; a web push has none of its own, so it shows both. */
-const PLATFORM_OF: Record<string, PushPlatform | undefined> = {
-  push_ios: 'ios',
-  push_android: 'android',
-};
-
-/* One accent for everything that reached the person; gray where it did not, red where it failed. */
-const STATUS_TONE: Record<MessageLogStatus, BadgeTone> = {
-  clicked: 'accentSoft',
-  human_opened: 'accentSoft',
-  machine_opened: 'accentSoft',
-  delivered: 'accentSoft',
-  sent: 'gray',
-  undelivered: 'red',
-  skipped: 'gray',
-};
-
-/** The glyph of where a copy landed; `push` (a skip with no device) as a push. */
-function ChannelGlyph({ channel }: { channel: string }) {
-  const Icon =
-    (CHANNEL_ICON as Record<string, (typeof CHANNEL_ICON)[MetricChannel] | undefined>)[channel] ??
-    (channel.startsWith('push') ? TEMPLATE_ICON.push : TEMPLATE_ICON.email);
-  return <Icon className="size-4 shrink-0 text-secondary" aria-hidden />;
-}
-
-/** Where a copy got to, with when each step happened on hover. */
-function StatusBadge({ entry }: { entry: MessageLogEntry }) {
-  const { t, i18n } = useTranslation();
-  const when = (at: string | null) =>
-    at === null ? null : new Date(at).toLocaleString(i18n.language);
-  const steps = [
-    [t('messages.fields.sent'), when(entry.at)],
-    [t('messages.fields.opened'), when(entry.openedAt)],
-    [t('messages.fields.clicked'), when(entry.clickedAt)],
-  ].filter((step): step is [string, string] => step[1] !== null);
-  return (
-    <span title={steps.map(([label, at]) => `${label}: ${at}`).join('\n')}>
-      <Badge tone={STATUS_TONE[entry.status]}>{t(`messages.status.${entry.status}`)}</Badge>
-    </span>
-  );
-}
-
-/** Text with the searched words marked where they appear, case ignored. */
-function Highlight({ text, words }: { text: string; words: readonly string[] }) {
-  if (words.length === 0) return text;
-  const pattern = new RegExp(
-    `(${words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)).join('|')})`,
-    'gi'
-  );
-  return text.split(pattern).map((part, index) =>
-    index % 2 === 1 ? (
-      <mark key={index} className="rounded-sm bg-accent-soft text-inherit">
-        {part}
-      </mark>
-    ) : (
-      part
-    )
-  );
-}
-
-/**
- * What a row says the copy was about: its subject or title; without one, the template it came
- * from, behind a lock that says the content is not kept (or that nothing was sent).
- */
-function Title({ entry, words = [] }: { entry: MessageLogEntry; words?: readonly string[] }) {
-  const { t } = useTranslation();
-  if (entry.title !== null)
-    return (
-      <span className="truncate font-medium">
-        <Highlight text={entry.title} words={words} />
-      </span>
-    );
-  const why = entry.status === 'skipped' ? t('messages.notSent') : t('messages.noContent');
-  return (
-    <span className="flex min-w-0 items-center gap-1.5 text-secondary" title={why}>
-      <Lock className="size-4 shrink-0" aria-label={why} />
-      <span className="truncate">
-        <Highlight text={entry.template} words={words} />
-      </span>
-    </span>
-  );
-}
-
-/** Who it went to, on one line: the person's name, then the address or device it reached. */
-function Recipient({ entry, words = [] }: { entry: MessageLogEntry; words?: readonly string[] }) {
-  const name = entry.personName ?? entry.person;
-  const address = entry.recipient;
-  return (
-    <span
-      className="flex min-w-0 items-baseline gap-1.5"
-      title={[name, address].filter(Boolean).join(' · ')}
-    >
-      <span className="max-w-full shrink-0 truncate">
-        <Highlight text={name} words={words} />
-      </span>
-      {address !== null && address !== name && (
-        <span className="truncate text-xs text-secondary">
-          <Highlight text={address} words={words} />
-        </span>
-      )}
-    </span>
-  );
-}
-
-interface Day {
-  key: string;
-  label: string;
-  entries: MessageLogEntry[];
-}
-
-/** Rows grouped by the local day they were sent, newest first, each under its day's name. */
-function groupByDay(
-  rows: readonly MessageLogEntry[],
-  names: { today: string; yesterday: string },
-  language: string
-): Day[] {
-  const dayOf = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
-  const now = new Date();
-  const today = dayOf(now);
-  const yesterday = dayOf(new Date(now.getTime() - 86_400_000));
-  const days: Day[] = [];
-  for (const entry of rows) {
-    const at = new Date(entry.at);
-    const key = dayOf(at);
-    let day = days.at(-1);
-    if (day?.key !== key) {
-      const label =
-        key === today
-          ? names.today
-          : key === yesterday
-            ? names.yesterday
-            : at.toLocaleDateString(language, {
-                weekday: 'short',
-                month: 'short',
-                day: 'numeric',
-                ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
-              });
-      day = { key, label, entries: [] };
-      days.push(day);
-    }
-    day.entries.push(entry);
-  }
-  return days;
-}
-
 /**
  * Every copy the engine sent to a person, newest first: what it was about, who it went to, how it
  * ended. Search matches every word against the person, the address, the subject or push text, the
@@ -205,7 +49,6 @@ function groupByDay(
 function Messages() {
   const { config } = messagesRoute.useRouteContext();
   const { t, i18n } = useTranslation();
-  const ago = useAgo();
   const navigate = useNavigate();
   const params = messagesRoute.useSearch();
   useEffect(() => {
@@ -308,8 +151,6 @@ function Messages() {
       ),
     [rows, t, i18n.language]
   );
-  const clock = (at: string) =>
-    new Date(at).toLocaleTimeString(i18n.language, { hour: 'numeric', minute: '2-digit' });
   const narrowed = query.trim() !== '' || channel !== ALL || status !== ALL;
   const settled = data !== undefined && !logQuery.isPlaceholderData && search === query.trim();
   const none = settled && total === 0 && !logQuery.isError;
@@ -409,115 +250,7 @@ function Messages() {
                 {t('common.loading')}
               </div>
             ) : (
-              <>
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full table-fixed text-sm">
-                    <thead className="text-left text-xs text-secondary">
-                      <tr className="border-b">
-                        <th className="w-28 py-2 pr-3 pl-5 font-medium">
-                          {t('messages.columns.sent')}
-                        </th>
-                        <th className="px-3 py-2 font-medium">{t('messages.columns.message')}</th>
-                        <th className="w-[26%] px-3 py-2 font-medium">
-                          {t('messages.columns.to')}
-                        </th>
-                        <th className="hidden w-48 px-3 py-2 font-medium 2xl:table-cell">
-                          {t('messages.columns.workflow')}
-                        </th>
-                        <th className="w-36 py-2 pr-5 pl-3 text-right font-medium">
-                          {t('messages.columns.status')}
-                        </th>
-                      </tr>
-                    </thead>
-                    {days.map((day) => (
-                      <tbody key={day.key}>
-                        <tr className="border-b bg-page">
-                          <th
-                            colSpan={4}
-                            scope="rowgroup"
-                            className="px-5 py-1.5 text-left text-xs font-medium text-secondary"
-                          >
-                            {day.label}
-                          </th>
-                          {/* The workflow column, where it shows: a span past it would add a column. */}
-                          <td aria-hidden className="hidden 2xl:table-cell" />
-                        </tr>
-                        {day.entries.map((entry) => (
-                          <tr
-                            key={entry.id}
-                            className="cursor-pointer border-b transition-colors last:border-b-0 hover:bg-hover"
-                            onClick={() => open(entry.id)}
-                          >
-                            <td
-                              className="py-3 pr-3 pl-5 whitespace-nowrap text-secondary tabular-nums"
-                              title={`${new Date(entry.at).toLocaleString(i18n.language)} · ${ago(entry.at)}`}
-                            >
-                              {clock(entry.at)}
-                            </td>
-                            <td className="px-3 py-3">
-                              <Link
-                                to="/messages/$id"
-                                params={{ id: entry.id }}
-                                className="flex min-w-0 items-center gap-2.5 outline-none"
-                                title={`${entry.workflowName} · ${entry.template}`}
-                                onClick={(event) => event.stopPropagation()}
-                              >
-                                <ChannelGlyph channel={entry.channel} />
-                                <Title entry={entry} words={words} />
-                              </Link>
-                            </td>
-                            <td className="px-3 py-3">
-                              <Recipient entry={entry} words={words} />
-                            </td>
-                            <td className="hidden truncate px-3 py-3 text-secondary 2xl:table-cell">
-                              <Highlight text={entry.workflowName} words={words} />
-                            </td>
-                            <td className="py-3 pr-5 pl-3 text-right">
-                              <StatusBadge entry={entry} />
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    ))}
-                  </table>
-                </div>
-                <div className="md:hidden">
-                  {days.map((day) => (
-                    <section key={day.key}>
-                      <h3 className="border-b bg-page px-4 py-1.5 text-xs font-medium text-secondary">
-                        {day.label}
-                      </h3>
-                      <ul className="divide-y border-b last:border-b-0">
-                        {day.entries.map((entry) => (
-                          <li key={entry.id}>
-                            <Link
-                              to="/messages/$id"
-                              params={{ id: entry.id }}
-                              className="flex items-start gap-3 px-4 py-3 text-sm hover:bg-hover"
-                            >
-                              <span className="mt-0.5">
-                                <ChannelGlyph channel={entry.channel} />
-                              </span>
-                              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                <Title entry={entry} words={words} />
-                                <span className="truncate text-xs text-secondary">
-                                  {entry.recipient ?? entry.personName ?? entry.person}
-                                </span>
-                              </span>
-                              <span className="flex shrink-0 flex-col items-end gap-1">
-                                <StatusBadge entry={entry} />
-                                <span className="text-xs text-secondary tabular-nums">
-                                  {clock(entry.at)}
-                                </span>
-                              </span>
-                            </Link>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  ))}
-                </div>
-              </>
+              <MessageTable days={days} words={words} onOpen={open} />
             )}
             {rows.length > 0 && <div ref={sentinel} aria-hidden />}
             {total > 0 && (
@@ -540,99 +273,6 @@ function Messages() {
         )}
       </div>
     </div>
-  );
-}
-
-/**
- * What the copy said, on the same stage the template page previews with: the email in its frame,
- * a push on both platforms' lock screens, with the stage's light/dark, device and zoom controls.
- */
-function ContentView({
-  content,
-  channel,
-  appName,
-}: {
-  content: MessageContentView;
-  /** Where the copy landed (`push_ios`, `push_android`…): a push shows that platform's lock screen. */
-  channel: string;
-  appName: string;
-}) {
-  const { t } = useTranslation();
-  const { resolved: studioScheme } = useTheme();
-  /* The stage follows the studio theme until the toggle is clicked, like the template page. */
-  const [schemeOverride, setSchemeOverride] = useState<PreviewScheme | undefined>(undefined);
-  const scheme = schemeOverride ?? studioScheme;
-  const [device, setDevice] = useState<PreviewDevice>('desktop');
-  const [zoom, setZoom] = useState(1);
-  return (
-    <>
-      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b px-4 py-3 text-sm sm:px-5">
-        {content.channel === 'email' ? (
-          <>
-            <dt className="text-secondary">{t('messages.fields.from')}</dt>
-            <dd className="[overflow-wrap:anywhere]">{content.from}</dd>
-            {content.replyTo !== undefined && (
-              <>
-                <dt className="text-secondary">{t('messages.fields.replyTo')}</dt>
-                <dd className="[overflow-wrap:anywhere]">{content.replyTo}</dd>
-              </>
-            )}
-            <dt className="text-secondary">{t('messages.fields.subject')}</dt>
-            <dd className="font-medium break-words">{content.subject}</dd>
-          </>
-        ) : (
-          <>
-            <dt className="text-secondary">{t('messages.fields.title')}</dt>
-            <dd className="font-medium break-words">{content.title}</dd>
-            {content.url !== undefined && (
-              <>
-                <dt className="text-secondary">{t('messages.fields.url')}</dt>
-                <dd className="font-mono text-xs [overflow-wrap:anywhere]">{content.url}</dd>
-              </>
-            )}
-            {content.image !== undefined && (
-              <>
-                <dt className="text-secondary">{t('messages.fields.image')}</dt>
-                <dd className="font-mono text-xs [overflow-wrap:anywhere]">{content.image}</dd>
-              </>
-            )}
-          </>
-        )}
-      </dl>
-      <PreviewStage
-        scheme={scheme}
-        onSchemeChange={setSchemeOverride}
-        zoom={zoom}
-        onZoomChange={setZoom}
-        {...(content.channel === 'email' ? { device, onDeviceChange: setDevice } : {})}
-      >
-        {content.channel === 'email' ? (
-          <EmailFrame
-            title={content.subject}
-            html={emailDocument(content.html, scheme)}
-            /* Square corners: this box is the email's viewport, as on the template page. */
-            className="mx-auto border"
-            style={{
-              borderColor: scheme === 'dark' ? 'var(--color-gray-700)' : 'var(--color-gray-300)',
-              backgroundColor: '#fff',
-              width: device === 'mobile' ? 375 : '100%',
-              maxWidth: device === 'mobile' ? 375 : 672,
-              transform: `scale(${zoom})`,
-              transformOrigin: 'top center',
-            }}
-          />
-        ) : (
-          <PushPreview
-            appName={appName}
-            title={content.title}
-            body={content.body}
-            scheme={scheme}
-            zoom={zoom}
-            {...(PLATFORM_OF[channel] === undefined ? {} : { platforms: [PLATFORM_OF[channel]] })}
-          />
-        )}
-      </PreviewStage>
-    </>
   );
 }
 

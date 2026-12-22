@@ -12,6 +12,7 @@ import {
 import { cn } from '../utils/cn';
 import { emailDocument } from '../utils/email-document';
 import { type LocaleProp, localeName, localePropOf, withLocale } from '../utils/locale-prop';
+import { messageOf } from '../utils/message-of';
 import {
   type Props,
   type TemplateFailure,
@@ -211,7 +212,7 @@ function PreviewPropsEditor({
           try {
             parsed = JSON.parse(next);
           } catch (error) {
-            onInvalid(error instanceof Error ? error.message : String(error));
+            onInvalid(messageOf(error));
             return;
           }
           if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {

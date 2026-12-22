@@ -7,6 +7,7 @@ import {
   createSimulator,
 } from 'sendwend/testing';
 import type { DeviceOwner, Person, StatsSource, TimelineItem } from '../config';
+import { messageOf } from './http';
 import { TestSendError } from './test-send-request';
 
 /**
@@ -443,7 +444,7 @@ export async function runWorkflowTest(options: {
         trace: result.trace,
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = messageOf(error);
       const node = NODE_IN_MESSAGE.exec(message);
       const issues = (error as { issues?: unknown }).issues;
       return {

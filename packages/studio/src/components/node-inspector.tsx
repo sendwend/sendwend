@@ -1,9 +1,9 @@
-import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConditionIR, NodeIR } from 'sendwend';
+import { CanvasPanel } from './canvas-panel';
 import { ConditionLine } from './condition';
-import { superellipse } from './corner-shape';
+import { CloseButton } from './icon-button';
 import { caseLabel } from './test-run/model';
 
 /**
@@ -254,10 +254,7 @@ export function NodeInspector({ node, source, onClose, preview }: NodeInspectorP
   const fields = fieldsOf(node);
 
   return (
-    <aside
-      className="flex max-h-full w-80 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-[0_4px_12px_var(--color-card-shadow)]"
-      style={superellipse}
-    >
+    <CanvasPanel className="w-80">
       <div className="flex min-h-12 shrink-0 items-center gap-3 py-2 pr-2.5 pl-4">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-primary">{t(`inspector.type.${node.type}`)}</p>
@@ -265,15 +262,7 @@ export function NodeInspector({ node, source, onClose, preview }: NodeInspectorP
             <p className="text-xs wrap-anywhere text-secondary">{node.label}</p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-primary"
-          style={superellipse}
-          aria-label={t('inspector.close')}
-        >
-          <X className="size-4" strokeWidth={2} />
-        </button>
+        <CloseButton label={t('inspector.close')} onClick={onClose} />
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto p-4 pt-0">
@@ -316,6 +305,6 @@ export function NodeInspector({ node, source, onClose, preview }: NodeInspectorP
           </dl>
         </details>
       </div>
-    </aside>
+    </CanvasPanel>
   );
 }

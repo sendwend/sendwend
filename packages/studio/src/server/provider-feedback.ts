@@ -1,5 +1,6 @@
 import { signRequest } from '@sendwend/core/sigv4';
 import type { DeliverabilityFeedback, DeliverabilityReport } from '../config';
+import { messageOf } from './http';
 import type { Env } from './test-send-request';
 
 /**
@@ -385,7 +386,7 @@ export async function addFeedback(
             day(new Date(clock.now - (clock.anchor - Date.parse(iso)) * clock.scale).toISOString());
     return withFeedback(report, list, provider, dayOf);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = messageOf(error);
     return {
       ...report,
       feedback: {

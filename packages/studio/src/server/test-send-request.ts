@@ -1,18 +1,19 @@
 import type { TemplateValidationError } from 'sendwend';
+import { RequestError } from './http';
 
 /* What every channel's test send shares: the environment, its errors, and the start of a request. */
 
 export type Env = Record<string, string | undefined>;
 
-export class TestSendError extends Error {
+export class TestSendError extends RequestError {
   constructor(
-    readonly status: number,
+    status: number,
     message: string,
     readonly issues?: readonly { path: string; message: string }[],
     /** The provider's own word for a refusal. */
     readonly reason?: string
   ) {
-    super(message);
+    super(status, message);
   }
 }
 

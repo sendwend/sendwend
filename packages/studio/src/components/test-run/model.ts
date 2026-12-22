@@ -4,7 +4,7 @@ import type { ConditionExplanation, SimulatorTraceEntry } from 'sendwend/testing
 import type { TestRunResult } from '../../server/test-run';
 import { conditionLabel, groupsOf } from '../layout';
 import { findNode } from '../template-refs';
-import type { CanvasRun, RunMarkTone } from '../workflow-canvas';
+import type { CanvasRun, RunMarkTone } from '../workflow-canvas/context';
 
 /**
  * What a test run is made of, apart from React: the ways a decision can be forced, the steps the
