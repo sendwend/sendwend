@@ -321,6 +321,8 @@ export function useTestRun(
     }
     setFormError(undefined);
     setDropped(0);
+    /* A fresh start goes back to the trigger, on the canvas as in the steps. */
+    if (!keepShown) onStep('__trigger');
     update({
       ...saved,
       run: (saved.run ?? 0) + 1,

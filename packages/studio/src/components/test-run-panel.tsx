@@ -189,6 +189,9 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
           ) : (
             <>
               <PersonCard person={found.person} asked={form.who.trim()} />
+              {Object.keys(overrides).length > 0 && (
+                <ForcedList ir={ir} testRun={testRun} titles={titles} onLocate={onLocate} />
+              )}
               <details className="mt-2 text-xs">
                 <summary className="cursor-pointer text-secondary">
                   {trigger.type === 'event'
@@ -266,9 +269,6 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
         {result !== undefined && (
           <section className="mt-5 border-t border-border pt-4">
             <StepHeading n={2}>{t('testRun.stepRun')}</StepHeading>
-            {Object.keys(overrides).length > 0 && (
-              <ForcedList ir={ir} testRun={testRun} titles={titles} onLocate={onLocate} />
-            )}
             <RunSteps
               ir={ir}
               testRun={testRun}
@@ -347,7 +347,7 @@ function ForcedList({
   return (
     <section
       aria-label={t('testRun.forcedCount', { count: entries.length })}
-      className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-800 dark:bg-amber-950/40"
+      className="mt-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-800 dark:bg-amber-950/40"
     >
       <div className="flex items-center gap-2">
         <span className="flex-1 font-semibold text-amber-900 dark:text-amber-200">

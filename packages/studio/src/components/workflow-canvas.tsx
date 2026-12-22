@@ -294,8 +294,8 @@ function WorkflowNode({ id, data }: NodeProps<WfNode>) {
   const mark = run?.marks[id];
   const onPath = run?.path.includes(id) === true;
   /*
-   * A test run lights its path; what it never reached keeps its words readable and steps back
-   * with a dashed outline, so the two read apart without relying on colour alone.
+   * A test run lights its path, thicker and marked with a pill; what it never reached is drawn
+   * just as without a run.
    */
   const runStyle: CSSProperties | undefined =
     run === undefined
@@ -310,7 +310,7 @@ function WorkflowNode({ id, data }: NodeProps<WfNode>) {
                   : 'var(--color-accent-text)',
               borderWidth: 2,
             }
-          : { borderStyle: 'dashed' };
+          : undefined;
   const isSelected = useContext(SelectedContext) === id;
   const selected = isSelected
     ? {
@@ -596,9 +596,9 @@ export function WorkflowCanvas({
             ? run.next.target === edge.target
             : run.next.label === edge.label))
           ? { stroke: 'var(--color-accent-text)', strokeWidth: 3 }
-          : { stroke: 'var(--color-canvas-edge)', strokeDasharray: '4 4' },
+          : { stroke: 'var(--color-canvas-edge)' },
     }));
-    /* Lit connectors last, so an untaken dashed line never draws over one. */
+    /* Lit connectors last, so an untaken line never draws over one. */
     return [
       ...lit.filter((edge) => edge.style.strokeWidth === undefined),
       ...lit.filter((edge) => edge.style.strokeWidth !== undefined),
