@@ -10,7 +10,8 @@ import {
 } from 'sendwend';
 import { describe, expect, test } from 'vitest';
 import * as z from 'zod';
-import { canvasRun, fittingOverrides } from '../src/components/test-run-state';
+import { groupsOf } from '../src/components/layout';
+import { canvasRun, fittingOverrides, walkedCanvasRun } from '../src/components/test-run/model';
 import type { StatsSource } from '../src/config';
 import {
   findTestPerson,
@@ -225,5 +226,33 @@ describe('test run state', () => {
     );
     expect(failed.path.at(-1)).toBe('0.c0.0');
     expect(failed.marks['0.c0.0']?.tone).toBe('failed');
+  });
+
+  test('a walk stopped on a branch lights the arm it takes, not yet the card after it', () => {
+    const arms = groupsOf(routingIR.flow[0]) ?? [];
+    expect(arms.length).toBeGreaterThan(1);
+    const walk = (value: number) =>
+      walkedCanvasRun(
+        routingIR,
+        {
+          person: {} as never,
+          payload: {},
+          startAt: 0,
+          ok: true,
+          finalNow: 0,
+          outcome: { status: 'completed' },
+          trace: [
+            { kind: 'entered', at: 0 },
+            { kind: 'decision', nodeId: '0', at: 0, value, forced: false },
+            { kind: 'node', nodeId: '0', at: 0 },
+          ],
+        },
+        {},
+        1,
+        t
+      );
+    expect(walk(0).next).toEqual({ source: '0', label: arms[0]?.label });
+    expect(walk(-1).next).toEqual({ source: '0', label: arms.at(-1)?.label });
+    expect(walk(0).path).toEqual(['__trigger']);
   });
 });

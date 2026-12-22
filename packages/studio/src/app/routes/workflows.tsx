@@ -12,8 +12,7 @@ import { PushThumbnail } from '../../components/push-thumbnail';
 import { Select } from '../../components/select';
 import { Tabs } from '../../components/tabs';
 import { findNode } from '../../components/template-refs';
-import { TestRunPanel } from '../../components/test-run-panel';
-import { useTestRun } from '../../components/test-run-state';
+import { TestRunPanel, useTestRun } from '../../components/test-run';
 import { WorkflowCanvas } from '../../components/workflow-canvas';
 import {
   WORKFLOW_STATES,

@@ -340,7 +340,7 @@ describe('a push template', () => {
   });
 });
 
-describe('TestSendButton in a test run step (size xs)', () => {
+describe('TestSendButton in a test run step (inline)', () => {
   test('its form opens in place and stays open while typed into, until Cancel', async () => {
     /* What jsdom lacks: the form brings itself into view as it opens and grows. */
     Element.prototype.scrollIntoView = vi.fn<() => void>();
@@ -357,7 +357,7 @@ describe('TestSendButton in a test run step (size xs)', () => {
         templateKey="greeting"
         props={undefined}
         label="Really send"
-        size="xs"
+        inline
       />
     );
     await user.click(screen.getByRole('button', { name: 'Really send' }));

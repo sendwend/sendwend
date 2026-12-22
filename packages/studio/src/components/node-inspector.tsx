@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { ConditionIR, NodeIR } from 'sendwend';
 import { ConditionLine } from './condition';
 import { superellipse } from './corner-shape';
-import { conditionLabel } from './layout';
+import { caseLabel } from './test-run/model';
 
 /**
  * Details for one canvas node: its parameters, the literals inside its
@@ -201,10 +201,7 @@ function Business({ node }: { node: NodeIR }) {
           {node.cases.map((branchCase, index) => (
             <Rule
               key={index}
-              name={
-                branchCase.label ??
-                conditionLabel(branchCase.condition, t('testRun.case', { n: index + 1 }))
-              }
+              name={caseLabel(branchCase, index, t)}
               condition={branchCase.condition}
             />
           ))}

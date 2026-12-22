@@ -307,7 +307,7 @@ function fitProfile(
   if (def?.type !== 'object') return { profile, dropped: [] };
   const shape = (def.shape ?? {}) as Record<
     string,
-    { safeParse?: (v: unknown) => { success: boolean } }
+    { safeParse?: (v: unknown) => { success: boolean } } | undefined
   >;
   const kept: Record<string, ScalarIR> = {};
   const dropped: string[] = [];

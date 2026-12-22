@@ -1,17 +1,27 @@
-import { studioGet, studioPost } from '../app/studio';
+import { studioGet, studioPost } from '../../app/studio';
+import type { FoundOwner, WebhookStatus } from '../../server/test-send-channels';
 
 /**
- * A test run that really sends: each message the walk reaches goes out through the same endpoints as
- * a template's "Send test", to the person tested. Nothing else of the run is real.
+ * A test run that really sends: each message the walk reaches goes out through the same endpoints
+ * as a template's "Send test", to the person tested. Nothing else of the run is real.
  */
+
+/** Why a message could not be sent from here: the run goes on without it. */
+export type NotSetUp =
+  | 'noAddress'
+  | 'noProvider'
+  | 'noWebhook'
+  | 'noPerson'
+  | 'noDevice'
+  | 'unsupported';
 
 /** What became of one message the walk reached, shown on its row. */
 export type LiveSend =
   | { state: 'sending' }
   | { state: 'sent'; to?: string }
   | { state: 'failed'; reason: string }
-  /* Nowhere to send it to: the run goes on without it. */
-  | { state: 'notSetUp'; reason: string };
+  /** `detail` is the server's own words, when it gave any. */
+  | { state: 'notSetUp'; why: NotSetUp; detail?: string };
 
 export interface LiveMessage {
   channel: string;
@@ -20,21 +30,14 @@ export interface LiveMessage {
   recipient?: string;
 }
 
-interface WebhookStatus {
-  state: 'ready' | 'missing' | 'invalid' | 'failed';
-  id?: string;
+/* As server/test-send.ts answers; not imported from there, which the page must not reach. */
+interface EmailStatus {
+  provider: string | null;
+  reason?: string;
 }
 
-interface FoundOwner {
-  devices: { ref: string }[];
-}
-
+/** Phones only: a browser's push needs the page's own consent, asked on the template's page. */
 const NATIVE = ['ios', 'android'] as const;
-
-const failure = (error: unknown): LiveSend => ({
-  state: 'failed',
-  reason: error instanceof Error ? error.message : String(error),
-});
 
 /** Send one message of the walk for real; `who` is who the run was found for. */
 export async function liveSend(message: LiveMessage, who: string | undefined): Promise<LiveSend> {
@@ -43,13 +46,15 @@ export async function liveSend(message: LiveMessage, who: string | undefined): P
     switch (message.channel) {
       case 'email': {
         const to = message.recipient ?? (who?.includes('@') === true ? who : undefined);
-        if (to === undefined) return { state: 'notSetUp', reason: 'no email address' };
-        const status = await studioGet<{ provider: string | null; reason?: string }>(
-          '/__studio/test-send',
-          {}
-        );
-        if (status.provider === null)
-          return { state: 'notSetUp', reason: status.reason ?? 'no email provider' };
+        if (to === undefined) return { state: 'notSetUp', why: 'noAddress' };
+        const status = await studioGet<EmailStatus>('/__studio/test-send', {});
+        if (status.provider === null) {
+          return {
+            state: 'notSetUp',
+            why: 'noProvider',
+            ...(status.reason === undefined ? {} : { detail: status.reason }),
+          };
+        }
         const sent = await studioPost<{ to: string }>('/__studio/test-send/email', {
           key: message.template,
           to,
@@ -64,8 +69,9 @@ export async function liveSend(message: LiveMessage, who: string | undefined): P
           channel: message.channel,
           key: message.template,
         });
-        if (own.state !== 'ready' || own.id === undefined)
-          return { state: 'notSetUp', reason: `no ${message.channel} webhook` };
+        if (own.state !== 'ready' || own.id === undefined) {
+          return { state: 'notSetUp', why: 'noWebhook' };
+        }
         await studioPost<unknown>(`/__studio/test-send/${message.channel}`, {
           key: message.template,
           own: own.id,
@@ -74,14 +80,14 @@ export async function liveSend(message: LiveMessage, who: string | undefined): P
         return { state: 'sent' };
       }
       case 'push': {
-        if (who === undefined || who === '') return { state: 'notSetUp', reason: 'no person' };
-        /* Their latest device on either platform; a browser's push needs the page's own consent. */
+        if (who === undefined || who === '') return { state: 'notSetUp', why: 'noPerson' };
+        /* Their latest device on either platform. */
         for (const platform of NATIVE) {
           const owners = await studioPost<FoundOwner[]>('/__studio/test-send/devices', {
             who,
             platform,
           });
-          const device = owners[0]?.devices[0] as { ref: string } | undefined;
+          const device = owners.at(0)?.devices.at(0);
           if (device === undefined) continue;
           await studioPost<unknown>('/__studio/test-send/push', {
             key: message.template,
@@ -92,12 +98,12 @@ export async function liveSend(message: LiveMessage, who: string | undefined): P
           });
           return { state: 'sent' };
         }
-        return { state: 'notSetUp', reason: 'no device' };
+        return { state: 'notSetUp', why: 'noDevice' };
       }
       default:
-        return { state: 'notSetUp', reason: `${message.channel} is not sent from a test` };
+        return { state: 'notSetUp', why: 'unsupported' };
     }
   } catch (error) {
-    return failure(error);
+    return { state: 'failed', reason: error instanceof Error ? error.message : String(error) };
   }
 }
