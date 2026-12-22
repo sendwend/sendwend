@@ -361,9 +361,13 @@ function CanvasTab() {
         has nothing definite to resolve against — it collapses to zero. Filling
         an already-positioned parent sidesteps percentage resolution entirely.
       */}
-      <div className="absolute inset-0">
+      {/*
+        With the test run open, the canvas gives up the panel's column rather than sitting
+        under it, and remounts so react-flow fits the graph to what is left.
+      */}
+      <div className={clsx('absolute inset-y-0 left-0', testing ? 'right-[25rem]' : 'right-0')}>
         <WorkflowCanvas
-          key={id}
+          key={`${id}:${testing ? 'test' : 'view'}`}
           ir={ir}
           colorMode={resolved}
           {...(stats !== undefined ? { stats } : {})}
