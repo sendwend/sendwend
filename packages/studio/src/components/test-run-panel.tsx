@@ -280,6 +280,7 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
           </section>
         )}
       </div>
+      {result !== undefined && <WalkControls testRun={testRun} result={result} />}
     </aside>
   );
 }
@@ -475,42 +476,48 @@ function RunSteps({
           </div>
         </div>
       )}
-
-      {/* The walk's controls stay in reach at the panel's foot, however long the run grows. */}
-      <div className="sticky -bottom-4 -mx-4 mt-1 flex items-center gap-2 border-t border-border bg-card px-4 py-2.5">
-        {atEnd ? (
-          <Badge tone={result.ok ? (OUTCOME_TONE[result.outcome.status] ?? 'gray') : 'red'}>
-            {result.ok
-              ? t(`testRun.outcome.${result.outcome.status}` as 'testRun.outcome.completed')
-              : t('testRun.failed')}
-          </Badge>
-        ) : (
-          <>
-            <span className="mr-auto shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
-              {shown} / {steps.length}
-            </span>
-            <Button
-              size="sm"
-              variant="accent"
-              className="shrink-0 gap-1.5 whitespace-nowrap"
-              onClick={testRun.next}
-            >
-              <StepForward size={14} strokeWidth={2} aria-hidden />
-              {t('testRun.next')}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              className="shrink-0 gap-1.5 whitespace-nowrap"
-              onClick={testRun.toEnd}
-            >
-              <ChevronsRight size={14} strokeWidth={2} aria-hidden />
-              {t('testRun.toEnd')}
-            </Button>
-          </>
-        )}
-      </div>
     </>
+  );
+}
+
+/** The walk's controls: outside the scroller, so they sit at the panel's foot however long the run. */
+function WalkControls({ testRun, result }: { testRun: TestRun; result: TestRunResult }) {
+  const { t } = useTranslation();
+  const { steps, shown, atEnd } = testRun;
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5">
+      {atEnd ? (
+        <Badge tone={result.ok ? (OUTCOME_TONE[result.outcome.status] ?? 'gray') : 'red'}>
+          {result.ok
+            ? t(`testRun.outcome.${result.outcome.status}` as 'testRun.outcome.completed')
+            : t('testRun.failed')}
+        </Badge>
+      ) : (
+        <>
+          <span className="mr-auto shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
+            {shown} / {steps.length}
+          </span>
+          <Button
+            size="sm"
+            variant="accent"
+            className="shrink-0 gap-1.5 whitespace-nowrap"
+            onClick={testRun.next}
+          >
+            <StepForward size={14} strokeWidth={2} aria-hidden />
+            {t('testRun.next')}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="shrink-0 gap-1.5 whitespace-nowrap"
+            onClick={testRun.toEnd}
+          >
+            <ChevronsRight size={14} strokeWidth={2} aria-hidden />
+            {t('testRun.toEnd')}
+          </Button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -549,7 +556,7 @@ function Row({
     tone === 'skipped' ? 'text-secondary' : 'text-primary'
   );
   return (
-    <li ref={ref} aria-current={current ? 'step' : undefined} className="scroll-mb-16 text-xs">
+    <li ref={ref} aria-current={current ? 'step' : undefined} className="text-xs">
       <div className="relative ml-1 min-w-0 border-l border-border pb-2 pl-3">
         <span
           aria-hidden
