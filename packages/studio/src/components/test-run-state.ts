@@ -418,7 +418,11 @@ export function useTestRun(
   /* Where the run's email goes, as the send will take it: its own recipient, else who was found. */
   const liveTo = useMemo(() => {
     for (const entry of result?.trace ?? []) {
-      if (entry.kind === 'message' && entry.message.recipient !== undefined)
+      if (
+        entry.kind === 'message' &&
+        entry.message.channel === 'email' &&
+        entry.message.recipient !== undefined
+      )
         return entry.message.recipient;
     }
     return request?.who;
