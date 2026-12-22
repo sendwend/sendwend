@@ -9,14 +9,24 @@ import { Badge, type BadgeTone } from '../../components/badge';
 import { Button } from '../../components/button';
 import { Card, CardHeader } from '../../components/card';
 import { ConditionRules } from '../../components/condition';
+import { EmailThumbnail } from '../../components/email-thumbnail';
 import { SearchInput } from '../../components/input/search-input';
+import { PushThumbnail } from '../../components/push-thumbnail';
 import { Tabs } from '../../components/tabs';
 import { WorkflowList, WorkflowStateBadge, workflowState } from '../../components/workflow-list';
 import type { BroadcastRunReport } from '../../config';
 import { cn } from '../../utils/cn';
 import { displayName } from '../../utils/label';
 import { lookup } from '../../utils/lookup';
+import {
+  type Props,
+  formatIssues,
+  previewPropsOf,
+  resolvePush,
+} from '../../utils/template-content';
+import { useEmailPreview } from '../email-preview';
 import { LoadError, Missing, NoMatches, SourceNotice } from '../empty';
+import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
 import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
@@ -26,7 +36,7 @@ import { CanvasTab } from './workflows';
 /*
  * Broadcasts: the `broadcast()` definitions, sends a person launches. Defined in the code like a
  * workflow, so this page is not an editor: it shows who a launch reaches, what it sends and how
- * the launches went, and gives the commands that preview and launch one.
+ * the launches went; launching is the API's.
  */
 
 /** Whether `ir` is a broadcast rather than a workflow: the two have their own pages. */
@@ -234,6 +244,76 @@ function messageSteps(nodes: readonly NodeIR[]): Extract<NodeIR, { type: 'messag
         return [];
     }
   });
+}
+
+type MessageStep = Extract<NodeIR, { type: 'message' }>;
+
+/**
+ * The props a step's preview renders with: the template's own `preview`, with the values the
+ * broadcast fixes in the code (a coupon code) over them. A prop read from the person or the
+ * trigger keeps the template's sample value.
+ */
+function stepProps(preview: Props, step: MessageStep): Props {
+  const fixed = Object.entries(step.props).filter(
+    ([, value]) => value === null || typeof value !== 'object'
+  );
+  return { ...preview, ...Object.fromEntries(fixed) };
+}
+
+/**
+ * What a message step sends, drawn as the canvas inspector draws it, with the broadcast's own
+ * props. Email and push have a picture; other channels show none.
+ */
+function StepPreview({ step }: { step: MessageStep }) {
+  const { config } = rootRoute.useRouteContext();
+  const { resolved } = useTheme();
+  const navigate = useNavigate();
+  const emailModule = step.channel === 'email' ? lookup(config.emails, step.template) : undefined;
+  const email = useEmailPreview(
+    emailModule,
+    step.template,
+    config.email,
+    emailModule === undefined ? undefined : stepProps(previewPropsOf(emailModule), step)
+  );
+  const open = () =>
+    void navigate({
+      to: '/templates/$key',
+      params: { key: step.template },
+      search: { channel: step.channel },
+    });
+  if (step.channel === 'email') {
+    return (
+      <EmailThumbnail
+        html={email.data?.status === 'ok' ? email.data.html : undefined}
+        loading={emailModule !== undefined && email.isPending}
+        error={
+          email.data?.status === 'invalid' ? formatIssues(email.data.failure) : email.error?.message
+        }
+        registered={emailModule !== undefined}
+        scheme={resolved}
+        onOpen={open}
+      />
+    );
+  }
+  if (step.channel === 'push') {
+    const pushModule = lookup(config.pushes, step.template);
+    const push =
+      pushModule === undefined
+        ? undefined
+        : resolvePush(pushModule, stepProps(previewPropsOf(pushModule), step));
+    return (
+      <PushThumbnail
+        appName={config.title ?? 'App'}
+        title={push?.ok === true ? push.push.title : step.template}
+        body={push?.ok === true ? push.push.body : ''}
+        {...(push?.ok === false ? { error: formatIssues(push.failure) } : {})}
+        registered={pushModule !== undefined}
+        scheme={resolved}
+        onOpen={open}
+      />
+    );
+  }
+  return null;
 }
 
 /** Rows shown before "show all". */
@@ -461,19 +541,19 @@ function OverviewTab() {
           />
           <ul className="flex flex-col divide-y">
             {steps.map((step) => (
-              <li
-                key={step.id}
-                className="flex items-center justify-between gap-3 px-4 py-2.5 sm:px-5"
-              >
-                <Link
-                  to="/templates/$key"
-                  params={{ key: step.template }}
-                  search={{ channel: step.channel }}
-                  className="min-w-0 truncate font-mono text-sm hover:underline"
-                >
-                  {step.template}
-                </Link>
-                <Badge>{step.channel}</Badge>
+              <li key={step.id} className="flex flex-col gap-2.5 px-4 py-3 sm:px-5">
+                <div className="flex items-center justify-between gap-3">
+                  <Link
+                    to="/templates/$key"
+                    params={{ key: step.template }}
+                    search={{ channel: step.channel }}
+                    className="min-w-0 truncate font-mono text-sm hover:underline"
+                  >
+                    {step.template}
+                  </Link>
+                  <Badge>{step.channel}</Badge>
+                </div>
+                <StepPreview step={step} />
               </li>
             ))}
           </ul>
