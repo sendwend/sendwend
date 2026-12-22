@@ -223,7 +223,7 @@ export type TestRun = ReturnType<typeof useTestRun>;
  * a step is instant and waits cost nothing; walking only reveals it.
  */
 /** How long each step of a played walk stays before the next. */
-const STEP_MS = 3000;
+const STEP_MS = 2000;
 
 function prefersReducedMotion(): boolean {
   /* Not there outside a browser, as in tests. */
