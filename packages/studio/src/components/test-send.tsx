@@ -208,11 +208,12 @@ function TestSendPopover<T>({
         ref={setReference}
         size="sm"
         variant="outline"
-        className="gap-2"
+        className="max-w-full min-w-0 gap-2"
+        title={label}
         {...getReferenceProps()}
       >
-        <Send size={14} strokeWidth={2} aria-hidden />
-        {label ?? t('emails.testSend.button')}
+        <Send size={14} strokeWidth={2} className="shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">{label ?? t('emails.testSend.button')}</span>
       </Button>
       {open && (
         <FloatingPortal>

@@ -596,8 +596,8 @@ export function WorkflowCanvas({
 }
 
 /**
- * Pans to a node asked for from outside the canvas (a step of a test run), keeping the zoom
- * unless the node would not fit.
+ * Pans to a node asked for from outside the canvas (a step of a test run) and shows it at full
+ * size at least, however long the flow: a zoomed-out overview stays a click on Fit View away.
  */
 function FocusNode({ focus }: { focus: { id: string; n: number } | undefined }) {
   const flow = useReactFlow();
@@ -608,7 +608,7 @@ function FocusNode({ focus }: { focus: { id: string; n: number } | undefined }) 
     if (node === undefined) return;
     const width = node.measured?.width ?? CARD_SIZE.w;
     const height = node.measured?.height ?? CARD_SIZE.h;
-    const zoom = Math.min(Math.max(flow.getZoom(), 0.6), (paneWidth - 48) / width);
+    const zoom = Math.min(Math.max(flow.getZoom(), 1), (paneWidth - 48) / width);
     void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
       zoom,
       duration: 300,

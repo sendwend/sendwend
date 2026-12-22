@@ -476,7 +476,7 @@ function RunSteps({
       )}
 
       {/* The walk's controls stay in reach at the panel's foot, however long the run grows. */}
-      <div className="sticky -bottom-4 -mx-4 mt-1 flex items-center gap-2 border-t border-border bg-card px-4 py-2.5 pl-[4.75rem]">
+      <div className="sticky -bottom-4 -mx-4 mt-1 flex items-center gap-2 border-t border-border bg-card px-4 py-2.5">
         {atEnd ? (
           <Badge tone={result.ok ? (OUTCOME_TONE[result.outcome.status] ?? 'gray') : 'red'}>
             {result.ok
@@ -485,17 +485,27 @@ function RunSteps({
           </Badge>
         ) : (
           <>
-            <Button size="sm" variant="accent" className="gap-1.5" onClick={testRun.next}>
+            <span className="shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
+              {shown} / {steps.length}
+            </span>
+            <Button
+              size="sm"
+              variant="accent"
+              className="shrink-0 gap-1.5 whitespace-nowrap"
+              onClick={testRun.next}
+            >
               <StepForward size={14} strokeWidth={2} aria-hidden />
               {t('testRun.next')}
             </Button>
-            <Button size="sm" variant="outline" className="gap-1.5" onClick={testRun.toEnd}>
+            <Button
+              size="sm"
+              variant="outline"
+              className="shrink-0 gap-1.5 whitespace-nowrap"
+              onClick={testRun.toEnd}
+            >
               <ChevronsRight size={14} strokeWidth={2} aria-hidden />
               {t('testRun.toEnd')}
             </Button>
-            <span className="text-xs text-muted tabular-nums">
-              {shown} / {steps.length}
-            </span>
           </>
         )}
       </div>
@@ -506,8 +516,8 @@ function RunSteps({
 type RowTone = 'step' | 'skipped' | 'end';
 
 /**
- * One step of the run: the time in its own column, then the step's full name (it wraps, never
- * cut), then what came of it. A step on the canvas is a button that brings its node into view.
+ * One step of the run: its full name (it wraps, never cut) with the time at its right, then
+ * what came of it. A step on the canvas is a button that brings its node into view.
  */
 function Row({
   at,
@@ -530,14 +540,13 @@ function Row({
   useEffect(() => {
     if (current || selected) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [current, selected]);
+  const heading = cn(
+    'font-medium wrap-anywhere',
+    tone === 'skipped' ? 'text-secondary' : 'text-primary'
+  );
   return (
-    <li
-      ref={ref}
-      aria-current={current ? 'step' : undefined}
-      className="relative grid scroll-mb-16 grid-cols-[3rem_1fr] gap-x-3 text-xs"
-    >
-      <span className="pt-1.5 text-right font-medium text-muted tabular-nums">{at}</span>
-      <div className="relative min-w-0 border-l border-border pb-2 pl-3">
+    <li ref={ref} aria-current={current ? 'step' : undefined} className="scroll-mb-16 text-xs">
+      <div className="relative ml-1 min-w-0 border-l border-border pb-2 pl-3">
         <span
           aria-hidden
           className={cn(
@@ -556,32 +565,33 @@ function Row({
             selected && !current && 'bg-hover ring-1 ring-border'
           )}
         >
-          {onLocate === undefined ? (
-            <p
-              className={cn(
-                'font-medium wrap-anywhere',
-                tone === 'skipped' ? 'text-secondary' : 'text-primary'
+          {/* The name first and whole; the time after it, on its first line. */}
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              {onLocate === undefined ? (
+                <p className={heading}>{title}</p>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onLocate}
+                  className={cn(
+                    'group flex max-w-full items-start gap-1 text-left hover:underline',
+                    heading
+                  )}
+                >
+                  <span className="min-w-0">{title}</span>
+                  <Crosshair
+                    className="mt-px size-3 shrink-0 text-muted opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+                    strokeWidth={2}
+                    aria-hidden
+                  />
+                </button>
               )}
-            >
-              {title}
-            </p>
-          ) : (
-            <button
-              type="button"
-              onClick={onLocate}
-              className={cn(
-                'group flex max-w-full items-start gap-1 text-left font-medium wrap-anywhere hover:underline',
-                tone === 'skipped' ? 'text-secondary' : 'text-primary'
-              )}
-            >
-              <span className="min-w-0">{title}</span>
-              <Crosshair
-                className="mt-px size-3 shrink-0 text-muted opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
-                strokeWidth={2}
-                aria-hidden
-              />
-            </button>
-          )}
+            </div>
+            <span className="shrink-0 font-medium whitespace-nowrap text-muted tabular-nums">
+              {at}
+            </span>
+          </div>
           {children}
         </div>
       </div>
