@@ -137,7 +137,15 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
         <span className="flex-1 text-sm font-semibold text-primary">{t('testRun.title')}</span>
         {/* Off unless asked for each time: a run can also be of a real person. */}
         {testRun.result?.ok === true && (
-          <label className="flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-secondary">
+          <label
+            className={cn(
+              'flex items-center gap-1.5 text-xs whitespace-nowrap',
+              /* Once the note above the steps has scrolled away, this still says it is on. */
+              testRun.live
+                ? 'font-semibold text-amber-900 dark:text-amber-200'
+                : 'font-medium text-secondary'
+            )}
+          >
             {t('testRun.liveToggle')}
             <Toggle variant="accent" checked={testRun.live} onChange={testRun.setLive} />
           </label>
@@ -152,20 +160,19 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
           <X className="size-4" strokeWidth={2} />
         </button>
       </div>
-      {/* Sending for real stays in sight: it names where mail goes. */}
-      {testRun.live && (
-        <div className="flex shrink-0 items-start gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          <Send className="mt-px size-3.5 shrink-0" strokeWidth={2} aria-hidden />
-          <p className="wrap-anywhere">
-            <span className="font-semibold">{t('testRun.liveTitle')}</span>{' '}
-            {testRun.liveTo === undefined
-              ? t('testRun.liveNoteNobody')
-              : t('testRun.liveNote', { who: testRun.liveTo })}
-          </p>
-        </div>
-      )}
       <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
-        {/* What a simulated run does and does not do, first; it scrolls away with the rest. */}
+        {/* What the run sends, or that it sends nothing, first; it scrolls away with the rest. */}
+        {testRun.live && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <Send className="mt-px size-3.5 shrink-0" strokeWidth={2} aria-hidden />
+            <p className="wrap-anywhere">
+              <span className="font-semibold">{t('testRun.liveTitle')}</span>{' '}
+              {testRun.liveTo === undefined
+                ? t('testRun.liveNoteNobody')
+                : t('testRun.liveNote', { who: testRun.liveTo })}
+            </p>
+          </div>
+        )}
         {!testRun.live && (
           <div className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-hover px-3 py-2 text-xs text-secondary">
             <ShieldCheck
