@@ -310,7 +310,11 @@ describe('S4a / S4b: adapter re-exports, handler, unified envSchema/env, postgre
   });
 });
 
-describe('S7: sendwend/testing createSimulator', () => {
+/*
+ * The simulator answers conditions with an in-process PGlite, which boots on the first one: a
+ * couple of seconds, more on a loaded CI runner, and whichever test runs first pays for it.
+ */
+describe('S7: sendwend/testing createSimulator', { timeout: 30_000 }, () => {
   const contract = defineContract({
     events: {
       signup: z.strictObject({ plan: z.string() }),
