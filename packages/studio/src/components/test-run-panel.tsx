@@ -666,7 +666,7 @@ function TraceRow({
           ) : (
             <p className="mt-0.5 font-semibold text-primary">→ {wentLabel(node, entry.value, t)}</p>
           )}
-          <Reason node={node} entry={entry} />
+          <Reason node={node} entry={entry} forced={forced} />
         </Row>
       );
     }
@@ -747,12 +747,24 @@ function DecidedBy({ forced }: { forced: boolean }) {
 function Reason({
   node,
   entry,
+  forced,
 }: {
   node: NodeIR;
   entry: Extract<SimulatorTraceEntry, { kind: 'decision' }>;
+  forced: boolean;
 }) {
+  const { t } = useTranslation();
   if (entry.explain === undefined) return null;
-  return <Explanation node={node} explain={entry.explain} />;
+  /* Forced, the conditions below still show their data's way: say so, or a ✓ reads as taken. */
+  const natural = forced ? naturalLabel(node, entry, t) : undefined;
+  return (
+    <>
+      {natural !== undefined && (
+        <p className="mt-1 text-secondary">{t('testRun.dataWouldTake', { to: natural })}</p>
+      )}
+      <Explanation node={node} explain={entry.explain} />
+    </>
+  );
 }
 
 /** Send a decision another way, on its own step: for this simulation only. */
@@ -780,7 +792,15 @@ function Switch({
         options={[
           {
             value: '',
-            label: natural === undefined ? t('testRun.asIs') : t('testRun.asIsTo', { to: natural }),
+            /* A cohort is drawn at random, not read from their data. */
+            label:
+              node.type === 'cohort'
+                ? natural === undefined
+                  ? t('testRun.asIsRandom')
+                  : t('testRun.asIsRandomTo', { to: natural })
+                : natural === undefined
+                  ? t('testRun.asIs')
+                  : t('testRun.asIsTo', { to: natural }),
           },
           ...options.map((choice) => ({
             value: JSON.stringify(choice.value),
