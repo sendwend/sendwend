@@ -271,7 +271,7 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
               <Button
                 size="sm"
                 variant="accent"
-                className="mt-3 gap-2"
+                className="mt-3 w-full gap-2"
                 onClick={() => testRun.submit()}
               >
                 {query.isFetching ? (
