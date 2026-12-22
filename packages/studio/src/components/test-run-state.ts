@@ -8,6 +8,7 @@ import { studioPost } from '../app/studio';
 import type { TestRunRequest, TestRunResult, TestRunStart } from '../server/test-run';
 import { conditionLabel, groupsOf } from './layout';
 import { findNode } from './template-refs';
+import { type LiveSend, liveSend } from './test-run-live';
 import type { CanvasRun, RunMarkTone } from './workflow-canvas';
 
 /**
@@ -221,6 +222,15 @@ export type TestRun = ReturnType<typeof useTestRun>;
  * canvas following, or show it to the end. The journey itself runs whole on the virtual clock, so
  * a step is instant and waits cost nothing; walking only reveals it.
  */
+/** How long each step of a played walk stays before the next. */
+const STEP_MS = 600;
+
+function prefersReducedMotion(): boolean {
+  /* Not there outside a browser, as in tests. */
+  const media = globalThis.matchMedia as typeof matchMedia | undefined;
+  return media?.('(prefers-reduced-motion: reduce)').matches ?? false;
+}
+
 export function useTestRun(
   workflowId: string,
   ir: WorkflowIR | undefined,
@@ -304,6 +314,12 @@ export function useTestRun(
   const shown = Math.min(saved.shown ?? 1, Math.max(steps.length, 1));
   const atEnd = result !== undefined && shown >= steps.length;
 
+  /* Run to end plays the walk a step at a time; with `live` on, each message it reaches is sent. */
+  const [playing, setPlaying] = useState(false);
+  const [live, setLive] = useState(false);
+  const [sends, setSends] = useState<Record<number, LiveSend>>({});
+  const [sending, setSending] = useState(false);
+
   const submit = (nextOverrides: Overrides = overrides, keepShown = false) => {
     let profile: Record<string, unknown> | undefined;
     let payload: Record<string, unknown> | undefined;
@@ -321,6 +337,9 @@ export function useTestRun(
     }
     setFormError(undefined);
     setDropped(0);
+    /* A new run stops the playback; what was sent stays sent, and is never sent again by itself. */
+    setPlaying(false);
+    setSends({});
     /* A fresh start goes back to the trigger, on the canvas as in the steps. */
     if (!keepShown) onStep('__trigger');
     update({
@@ -351,6 +370,52 @@ export function useTestRun(
     update({ ...saved, shown: next });
     const nodeId = result === undefined ? undefined : stepNode(result.trace[steps[next - 1] ?? -1]);
     if (nodeId !== undefined) onStep(nodeId);
+  };
+
+  /** Show up to `count` steps, sending for real each message among them when `live` is on. */
+  const advance = (count: number) => {
+    const from = shown;
+    const to = Math.min(count, steps.length);
+    showSteps(to);
+    if (!live || result === undefined) return;
+    const messages = steps
+      .slice(from, to)
+      .filter((index) => result.trace[index]?.kind === 'message');
+    if (messages.length === 0) return;
+    setSending(true);
+    void (async () => {
+      try {
+        for (const index of messages) {
+          const entry = result.trace[index] as SimulatorTraceEntry | undefined;
+          if (entry?.kind !== 'message') continue;
+          setSends((all) => ({ ...all, [index]: { state: 'sending' } }));
+          const outcome = await liveSend(entry.message, request?.who);
+          setSends((all) => ({ ...all, [index]: outcome }));
+        }
+      } finally {
+        setSending(false);
+      }
+    })();
+  };
+
+  /* One step per beat while playing; a send in flight holds the next step until it is answered. */
+  useEffect(() => {
+    if (!playing) return;
+    if (atEnd || !enabled) {
+      setPlaying(false);
+      return;
+    }
+    if (sending) return;
+    const timer = setTimeout(() => advance(shown + 1), STEP_MS);
+    return () => clearTimeout(timer);
+    // Each beat is scheduled from the render that shows the step before it
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, shown, sending, atEnd, enabled]);
+
+  const play = () => {
+    /* Without motion, and with nothing to send, the end is shown at once. */
+    if (!live && prefersReducedMotion()) advance(steps.length);
+    else setPlaying(true);
   };
 
   /* The canvas shows the run as far as it has been walked. */
@@ -417,7 +482,23 @@ export function useTestRun(
     steps,
     shown,
     atEnd,
-    next: () => showSteps(shown + 1),
-    toEnd: () => showSteps(steps.length),
+    next: () => {
+      if (!sending) advance(shown + 1);
+    },
+    playing,
+    play,
+    pause: () => setPlaying(false),
+    /** Straight to the end, sending nothing more. */
+    skip: () => {
+      setPlaying(false);
+      showSteps(steps.length);
+    },
+    live,
+    setLive: (on: boolean) => {
+      if (!on) setPlaying(false);
+      setLive(on);
+    },
+    sends,
+    sending,
   };
 }

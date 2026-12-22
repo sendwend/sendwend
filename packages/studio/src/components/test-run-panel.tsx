@@ -1,10 +1,12 @@
 import type { TFunction } from 'i18next';
 import {
+  Check,
   ChevronsRight,
   CircleAlert,
   Crosshair,
   FlaskConical,
   LoaderCircle,
+  Pause,
   Play,
   RotateCcw,
   Search,
@@ -27,7 +29,9 @@ import { superellipse } from './corner-shape';
 import { Input } from './input';
 import { layout } from './layout';
 import { Select } from './select';
+import { Switch as Toggle } from './switch';
 import { findNode } from './template-refs';
+import type { LiveSend } from './test-run-live';
 import {
   DECIDES,
   type OverrideValue,
@@ -441,6 +445,7 @@ function RunSteps({
               revision={testRun.query.dataUpdatedAt}
               onLocate={onLocate}
               onForce={testRun.force}
+              send={testRun.sends[index]}
             />
           );
         })}
@@ -482,42 +487,112 @@ function RunSteps({
 /** The walk's controls: outside the scroller, so they sit at the panel's foot however long the run. */
 function WalkControls({ testRun, result }: { testRun: TestRun; result: TestRunResult }) {
   const { t } = useTranslation();
-  const { steps, shown, atEnd } = testRun;
+  const { steps, shown, atEnd, playing, live } = testRun;
+  const who = testRun.form.who.trim();
+  const button = 'shrink-0 gap-1.5 whitespace-nowrap';
   return (
-    <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5">
-      {atEnd ? (
-        <Badge tone={result.ok ? (OUTCOME_TONE[result.outcome.status] ?? 'gray') : 'red'}>
-          {result.ok
-            ? t(`testRun.outcome.${result.outcome.status}` as 'testRun.outcome.completed')
-            : t('testRun.failed')}
-        </Badge>
-      ) : (
-        <>
-          <span className="mr-auto shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
-            {shown} / {steps.length}
+    <div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-2.5">
+      {/* Off unless asked for each time: a run can also be of a real person. */}
+      {result.ok && (
+        <label className="flex items-center gap-2 text-xs">
+          <Toggle variant="accent" checked={live} onChange={testRun.setLive} />
+          <span className="min-w-0 flex-1">
+            <span className="block wrap-anywhere text-primary">
+              {who === '' ? t('testRun.liveSendNobody') : t('testRun.liveSend', { who })}
+            </span>
+            {live && <span className="block text-muted">{t('testRun.liveHint')}</span>}
           </span>
-          <Button
-            size="sm"
-            variant="accent"
-            className="shrink-0 gap-1.5 whitespace-nowrap"
-            onClick={testRun.next}
-          >
-            <StepForward size={14} strokeWidth={2} aria-hidden />
-            {t('testRun.next')}
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            className="shrink-0 gap-1.5 whitespace-nowrap"
-            onClick={testRun.toEnd}
-          >
-            <ChevronsRight size={14} strokeWidth={2} aria-hidden />
-            {t('testRun.toEnd')}
-          </Button>
-        </>
+        </label>
       )}
+      <div className="flex items-center gap-2">
+        {atEnd ? (
+          <Badge tone={result.ok ? (OUTCOME_TONE[result.outcome.status] ?? 'gray') : 'red'}>
+            {result.ok
+              ? t(`testRun.outcome.${result.outcome.status}` as 'testRun.outcome.completed')
+              : t('testRun.failed')}
+          </Badge>
+        ) : (
+          <>
+            <span className="mr-auto shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
+              {shown} / {steps.length}
+            </span>
+            {playing ? (
+              <>
+                <Button size="sm" variant="accent" className={button} onClick={testRun.pause}>
+                  <Pause size={14} strokeWidth={2} aria-hidden />
+                  {t('testRun.pause')}
+                </Button>
+                {!live && (
+                  <Button size="sm" variant="outline" className={button} onClick={testRun.skip}>
+                    <ChevronsRight size={14} strokeWidth={2} aria-hidden />
+                    {t('testRun.skipToEnd')}
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  variant="accent"
+                  className={button}
+                  disabled={testRun.sending}
+                  onClick={testRun.next}
+                >
+                  <StepForward size={14} strokeWidth={2} aria-hidden />
+                  {t('testRun.next')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className={button}
+                  disabled={testRun.sending}
+                  onClick={testRun.play}
+                >
+                  <ChevronsRight size={14} strokeWidth={2} aria-hidden />
+                  {t('testRun.toEnd')}
+                </Button>
+              </>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
+}
+
+/** What became of a message sent for real, on its row. */
+function LiveStatus({ send }: { send: LiveSend }) {
+  const { t } = useTranslation();
+  switch (send.state) {
+    case 'sending':
+      return (
+        <p className="mt-1 flex items-center gap-1 text-muted">
+          <LoaderCircle className="size-3 animate-spin" aria-hidden />
+          {t('testRun.live.sending')}
+        </p>
+      );
+    case 'sent':
+      return (
+        <p className="mt-1 flex items-center gap-1 font-medium text-green-700 dark:text-green-400">
+          <Check className="size-3" strokeWidth={3} aria-hidden />
+          {send.to === undefined
+            ? t('testRun.live.sent')
+            : t('testRun.live.sentTo', { to: send.to })}
+        </p>
+      );
+    case 'failed':
+      return (
+        <p className="mt-1 wrap-anywhere text-red-600 dark:text-red-400">
+          {t('testRun.live.failed', { reason: send.reason })}
+        </p>
+      );
+    case 'notSetUp':
+      return (
+        <p className="mt-1 wrap-anywhere text-muted">
+          {t('testRun.live.notSetUp', { reason: send.reason })}
+        </p>
+      );
+  }
 }
 
 type RowTone = 'step' | 'skipped' | 'end';
@@ -621,6 +696,7 @@ function TraceRow({
   revision,
   onLocate,
   onForce,
+  send,
 }: {
   ir: WorkflowIR;
   entry: SimulatorTraceEntry;
@@ -632,6 +708,8 @@ function TraceRow({
   revision: number;
   onLocate: (nodeId: string) => void;
   onForce: (nodeId: string, value: OverrideValue | undefined) => void;
+  /** This message sent for real, when the walk did. */
+  send: LiveSend | undefined;
 }) {
   const { t } = useTranslation();
   const at = offsetLabel(entry.at - startAt);
@@ -684,6 +762,7 @@ function TraceRow({
               {t('testRun.wouldGo', { to: message.recipient })}
             </p>
           )}
+          {send !== undefined && <LiveStatus send={send} />}
           {/* Its own line: the name above stays whole, and the button says it really sends. */}
           {CHANNELS.includes(message.channel) && (
             <div className="mt-1.5">
