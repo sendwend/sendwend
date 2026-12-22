@@ -3,6 +3,7 @@ import {
   defineConfig,
   defineContract,
   emailTemplate,
+  eq,
   performed,
   trigger,
   workflow,
@@ -10,6 +11,7 @@ import {
 import { describe, expect, test } from 'vitest';
 import * as z from 'zod';
 import type { StatsSource } from '../src/config';
+import { canvasRun, fittingOverrides } from '../src/components/test-run-state';
 import { parseTestRunRequest, runWorkflowTest, sampleOf } from '../src/server/test-run';
 
 const contract = defineContract({
@@ -45,9 +47,16 @@ const onboarding = workflow({
   .waitUntil(performed(e.doc_created), { timeout: '3 days', onTimeout: 'exit' })
   .email(tip, { plan: u.plan });
 
+/* A branch on the profile, so a run says why it went the way it did. */
+const routing = workflow({
+  id: 'routing',
+  reentry: { mode: 'never' },
+  trigger: trigger.event(e.sign_up),
+}).branch([eq(u.plan, 'pro'), (w) => w.email(tip, { plan: u.plan })], (w) => w.exit());
+
 const config = defineConfig({
   contract,
-  workflows: [onboarding],
+  workflows: [onboarding, routing],
   templates: { email: { tip } },
   email: { unsubscribeUrl: 'https://acme.test/unsub' },
 });
@@ -142,5 +151,59 @@ describe('test run', { timeout: 30_000 }, () => {
     expect(() => parseTestRunRequest('{"workflow":"w","overrides":{"1":[1]}}')).toThrow(
       /overrides/
     );
+  });
+
+  test('says why a branch went its way, with the value it saw, even when forced', async () => {
+    const run = await runWorkflowTest({
+      config,
+      request: { workflow: 'routing', profile: { plan: 'free' }, overrides: { '0': 0 } },
+      stats: undefined,
+      now: NOW,
+    });
+    const decision = run.trace.find((entry) => entry.kind === 'decision');
+    expect(decision).toMatchObject({ nodeId: '0', value: 0, forced: true });
+    expect(decision?.kind === 'decision' && decision.explain).toEqual([
+      expect.objectContaining({ kind: 'leaf', holds: false, actual: 'free' }),
+    ]);
+  });
+});
+
+describe('test run state', () => {
+  const t = ((key: string) => key) as never;
+  const routingIR = routing.toIR();
+
+  test('forced choices that no longer fit the workflow are dropped, not moved', () => {
+    expect(
+      fittingOverrides(routingIR, { '0': 0, '1': true, '0.c0.0': true, '9': -1 })
+    ).toEqual({ '0': 0 });
+    expect(fittingOverrides(routingIR, { '0': 3 })).toEqual({});
+    expect(fittingOverrides(routingIR, { '0': -1 })).toEqual({ '0': -1 });
+  });
+
+  test('the canvas marks the path, forced steps and where a run failed', () => {
+    const base = { person: {} as never, payload: {}, startAt: 0 };
+    const trace = [
+      { kind: 'entered' as const, at: 0 },
+      { kind: 'node' as const, nodeId: '0', at: 0 },
+      { kind: 'node' as const, nodeId: '0.c0.0', at: 3_600_000 },
+    ];
+    const ok = canvasRun(
+      routingIR,
+      { ...base, ok: true, finalNow: 0, outcome: { status: 'completed' }, trace },
+      { '0': 0 },
+      t
+    );
+    expect(ok.path).toEqual(['__trigger', '0', '0.c0.0', '__end']);
+    expect(ok.marks['0']).toEqual({ label: 'testRun.forced · +0', tone: 'forced' });
+    expect(ok.marks['0.c0.0']).toEqual({ label: '✓ +1h', tone: 'done' });
+
+    const failed = canvasRun(
+      routingIR,
+      { ...base, ok: false, error: { message: 'boom', nodeId: '0.c0.0' }, trace },
+      {},
+      t
+    );
+    expect(failed.path.at(-1)).toBe('0.c0.0');
+    expect(failed.marks['0.c0.0']?.tone).toBe('failed');
   });
 });

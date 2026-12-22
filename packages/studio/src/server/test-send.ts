@@ -14,7 +14,6 @@ import {
 import { type Plugin, type ViteDevServer, loadEnv } from 'vite';
 import { parseDevVars } from '../cloudflare-config';
 export { TestSendError } from './test-send-request';
-import type { StatsSource } from '../config';
 import { parseTestRunRequest, runWorkflowTest } from './test-run';
 import {
   PUSH_WORKER,

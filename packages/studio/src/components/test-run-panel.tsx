@@ -1,165 +1,51 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import {
+  Check,
   CircleAlert,
+  Crosshair,
   FlaskConical,
   LoaderCircle,
   Play,
   RotateCcw,
+  ShieldCheck,
   SquareFunction,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { NodeIR, WorkflowIR } from 'sendwend';
-import type { SimulatorTraceEntry } from 'sendwend/testing';
-import { studioPost } from '../app/studio';
-import type { TestRunRequest, TestRunResult } from '../server/test-run';
+import type { ConditionExplanation, SimulatorTraceEntry } from 'sendwend/testing';
+import type { TestRunResult } from '../server/test-run';
+import { cn } from '../utils/cn';
 import type { TemplateChannel } from '../utils/template-content';
 import { Badge, type BadgeTone } from './badge';
 import { Button } from './button';
+import { ConditionLine } from './condition';
 import { superellipse } from './corner-shape';
 import { Input } from './input';
-import { conditionLabel, layout } from './layout';
-import { Select } from './select';
+import { layout } from './layout';
 import { findNode } from './template-refs';
+import {
+  DECIDES,
+  type NodeRun,
+  type OverrideValue,
+  type Overrides,
+  RECIPIENT_KEY,
+  type TestRun,
+  choices,
+  offsetLabel,
+} from './test-run-state';
 import { TestSendButton } from './test-send';
 import { Textarea } from './textarea';
-import type { CanvasRun } from './workflow-canvas';
 
 /**
  * A workflow's test run: who walks it, then where they went. The dev server runs the journey in
- * memory on a virtual clock (server/test-run.ts) and nothing is written or sent; each message the
- * run produced can be sent to a test address with the template test send, carrying the props the
- * run resolved. Every decision can be turned the other way, which reruns the journey with it
- * forced, so each branch can be walked without finding a person who takes it.
+ * memory on a virtual clock (server/test-run.ts) and nothing is written or sent. The panel is the
+ * whole run at a glance; a decision is switched beside its node on the canvas (`NodeRunDetails`),
+ * which reruns the journey with it forced, so each branch can be walked without finding a person
+ * who takes it. Each message the run produced can be really sent to a test address, carrying the
+ * props the run resolved.
  */
-
-type Overrides = Record<string, number | boolean | string>;
-
-interface Form {
-  who: string;
-  profile: string;
-  payload: string;
-}
-
-interface Saved {
-  form: Form;
-  request: TestRunRequest | null;
-  /** Counts the Run presses: an unchanged request run again is a new run, not a cached one. */
-  run?: number;
-}
-
-const STORE_KEY = 'sendwend-studio:test-run';
-const RECIPIENT_KEY = 'sendwend-studio-test-recipient';
-
-const EMPTY: Form = { who: '', profile: '', payload: '' };
-
-function load(workflowId: string): Saved {
-  if (typeof sessionStorage === 'undefined') return { form: EMPTY, request: null };
-  try {
-    const raw = sessionStorage.getItem(`${STORE_KEY}:${workflowId}`);
-    if (raw !== null) return JSON.parse(raw) as Saved;
-  } catch {
-    /* A stored run that no longer parses is just forgotten. */
-  }
-  const who = localStorage.getItem(RECIPIENT_KEY) ?? '';
-  return { form: { ...EMPTY, who }, request: null };
-}
-
-function save(workflowId: string, saved: Saved): void {
-  sessionStorage.setItem(`${STORE_KEY}:${workflowId}`, JSON.stringify(saved));
-}
-
-/** JSON object text, or undefined when blank; throws on anything else. */
-function parseObject(text: string): Record<string, unknown> | undefined {
-  if (text.trim() === '') return undefined;
-  const value: unknown = JSON.parse(text);
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new Error('not an object');
-  }
-  return value as Record<string, unknown>;
-}
-
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
-
-/** How long after entry, short: `+0`, `+5m`, `+3h`, `+2d`, `+2d 4h`. */
-export function offsetLabel(ms: number): string {
-  if (ms < 60_000) return '+0';
-  if (ms < HOUR) return `+${Math.round(ms / 60_000)}m`;
-  if (ms < DAY) return `+${Math.round(ms / HOUR)}h`;
-  const days = Math.floor(ms / DAY);
-  const hours = Math.round((ms - days * DAY) / HOUR);
-  return hours === 0 ? `+${days}d` : `+${days}d ${hours}h`;
-}
-
-/** The canvas's picture of a run: the ids it reached, in order, and when. */
-export function canvasRun(ir: WorkflowIR, result: TestRunResult, overrides: Overrides): CanvasRun {
-  const path = ['__trigger'];
-  const when: Record<string, string> = {};
-  for (const entry of result.trace) {
-    if (entry.kind !== 'node') continue;
-    path.push(entry.nodeId);
-    when[entry.nodeId] ??= offsetLabel(entry.at - result.startAt);
-  }
-  /* Ran off the end of the flow (not an exit, a filter, the goal): it reached the end pill. */
-  const last = path.at(-1);
-  const lastNode = last === undefined ? undefined : findNode(ir, last);
-  if (result.ok && result.outcome.status === 'completed' && lastNode?.type !== 'exit') {
-    path.push('__end');
-  }
-  return {
-    path,
-    when,
-    forced: new Set(Object.keys(overrides)),
-    ...(result.ok ? {} : { failedAt: result.error.nodeId ?? last }),
-  };
-}
-
-/** The ways a node's decision can go, as the override menu offers them. */
-function choices(node: NodeIR, t: TFunction): { value: string; label: string }[] {
-  switch (node.type) {
-    case 'branch':
-      return [
-        ...node.cases.map((branchCase, index) => ({
-          value: `n:${index}`,
-          label:
-            branchCase.label ??
-            conditionLabel(branchCase.condition, t('testRun.case', { n: index + 1 })),
-        })),
-        { value: 'n:-1', label: t('testRun.otherwise') },
-      ];
-    case 'filter':
-      return [
-        { value: 'b:true', label: t('testRun.pass') },
-        { value: 'b:false', label: t('testRun.drop') },
-      ];
-    case 'wait_until':
-      return [
-        { value: 'b:true', label: t('testRun.met') },
-        { value: 'b:false', label: t('testRun.timedOut') },
-      ];
-    case 'cohort':
-      return node.arms.map((arm) => ({ value: `s:${arm.name}`, label: arm.name }));
-    default:
-      return [];
-  }
-}
-
-const encode = (value: number | boolean | string): string =>
-  typeof value === 'number'
-    ? `n:${value}`
-    : typeof value === 'boolean'
-      ? `b:${value}`
-      : `s:${value}`;
-
-function decode(value: string): number | boolean | string {
-  const body = value.slice(2);
-  if (value.startsWith('n:')) return Number(body);
-  if (value.startsWith('b:')) return body === 'true';
-  return body;
-}
 
 const OUTCOME_TONE: Record<string, BadgeTone> = {
   completed: 'green',
@@ -170,41 +56,41 @@ const OUTCOME_TONE: Record<string, BadgeTone> = {
 
 const CHANNELS: readonly string[] = ['email', 'push', 'slack', 'discord'];
 
-export interface TestRunPanelProps {
-  ir: WorkflowIR;
-  onClose: () => void;
-  /** The run as the canvas should draw it; undefined while there is none. */
-  onRun: (run: CanvasRun | undefined) => void;
-  /** Show a node in the inspector. */
-  onSelectNode: (nodeId: string) => void;
+/** Where a real test send goes, said on its button: a test send is not part of the simulation. */
+export function realSendLabel(channel: string, t: TFunction): string {
+  if (channel === 'email') {
+    const to = typeof localStorage === 'undefined' ? null : localStorage.getItem(RECIPIENT_KEY);
+    return to === null || to === ''
+      ? t('testRun.realSend.emailAny')
+      : t('testRun.realSend.email', { to });
+  }
+  if (channel === 'slack') return t('testRun.realSend.channel', { service: 'Slack' });
+  if (channel === 'discord') return t('testRun.realSend.channel', { service: 'Discord' });
+  return t('testRun.realSend.push');
 }
 
-export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelProps) {
+function choiceLabel(node: NodeIR, value: OverrideValue, t: TFunction): string {
+  return choices(node, t).find((choice) => choice.value === value)?.label ?? String(value);
+}
+
+/** What a decision came to, in words: the case, the arm, met or timed out, the drawn wait. */
+function wentLabel(node: NodeIR, value: OverrideValue, t: TFunction): string {
+  if (node.type === 'random_delay') return t('testRun.drew', { wait: offsetLabel(Number(value)) });
+  return choiceLabel(node, value, t);
+}
+
+export interface TestRunPanelProps {
+  ir: WorkflowIR;
+  testRun: TestRun;
+  onClose: () => void;
+  /** Select a node on the canvas and bring it into view. */
+  onLocate: (nodeId: string) => void;
+}
+
+export function TestRunPanel({ ir, testRun, onClose, onLocate }: TestRunPanelProps) {
   const { t } = useTranslation();
   const ids = useId();
-  const [saved, setSaved] = useState<Saved>(() => load(ir.id));
-  const { form, request } = saved;
-  const overrides: Overrides = request?.overrides ?? {};
-  const [formError, setFormError] = useState<string | undefined>();
-
-  const update = (next: Saved) => {
-    setSaved(next);
-    save(ir.id, next);
-  };
-
-  /*
-   * Keyed on the workflow's content hash as well: save the file, the IR changes, and the same
-   * person walks the new version.
-   */
-  const query = useQuery({
-    queryKey: ['test-run', ir.id, ir.contentHash, request, saved.run ?? 0],
-    queryFn: () => studioPost<TestRunResult>('/__studio/test-send/workflow', request),
-    enabled: request !== null,
-    retry: false,
-    staleTime: Number.POSITIVE_INFINITY,
-    placeholderData: keepPreviousData,
-  });
-  const result = request === null ? undefined : query.data;
+  const { form, setForm, formError, query, result, overrides, submit } = testRun;
 
   const titles = useMemo(() => {
     const map = new Map<string, string>();
@@ -216,49 +102,6 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
     }
     return map;
   }, [ir]);
-
-  useEffect(() => {
-    onRun(result === undefined ? undefined : canvasRun(ir, result, overrides));
-    /* `overrides` comes from `request`, which keys the query: `result` changes with it. */
-  }, [result, ir, onRun]);
-  useEffect(() => () => onRun(undefined), [onRun]);
-
-  const submit = (nextOverrides: Overrides = overrides) => {
-    let profile: Record<string, unknown> | undefined;
-    let payload: Record<string, unknown> | undefined;
-    try {
-      profile = parseObject(form.profile);
-    } catch {
-      setFormError(t('testRun.badProfile'));
-      return;
-    }
-    try {
-      payload = parseObject(form.payload);
-    } catch {
-      setFormError(t('testRun.badPayload'));
-      return;
-    }
-    setFormError(undefined);
-    if (form.who.includes('@')) localStorage.setItem(RECIPIENT_KEY, form.who.trim());
-    update({
-      form,
-      run: (saved.run ?? 0) + 1,
-      request: {
-        workflow: ir.id,
-        ...(form.who.trim() === '' ? {} : { who: form.who.trim() }),
-        ...(profile === undefined ? {} : { profile }),
-        ...(payload === undefined ? {} : { payload }),
-        ...(Object.keys(nextOverrides).length === 0 ? {} : { overrides: nextOverrides }),
-      },
-    });
-  };
-
-  const force = (nodeId: string, value: string) => {
-    const next = { ...overrides };
-    if (value === '') delete next[nodeId];
-    else next[nodeId] = decode(value);
-    submit(next);
-  };
 
   const trigger = ir.trigger;
 
@@ -281,8 +124,16 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
           <X className="size-4" strokeWidth={2} />
         </button>
       </div>
+      {/* Outside the scroller: what the run does and does not do stays in sight. */}
+      <div className="flex shrink-0 items-start gap-2 border-y border-border bg-hover px-4 py-2 text-xs text-secondary">
+        <ShieldCheck className="mt-px size-3.5 shrink-0 text-muted" strokeWidth={2} aria-hidden />
+        <p>
+          <span className="font-semibold text-primary">{t('testRun.simTitle')}</span>{' '}
+          {t('testRun.simNote')}
+        </p>
+      </div>
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 pb-4">
+      <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
         <form
           className="flex flex-col gap-3"
           onSubmit={(event) => {
@@ -299,9 +150,7 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
               size="sm"
               value={form.who}
               placeholder={t('testRun.whoPlaceholder')}
-              onChange={(event) =>
-                setSaved({ ...saved, form: { ...form, who: event.target.value } })
-              }
+              onChange={(event) => setForm({ ...form, who: event.target.value })}
             />
           </div>
           <div className="flex flex-col gap-1.5">
@@ -315,9 +164,7 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
               className="font-mono text-xs"
               value={form.profile}
               placeholder={'{ "plan": "pro" }'}
-              onChange={(event) =>
-                setSaved({ ...saved, form: { ...form, profile: event.target.value } })
-              }
+              onChange={(event) => setForm({ ...form, profile: event.target.value })}
             />
           </div>
           {trigger.type === 'event' && (
@@ -336,9 +183,7 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
                     ? JSON.stringify(result.payload)
                     : '{}'
                 }
-                onChange={(event) =>
-                  setSaved({ ...saved, form: { ...form, payload: event.target.value } })
-                }
+                onChange={(event) => setForm({ ...form, payload: event.target.value })}
               />
             </div>
           )}
@@ -356,21 +201,17 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
               )}
               {result === undefined ? t('testRun.run') : t('testRun.rerun')}
             </Button>
-            {Object.keys(overrides).length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="text"
-                className="gap-2"
-                onClick={() => submit({})}
-              >
-                <RotateCcw size={14} strokeWidth={2} aria-hidden />
-                {t('testRun.clearForced', { count: Object.keys(overrides).length })}
-              </Button>
-            )}
           </div>
-          <p className="text-xs text-muted">{t('testRun.note')}</p>
         </form>
+
+        {testRun.dropped > 0 && (
+          <p
+            role="status"
+            className="mt-3 rounded-lg bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-950 dark:text-amber-200"
+          >
+            {t('testRun.droppedForced', { count: testRun.dropped })}
+          </p>
+        )}
 
         {query.isError && (
           <div role="alert" className="mt-4 text-xs wrap-anywhere text-red-600 dark:text-red-400">
@@ -378,14 +219,17 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
           </div>
         )}
 
+        {Object.keys(overrides).length > 0 && (
+          <ForcedList ir={ir} testRun={testRun} titles={titles} onLocate={onLocate} />
+        )}
+
         {result !== undefined && (
           <RunResult
             ir={ir}
             result={result}
-            overrides={overrides}
             titles={titles}
-            onForce={force}
-            onSelectNode={onSelectNode}
+            overrides={overrides}
+            onLocate={onLocate}
           />
         )}
       </div>
@@ -393,20 +237,92 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
   );
 }
 
+/**
+ * Every forced choice, in one place: one the run never reached is otherwise nowhere to be seen,
+ * yet it still steers the next run that gets there.
+ */
+function ForcedList({
+  ir,
+  testRun,
+  titles,
+  onLocate,
+}: {
+  ir: WorkflowIR;
+  testRun: TestRun;
+  titles: Map<string, string>;
+  onLocate: (nodeId: string) => void;
+}) {
+  const { t } = useTranslation();
+  const entries = Object.entries(testRun.overrides);
+  return (
+    <section
+      aria-label={t('testRun.forcedCount', { count: entries.length })}
+      className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs dark:border-amber-800 dark:bg-amber-950/40"
+    >
+      <div className="flex items-center gap-2">
+        <span className="flex-1 font-semibold text-amber-900 dark:text-amber-200">
+          {t('testRun.forcedCount', { count: entries.length })}
+        </span>
+        <button
+          type="button"
+          className="flex items-center gap-1 font-medium text-amber-900 hover:underline dark:text-amber-200"
+          onClick={() => testRun.submit({})}
+        >
+          <RotateCcw className="size-3" strokeWidth={2} aria-hidden />
+          {t('testRun.restoreAll')}
+        </button>
+      </div>
+      <ul className="mt-2 flex flex-col gap-1.5">
+        {entries.map(([nodeId, value]) => {
+          const node = findNode(ir, nodeId);
+          const reached = testRun.result?.trace.some(
+            (entry) => entry.kind === 'node' && entry.nodeId === nodeId
+          );
+          return (
+            <li key={nodeId} className="flex items-start gap-2">
+              <div className="min-w-0 flex-1">
+                <p className="wrap-anywhere text-primary">{titles.get(nodeId) ?? nodeId}</p>
+                <p className="text-secondary">
+                  → {node === undefined ? String(value) : choiceLabel(node, value, t)}
+                  {reached === false && (
+                    <span className="text-muted"> · {t('testRun.notReached')}</span>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="shrink-0 text-secondary hover:text-primary hover:underline"
+                onClick={() => onLocate(nodeId)}
+              >
+                {t('testRun.locate')}
+              </button>
+              <button
+                type="button"
+                className="shrink-0 text-secondary hover:text-primary hover:underline"
+                onClick={() => testRun.force(nodeId, undefined)}
+              >
+                {t('testRun.restore')}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 function RunResult({
   ir,
   result,
-  overrides,
   titles,
-  onForce,
-  onSelectNode,
+  overrides,
+  onLocate,
 }: {
   ir: WorkflowIR;
   result: TestRunResult;
-  overrides: Overrides;
   titles: Map<string, string>;
-  onForce: (nodeId: string, value: string) => void;
-  onSelectNode: (nodeId: string) => void;
+  overrides: Overrides;
+  onLocate: (nodeId: string) => void;
 }) {
   const { t } = useTranslation();
   const { person } = result;
@@ -422,7 +338,7 @@ function RunResult({
   return (
     <section className="mt-5 border-t border-border pt-4">
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-primary">
+        <span className="min-w-0 flex-1 text-sm font-semibold wrap-anywhere text-primary">
           {person.email ?? person.id}
         </span>
         {result.ok ? (
@@ -434,6 +350,11 @@ function RunResult({
         )}
       </div>
       <p className="mt-1 text-xs text-muted">{facts.join(' · ')}</p>
+      {person.dropped !== undefined && person.dropped.length > 0 && (
+        <p className="mt-1 text-xs text-muted">
+          {t('testRun.dropped', { list: person.dropped.join(', ') })}
+        </p>
+      )}
       <details className="mt-2 text-xs">
         <summary className="cursor-pointer text-secondary">{t('testRun.startedWith')}</summary>
         <pre className="mt-1.5 overflow-auto rounded-lg bg-hover p-2 font-mono text-[11px] text-secondary">
@@ -457,18 +378,20 @@ function RunResult({
             startAt={result.startAt}
             titles={titles}
             overrides={overrides}
-            onForce={onForce}
-            onSelectNode={onSelectNode}
+            onLocate={onLocate}
           />
         ))}
         {result.ok && (
-          <Row at={offsetLabel(result.finalNow - result.startAt)}>
-            <span className="font-medium text-primary">
-              {t('testRun.ended', {
-                how: t(`testRun.outcome.${result.outcome.status}` as 'testRun.outcome.completed'),
-              })}
-              {result.outcome.reason !== undefined && ` · ${result.outcome.reason}`}
-            </span>
+          <Row
+            at={offsetLabel(result.finalNow - result.startAt)}
+            tone="end"
+            title={t('testRun.ended', {
+              how: t(`testRun.outcome.${result.outcome.status}` as 'testRun.outcome.completed'),
+            })}
+          >
+            {result.outcome.reason !== undefined && (
+              <p className="mt-0.5 text-secondary">{result.outcome.reason}</p>
+            )}
           </Row>
         )}
       </ol>
@@ -493,26 +416,68 @@ function RunResult({
   );
 }
 
+type RowTone = 'step' | 'skipped' | 'end';
+
+/**
+ * One step of the timeline: the time in its own column, then the step's full name (it wraps,
+ * never cut), then what came of it. A step on the canvas is a button that brings its node into
+ * view.
+ */
 function Row({
   at,
+  tone = 'step',
+  title,
+  onLocate,
   children,
-  onClick,
 }: {
   at: string;
-  children: ReactNode;
-  onClick?: (() => void) | undefined;
+  tone?: RowTone;
+  title: ReactNode;
+  onLocate?: (() => void) | undefined;
+  children?: ReactNode;
 }) {
   return (
-    <li className="grid grid-cols-[3.25rem_1fr] gap-x-2 border-l border-border py-1.5 pl-3 text-xs">
-      <span className="text-muted tabular-nums">{at}</span>
-      <div className="min-w-0">
-        {onClick === undefined ? (
-          children
+    <li className="relative grid grid-cols-[3rem_1fr] gap-x-3 pb-3 text-xs">
+      <span className="pt-px text-right font-medium text-muted tabular-nums">{at}</span>
+      <div className="relative min-w-0 border-l border-border pl-4">
+        <span
+          aria-hidden
+          className={cn(
+            'absolute top-1 -left-[4.5px] size-2 rounded-full',
+            tone === 'skipped'
+              ? 'border border-muted bg-card'
+              : tone === 'end'
+                ? 'bg-primary'
+                : 'bg-[var(--color-accent-text)]'
+          )}
+        />
+        {onLocate === undefined ? (
+          <p
+            className={cn(
+              'font-medium wrap-anywhere',
+              tone === 'skipped' ? 'text-secondary' : 'text-primary'
+            )}
+          >
+            {title}
+          </p>
         ) : (
-          <button type="button" onClick={onClick} className="text-left hover:underline">
-            {children}
+          <button
+            type="button"
+            onClick={onLocate}
+            className={cn(
+              'group flex max-w-full items-start gap-1 text-left font-medium wrap-anywhere hover:underline',
+              tone === 'skipped' ? 'text-secondary' : 'text-primary'
+            )}
+          >
+            <span className="min-w-0">{title}</span>
+            <Crosshair
+              className="mt-px size-3 shrink-0 text-muted opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100"
+              strokeWidth={2}
+              aria-hidden
+            />
           </button>
         )}
+        {children}
       </div>
     </li>
   );
@@ -524,138 +489,364 @@ function TraceRow({
   startAt,
   titles,
   overrides,
-  onForce,
-  onSelectNode,
+  onLocate,
 }: {
   ir: WorkflowIR;
   entry: SimulatorTraceEntry;
   startAt: number;
   titles: Map<string, string>;
   overrides: Overrides;
-  onForce: (nodeId: string, value: string) => void;
-  onSelectNode: (nodeId: string) => void;
+  onLocate: (nodeId: string) => void;
 }) {
   const { t } = useTranslation();
   const at = offsetLabel(entry.at - startAt);
+  const title = (nodeId: string) => titles.get(nodeId) ?? nodeId;
   switch (entry.kind) {
     case 'entered':
-      return (
-        <Row at={at}>
-          <span className="font-medium text-primary">{t('testRun.entered')}</span>
-        </Row>
-      );
+      return <Row at={at} title={t('testRun.entered')} />;
     case 'node': {
       const node = findNode(ir, entry.nodeId);
       /* Messages, decisions and actions say what happened on rows of their own. */
       if (node === undefined || node.type === 'message' || node.type === 'action') return null;
-      if (['branch', 'filter', 'wait_until', 'cohort', 'random_delay'].includes(node.type))
-        return null;
-      return (
-        <Row at={at} onClick={() => onSelectNode(entry.nodeId)}>
-          <span className="text-secondary">{titles.get(entry.nodeId) ?? entry.nodeId}</span>
-        </Row>
-      );
+      if (DECIDES.has(node.type) || node.type === 'random_delay') return null;
+      return <Row at={at} title={title(entry.nodeId)} onLocate={() => onLocate(entry.nodeId)} />;
     }
     case 'decision': {
       const node = findNode(ir, entry.nodeId);
       if (node === undefined) return null;
-      const options = choices(node, t);
-      let went: string;
-      if (node.type === 'random_delay')
-        went = t('testRun.drew', { wait: offsetLabel(Number(entry.value)) });
-      else
-        went =
-          options.find((option) => option.value === encode(entry.value))?.label ??
-          String(entry.value);
-      const forced = Object.hasOwn(overrides, entry.nodeId);
       return (
-        <Row at={at}>
-          <button
-            type="button"
-            onClick={() => onSelectNode(entry.nodeId)}
-            className="block max-w-full truncate text-left text-secondary hover:underline"
-          >
-            {titles.get(entry.nodeId) ?? entry.nodeId}
-          </button>
-          <div className="mt-1 flex items-center gap-2">
-            <span className="font-medium text-primary">→ {went}</span>
-            {forced && <Badge tone="amber">{t('testRun.forced')}</Badge>}
-          </div>
-          {options.length > 0 && (
-            <Select
-              size="xs"
-              className="mt-1.5 w-full"
-              aria-label={t('testRun.goOther')}
-              value={forced ? encode(overrides[entry.nodeId]) : ''}
-              options={[
-                { value: '', label: t('testRun.asIs') },
-                ...options.map((option) => ({
-                  value: option.value,
-                  label: t('testRun.goTo', { to: option.label }),
-                })),
-              ]}
-              onChange={(value) => onForce(entry.nodeId, value)}
-            />
-          )}
+        <Row at={at} title={title(entry.nodeId)} onLocate={() => onLocate(entry.nodeId)}>
+          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-semibold text-primary">→ {wentLabel(node, entry.value, t)}</span>
+            {node.type !== 'random_delay' && (
+              <DecidedBy forced={Object.hasOwn(overrides, entry.nodeId)} />
+            )}
+          </p>
         </Row>
       );
     }
     case 'message': {
       const { message } = entry;
       return (
-        <Row at={at}>
-          <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <p className="font-medium text-primary">
-                {t('testRun.sent', { channel: message.channel })}{' '}
-                <code className="font-mono">{message.template}</code>
-              </p>
-              {message.recipient !== undefined && message.channel !== 'push' && (
-                <p className="truncate text-muted">
-                  {t('testRun.wouldGo', { to: message.recipient })}
-                </p>
-              )}
-            </div>
-            {CHANNELS.includes(message.channel) && (
+        <Row
+          at={at}
+          title={t('testRun.wouldSend', { channel: message.channel, template: message.template })}
+          onLocate={() => onLocate(entry.nodeId)}
+        >
+          {message.recipient !== undefined && message.channel !== 'push' && (
+            <p className="mt-0.5 wrap-anywhere text-secondary">
+              {t('testRun.wouldGo', { to: message.recipient })}
+            </p>
+          )}
+          {/* Its own line: the name above stays whole, and the button says it really sends. */}
+          {CHANNELS.includes(message.channel) && (
+            <div className="mt-1.5">
               <TestSendButton
                 channel={message.channel as TemplateChannel}
                 templateKey={message.template}
                 props={message.props}
+                label={realSendLabel(message.channel, t)}
               />
-            )}
-          </div>
+            </div>
+          )}
         </Row>
       );
     }
     case 'skipped':
       return (
-        <Row at={at}>
-          <p className="text-muted">
-            {t('testRun.skipped', { channel: entry.channel })}{' '}
-            <code className="font-mono">{entry.template}</code>
-            {' · '}
-            {t(`testRun.skip.${entry.reason}`)}
+        <Row
+          at={at}
+          tone="skipped"
+          title={t('testRun.skipped', { channel: entry.channel, template: entry.template })}
+          onLocate={() => onLocate(entry.nodeId)}
+        >
+          <p className="mt-0.5 text-secondary">
+            {t('testRun.because', { reason: t(`testRun.skip.${entry.reason}`) })}
           </p>
         </Row>
       );
     case 'action':
       return (
-        <Row at={at}>
-          <p className="flex items-center gap-1.5 text-secondary">
-            <SquareFunction className="size-3.5" strokeWidth={2} aria-hidden />
-            <code className="font-mono">{entry.action}</code>
+        <Row
+          at={at}
+          title={
+            <span className="inline-flex items-center gap-1.5">
+              <SquareFunction className="size-3.5" strokeWidth={2} aria-hidden />
+              <code className="font-mono">{entry.action}</code>
+            </span>
+          }
+          onLocate={() => onLocate(entry.nodeId)}
+        >
+          <p className="mt-0.5">
             <Badge>{t('testRun.mocked')}</Badge>
           </p>
-          <p className="mt-0.5 truncate font-mono text-muted">{JSON.stringify(entry.args)}</p>
+          <p className="mt-0.5 font-mono wrap-anywhere text-muted">{JSON.stringify(entry.args)}</p>
         </Row>
       );
     case 'emitted':
-      return (
-        <Row at={at}>
-          <p className="text-secondary">
-            {t('testRun.emitted')} <code className="font-mono">{entry.event}</code>
-          </p>
-        </Row>
-      );
+      return <Row at={at} title={t('testRun.emitted', { event: entry.event })} />;
   }
+}
+
+/** Whether a decision came from the person's data or was forced for this run. */
+function DecidedBy({ forced }: { forced: boolean }) {
+  const { t } = useTranslation();
+  return forced ? (
+    <Badge tone="amber">{t('testRun.forced')}</Badge>
+  ) : (
+    <span className="text-muted">{t('testRun.byData')}</span>
+  );
+}
+
+/* ------------------------------ Beside a node ------------------------------ */
+
+/**
+ * What a node did in the test run, inside its details on the canvas: whether the run got there,
+ * what it decided and why, and the switch that sends it another way for this run only.
+ */
+export function NodeRunDetails({
+  node,
+  run,
+  onForce,
+}: {
+  node: NodeIR;
+  run: NodeRun;
+  onForce: (value: OverrideValue | undefined) => void;
+}) {
+  const { t } = useTranslation();
+  const ids = useId();
+  const options = DECIDES.has(node.type) ? choices(node, t) : [];
+  const { decision, message, skipped } = run;
+  const forced = run.forced !== undefined;
+  /* The explanation is of the data, whatever was forced: it says where the data goes. */
+  const byData = naturalChoice(node, decision?.explain);
+
+  return (
+    <section
+      className="mb-4 rounded-xl border border-border p-3 text-xs"
+      aria-label={t('testRun.thisRun')}
+    >
+      <p className="flex items-center gap-2 font-semibold text-primary">
+        <FlaskConical className="size-3.5 text-muted" strokeWidth={2} aria-hidden />
+        <span className="flex-1">{t('testRun.thisRun')}</span>
+        {run.at === undefined ? (
+          <span className="font-normal text-muted">{t('testRun.notReached')}</span>
+        ) : (
+          <span className="font-normal text-secondary tabular-nums">
+            {t('testRun.reachedAt', { at: run.at })}
+          </span>
+        )}
+      </p>
+
+      {decision !== undefined && (
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="font-semibold text-primary">→ {wentLabel(node, decision.value, t)}</span>
+          {node.type !== 'random_delay' && <DecidedBy forced={decision.forced} />}
+        </p>
+      )}
+      {decision?.explain !== undefined && <Explanation node={node} explain={decision.explain} />}
+      {skipped !== undefined && (
+        <p className="mt-2 text-secondary">
+          {t('testRun.skipped', { channel: skipped.channel, template: skipped.template })}
+          {' · '}
+          {t(`testRun.skip.${skipped.reason}`)}
+        </p>
+      )}
+      {message !== undefined && CHANNELS.includes(message.message.channel) && (
+        <div className="mt-2">
+          <p className="mb-1.5 text-secondary">
+            {t('testRun.wouldSend', {
+              channel: message.message.channel,
+              template: message.message.template,
+            })}
+          </p>
+          <TestSendButton
+            channel={message.message.channel as TemplateChannel}
+            templateKey={message.message.template}
+            props={message.message.props}
+            label={realSendLabel(message.message.channel, t)}
+          />
+        </div>
+      )}
+
+      {options.length > 0 && (
+        <div
+          role="group"
+          aria-labelledby={`${ids}-choose`}
+          className="mt-3 border-t border-border pt-3"
+        >
+          <p id={`${ids}-choose`} className="mb-1.5 font-medium text-secondary">
+            {t('testRun.goOther')}
+          </p>
+          <div className="flex flex-col gap-1">
+            <ChoiceButton active={!forced} onClick={() => onForce(undefined)}>
+              {t('testRun.asIs')}
+              {byData !== undefined && (
+                <span className="text-muted">
+                  {' · '}
+                  {t('testRun.dataSays', { to: choiceLabel(node, byData, t) })}
+                </span>
+              )}
+            </ChoiceButton>
+            {options.map((choice) => (
+              <ChoiceButton
+                key={String(choice.value)}
+                active={run.forced === choice.value}
+                tone="forced"
+                onClick={() => onForce(choice.value)}
+              >
+                {t('testRun.goTo', { to: choice.label })}
+              </ChoiceButton>
+            ))}
+          </div>
+          <p className="mt-2 text-muted">
+            {t('testRun.forceNote')}
+            {node.type === 'wait_until' && ` ${t('testRun.forceWaitNote')}`}
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ChoiceButton({
+  active,
+  tone = 'data',
+  onClick,
+  children,
+}: {
+  active: boolean;
+  tone?: 'data' | 'forced';
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        'flex items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors',
+        active
+          ? tone === 'forced'
+            ? 'border-amber-400 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-100'
+            : 'border-[var(--color-accent-text)] bg-[var(--color-accent-badge)] text-primary'
+          : 'border-border text-secondary hover:bg-hover hover:text-primary'
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'mt-0.5 flex size-3 shrink-0 items-center justify-center rounded-full border',
+          active ? 'border-current' : 'border-muted'
+        )}
+      >
+        {active && <span className="size-1.5 rounded-full bg-current" />}
+      </span>
+      <span className="min-w-0">{children}</span>
+    </button>
+  );
+}
+
+/** Where the data takes a branch or filter, from its explanation. */
+function naturalChoice(
+  node: NodeIR,
+  explain: ConditionExplanation[] | undefined
+): OverrideValue | undefined {
+  if (explain === undefined) return undefined;
+  if (node.type === 'branch') return explain.findIndex((part) => part.holds);
+  if (node.type === 'filter') return explain[0]?.holds;
+  return undefined;
+}
+
+/** Each condition the node weighed, with whether it held and the value it saw. */
+function Explanation({ node, explain }: { node: NodeIR; explain: ConditionExplanation[] }) {
+  const { t } = useTranslation();
+  const firstHeld = node.type === 'branch' ? explain.findIndex((part) => part.holds) : -1;
+  return (
+    <div className="mt-2 flex flex-col gap-1.5">
+      <p className="font-medium text-secondary">{t('testRun.why')}</p>
+      {explain.map((part, index) => (
+        <div
+          key={index}
+          className={cn(
+            'rounded-lg bg-hover p-2',
+            index === firstHeld && 'ring-1 ring-[var(--color-accent-text)]'
+          )}
+        >
+          <p className="mb-1 flex items-start gap-2 font-medium text-primary">
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              {node.type === 'branch' ? choiceLabel(node, index, t) : t('testRun.condition')}
+            </span>
+            <Holds holds={part.holds} />
+          </p>
+          <ExplainTree part={part} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Holds({ holds }: { holds: boolean }) {
+  const { t } = useTranslation();
+  return holds ? (
+    <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-green-700 dark:text-green-400">
+      <Check className="size-3" strokeWidth={3} aria-hidden />
+      {t('testRun.holds')}
+    </span>
+  ) : (
+    <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-muted">
+      <X className="size-3" strokeWidth={3} aria-hidden />
+      {t('testRun.fails')}
+    </span>
+  );
+}
+
+function ExplainTree({ part }: { part: ConditionExplanation }) {
+  const { t } = useTranslation();
+  if (part.kind === 'leaf') {
+    return (
+      <div className="flex flex-col gap-0.5">
+        <ConditionLine condition={part.condition} className="wrap-anywhere" />
+        {'actual' in part && (
+          <span className="text-muted">
+            {t('testRun.actual', {
+              value:
+                part.actual === null || part.actual === undefined
+                  ? t('testRun.empty')
+                  : JSON.stringify(part.actual),
+            })}
+          </span>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      {part.kind === 'segment' && (
+        <p className="text-secondary">{t('testRun.inSegment', { segment: part.segment })}</p>
+      )}
+      {part.kind !== 'segment' && (part.kind === 'not' || part.children.length > 1) && (
+        <p className="text-muted">{t(`testRun.group.${part.kind}`)}</p>
+      )}
+      <ul className="flex flex-col gap-1 border-l border-border pl-2">
+        {part.children.map((child, index) => (
+          <li key={index} className="flex items-start gap-1.5">
+            <span
+              aria-label={child.holds ? t('testRun.holds') : t('testRun.fails')}
+              className={cn(
+                'mt-px font-semibold',
+                child.holds ? 'text-green-700 dark:text-green-400' : 'text-muted'
+              )}
+            >
+              {child.holds ? '✓' : '✗'}
+            </span>
+            <div className="min-w-0 flex-1">
+              <ExplainTree part={child} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }

@@ -12,8 +12,9 @@ import { PushThumbnail } from '../../components/push-thumbnail';
 import { Select } from '../../components/select';
 import { Tabs } from '../../components/tabs';
 import { findNode } from '../../components/template-refs';
-import { TestRunPanel } from '../../components/test-run-panel';
-import { type CanvasRun, WorkflowCanvas } from '../../components/workflow-canvas';
+import { NodeRunDetails, TestRunPanel } from '../../components/test-run-panel';
+import { useTestRun } from '../../components/test-run-state';
+import { WorkflowCanvas } from '../../components/workflow-canvas';
 import {
   WORKFLOW_STATES,
   WorkflowList,
@@ -266,9 +267,18 @@ function CanvasTab() {
     if (open) sessionStorage.setItem(`${TESTING_KEY}:${id}`, '1');
     else sessionStorage.removeItem(`${TESTING_KEY}:${id}`);
   };
-  const [run, setRun] = useState<CanvasRun | undefined>();
-
   const ir = lookup(config.workflows, id);
+  /* One run for the page: the panel and the details beside a node read and force the same one. */
+  const testRun = useTestRun(id, ir, testing);
+  /* Asked to bring a node into view (a timeline step, a forced choice); `n` asks again. */
+  const [focus, setFocus] = useState<{ id: string; n: number } | undefined>();
+  const locate = useCallback(
+    (nodeId: string) => {
+      select(nodeId);
+      setFocus((last) => ({ id: nodeId, n: (last?.n ?? 0) + 1 }));
+    },
+    [select]
+  );
   const selected =
     ir !== undefined && selectedId !== undefined ? findNode(ir, selectedId) : undefined;
   const loc = selected?.meta?.loc;
@@ -351,6 +361,29 @@ function CanvasTab() {
     );
   }
 
+  const nodeRun = testing && selected !== undefined ? testRun.nodeRun(selected.id) : undefined;
+  const inspector =
+    selected === undefined ? undefined : (
+      <NodeInspector
+        node={selected}
+        beside={testing}
+        {...(source !== undefined ? { source } : {})}
+        {...(preview !== undefined ? { preview } : {})}
+        {...(nodeRun !== undefined
+          ? {
+              run: (
+                <NodeRunDetails
+                  node={selected}
+                  run={nodeRun}
+                  onForce={(value) => testRun.force(selected.id, value)}
+                />
+              ),
+            }
+          : {})}
+        onClose={() => select(undefined)}
+      />
+    );
+
   return (
     /* The exception to the shell's one-scrollport rule: this pane is pinned to
        the viewport rather than growing the page. */
@@ -373,7 +406,9 @@ function CanvasTab() {
           {...(stats !== undefined ? { stats } : {})}
           selectedId={selectedId}
           onSelectNode={select}
-          run={testing ? run : undefined}
+          run={testing ? testRun.canvas : undefined}
+          focus={focus}
+          {...(testing && inspector !== undefined ? { detail: inspector } : {})}
         />
       </div>
       {!testing && (
@@ -393,9 +428,9 @@ function CanvasTab() {
         <div className="absolute top-4 right-4 z-10 flex max-h-[calc(100%-2rem)]">
           <TestRunPanel
             ir={ir}
+            testRun={testRun}
             onClose={() => toggleTesting(false)}
-            onRun={setRun}
-            onSelectNode={select}
+            onLocate={locate}
           />
         </div>
       )}
@@ -414,20 +449,9 @@ function CanvasTab() {
         Capped to the pane's height so a long inspector scrolls inside itself.
         z-10 clears react-flow's own panels (controls sit at z-5).
       */}
-      {selected !== undefined && (
-        <div
-          className={clsx(
-            'absolute top-4 z-10 flex max-h-[calc(100%-2rem)]',
-            testing ? 'right-[26rem]' : 'right-4'
-          )}
-        >
-          <NodeInspector
-            node={selected}
-            {...(source !== undefined ? { source } : {})}
-            {...(preview !== undefined ? { preview } : {})}
-            onClose={() => select(undefined)}
-          />
-        </div>
+      {/* With a test run, the details sit beside their node on the canvas instead. */}
+      {!testing && inspector !== undefined && (
+        <div className="absolute top-4 right-4 z-10 flex max-h-[calc(100%-2rem)]">{inspector}</div>
       )}
     </div>
   );

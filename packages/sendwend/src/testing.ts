@@ -5,7 +5,7 @@ import { type Duration, durationIR } from './dsl/base';
 import type { EventRef } from './dsl/refs';
 import { RegistryActionInvoker } from './engine/actions';
 import { hashToBucket } from './engine/bucket';
-import { DEVICES_UPDATED_EVENT, profileUpdatedEvent } from './engine/condition';
+import { DEVICES_UPDATED_EVENT, payloadScalar, profileUpdatedEvent } from './engine/condition';
 import { runJourney } from './engine/interpreter';
 import type {
   EngineStep,
@@ -109,6 +109,16 @@ export interface SimulatorScenario {
 
 export type SimulatorOverride = number | boolean | string;
 
+/**
+ * Why a condition held or not, as it was evaluated: the groups with their parts, a segment with
+ * its own condition, and for a profile or trigger-payload comparison the value that was read
+ * (`null` when the person had none).
+ */
+export type ConditionExplanation =
+  | { kind: 'and' | 'or' | 'not'; holds: boolean; children: ConditionExplanation[] }
+  | { kind: 'segment'; segment: string; holds: boolean; children: ConditionExplanation[] }
+  | { kind: 'leaf'; condition: ConditionIR; holds: boolean; actual?: ScalarIR | null };
+
 /** What the run did, in order — what the Studio's test run draws on the canvas. */
 export type SimulatorTraceEntry =
   | { kind: 'entered'; at: number }
@@ -124,6 +134,11 @@ export type SimulatorTraceEntry =
       at: number;
       value: number | boolean | string;
       forced: boolean;
+      /**
+       * Each condition the node weighed, explained at the moment it decided: a branch's cases in
+       * order, a filter's one. Absent for the other nodes.
+       */
+      explain?: ConditionExplanation[];
     }
   | { kind: 'message'; nodeId: string; at: number; message: OutboundMessage }
   | {
@@ -488,8 +503,64 @@ export function createSimulator<C extends Contract | undefined = Contract | unde
     const trace: SimulatorTraceEntry[] = [];
     const overrides = scenario.overrides ?? {};
     const nodes = indexNodes(workflow.flow);
-    const decided = (nodeId: string, value: number | boolean | string, forced: boolean) => {
-      trace.push({ kind: 'decision', nodeId, at: now, value, forced });
+    const decided = (
+      nodeId: string,
+      value: number | boolean | string,
+      forced: boolean,
+      explain?: ConditionExplanation[]
+    ) => {
+      trace.push({
+        kind: 'decision',
+        nodeId,
+        at: now,
+        value,
+        forced,
+        ...(explain === undefined ? {} : { explain }),
+      });
+    };
+
+    /* The same question the interpreter asks (`holds` in engine/interpreter.ts), part by part. */
+    const explainCondition = async (condition: ConditionIR): Promise<ConditionExplanation> => {
+      switch (condition.type) {
+        case 'and':
+        case 'or': {
+          const children = await Promise.all(condition.conditions.map(explainCondition));
+          const holds =
+            condition.type === 'and'
+              ? children.every((child) => child.holds)
+              : children.some((child) => child.holds);
+          return { kind: condition.type, holds, children };
+        }
+        case 'not': {
+          const child = await explainCondition(condition.condition);
+          return { kind: 'not', holds: !child.holds, children: [child] };
+        }
+        case 'segment': {
+          const named = segments.get(condition.segment);
+          const children = named === undefined ? [] : [await explainCondition(named)];
+          const holds = await facts.holds(condition, { now, triggerPayload: triggerPayload ?? {} });
+          return { kind: 'segment', segment: condition.segment, holds, children };
+        }
+        default: {
+          const holds = await facts.holds(condition, { now, triggerPayload: triggerPayload ?? {} });
+          let actual: ScalarIR | null | undefined;
+          if (condition.type === 'property') {
+            actual = condition.path === 'userId' ? userId : (profile[condition.path] ?? null);
+          } else if (condition.type === 'trigger_payload') {
+            actual = payloadScalar(triggerPayload, condition.path) ?? null;
+          }
+          return { kind: 'leaf', condition, holds, ...(actual === undefined ? {} : { actual }) };
+        }
+      }
+    };
+    const explainAll = async (
+      conditions: readonly ConditionIR[]
+    ): Promise<ConditionExplanation[] | undefined> => {
+      try {
+        return await Promise.all(conditions.map(explainCondition));
+      } catch {
+        return undefined; // an explanation is an extra: never the reason a run fails
+      }
     };
 
     /*
@@ -504,12 +575,14 @@ export function createSimulator<C extends Contract | undefined = Contract | unde
       const forced = overrides[node.id];
       if (node.type === 'branch' && what === 'eval') {
         const value = typeof forced === 'number' ? forced : ((await fn()) as number);
-        decided(node.id, value, typeof forced === 'number');
+        const explain = await explainAll(node.cases.map((c) => c.condition));
+        decided(node.id, value, typeof forced === 'number', explain);
         return value as T;
       }
       if (node.type === 'filter' && what === 'eval') {
         const value = typeof forced === 'boolean' ? forced : ((await fn()) as boolean);
-        decided(node.id, value, typeof forced === 'boolean');
+        const explain = await explainAll([node.condition]);
+        decided(node.id, value, typeof forced === 'boolean', explain);
         return value as T;
       }
       if (node.type === 'random_delay' && what === 'roll') {

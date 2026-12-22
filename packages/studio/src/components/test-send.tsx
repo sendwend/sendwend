@@ -87,6 +87,8 @@ export interface TestSendButtonProps {
   blocked?: boolean;
   /** A push as the preview shows it, for a browser that no push service reaches. */
   push?: LocalPush | undefined;
+  /** The button's words in place of "Send test" (a test run says where it really goes). */
+  label?: string | undefined;
 }
 
 /**
@@ -153,6 +155,7 @@ function useTestSend<T>({
 }
 
 function TestSendPopover<T>({
+  label,
   title,
   open,
   setOpen,
@@ -161,6 +164,7 @@ function TestSendPopover<T>({
   blocked,
   children,
 }: {
+  label?: string | undefined;
   title: string;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -208,7 +212,7 @@ function TestSendPopover<T>({
         {...getReferenceProps()}
       >
         <Send size={14} strokeWidth={2} aria-hidden />
-        {t('emails.testSend.button')}
+        {label ?? t('emails.testSend.button')}
       </Button>
       {open && (
         <FloatingPortal>
@@ -318,7 +322,7 @@ function Loading({ error, text }: { error: Error | null; text?: string }) {
 
 /* ---------------------------------- Email --------------------------------- */
 
-function EmailTest({ templateKey, props, blocked = false }: TestProps) {
+function EmailTest({ templateKey, props, blocked = false, label }: TestProps) {
   const { t } = useTranslation();
   const [to, setTo] = useState(() => localStorage.getItem(RECIPIENT_KEY) ?? '');
   const toId = useId();
@@ -354,6 +358,7 @@ function EmailTest({ templateKey, props, blocked = false }: TestProps) {
 
   return (
     <TestSendPopover
+      label={label}
       title={t('emails.testSend.title')}
       open={open}
       setOpen={setOpen}
@@ -457,6 +462,7 @@ function WebhookTest({
   templateKey,
   props,
   blocked = false,
+  label,
 }: TestProps & { channel: 'slack' | 'discord' }) {
   const { t } = useTranslation();
   const service = SERVICE[channel];
@@ -499,6 +505,7 @@ function WebhookTest({
 
   return (
     <TestSendPopover
+      label={label}
       title={t('emails.testSend.postTitle', { service: service.name })}
       open={open}
       setOpen={setOpen}
@@ -568,7 +575,7 @@ const PLATFORMS: readonly Platform[] = ['web', 'ios', 'android'];
 const storedPlatform = (): Platform =>
   PLATFORMS.find((platform) => platform === localStorage.getItem(PLATFORM_KEY)) ?? 'web';
 
-function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
+function PushTest({ templateKey, props, blocked = false, push, label }: TestProps) {
   const { t } = useTranslation();
   const id = useId();
   const [platform, setPlatform] = useState(storedPlatform);
@@ -669,6 +676,7 @@ function PushTest({ templateKey, props, blocked = false, push }: TestProps) {
 
   return (
     <TestSendPopover
+      label={label}
       title={t('emails.testSend.pushTitle')}
       open={open}
       setOpen={setOpen}

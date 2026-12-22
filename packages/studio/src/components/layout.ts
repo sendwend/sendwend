@@ -73,7 +73,7 @@ export interface CanvasEdge {
    */
   data?: { anchor: 'source' | 'target'; lane?: number };
   /** The connector's stroke, set over the default one (a test run lights its path). */
-  style?: { stroke: string; strokeWidth?: number; opacity?: number };
+  style?: { stroke: string; strokeWidth?: number; strokeDasharray?: string; opacity?: number };
 }
 
 /**
