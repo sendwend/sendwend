@@ -129,7 +129,7 @@ export function useSelectMenu({
           style={floatingStyles}
           {...getFloatingProps()}
           className={cn(
-            'flex flex-col overflow-y-auto rounded-xl border border-transparent bg-card p-1 shadow-lg ring-1 ring-edge outline-hidden',
+            'z-50 flex flex-col overflow-y-auto rounded-xl border border-transparent bg-card p-1 shadow-lg ring-1 ring-edge outline-hidden',
             menuClassName
           )}
         >

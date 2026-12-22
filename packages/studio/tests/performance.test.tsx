@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { Performance, duration } from '../src/app/performance';
+import { Performance, duration } from '../src/app/home/performance';
 import { MetricCard } from '../src/components/metric-card';
 import type { PerformanceReport, PerformanceTotals } from '../src/config';
 import { likeContains, uuidFloor } from '../src/postgres';

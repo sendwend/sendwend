@@ -17,6 +17,7 @@ import {
 } from 'sendwend';
 import type { ResolvedStudioConfig } from '../config';
 import { lookup } from './lookup';
+import { messageOf } from './message-of';
 
 /**
  * What the studio reads out of a template definition.
@@ -95,7 +96,7 @@ function failureOf(error: unknown, phase: TemplateFailure['phase']): TemplateFai
   if (error instanceof TemplateValidationError) return { phase: error.phase, issues: error.issues };
   return {
     phase,
-    issues: [{ path: '', message: error instanceof Error ? error.message : String(error) }],
+    issues: [{ path: '', message: messageOf(error) }],
   };
 }
 

@@ -13,23 +13,27 @@ import {
 } from 'sendwend/transports';
 import { type Plugin, type ViteDevServer, loadEnv } from 'vite';
 import { parseDevVars } from '../cloudflare-config';
-export { TestSendError } from './test-send-request';
+import { RequestError, messageOf, readBody, sendJson } from './http';
+import { findTestPerson, parseTestRunRequest, runWorkflowTest } from './test-run';
 import {
   PUSH_WORKER,
-  WEBHOOK_CHANNELS,
   findDevices,
-  isWebhookChannel,
   parseDevicesRequest,
   parsePushRequest,
-  parseWebhookRequest,
   pushStatus,
   sendTestPush,
-  sendTestWebhook,
   studioVapidKeys,
-  webhookStatus,
-} from './test-send-channels';
+} from './test-send-push';
 import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
+import {
+  WEBHOOK_CHANNELS,
+  isWebhookChannel,
+  parseWebhookRequest,
+  sendTestWebhook,
+  webhookStatus,
+} from './test-send-webhook';
 
+export { TestSendError } from './test-send-request';
 /**
  * Test send: one email template, rendered on the dev server exactly as the Worker renders it
  * (`registryRenderer`), sent to one address through a real provider, so the developer sees it in
@@ -138,10 +142,7 @@ export function reactEmailRelayTransport(fetchImpl: typeof fetch = fetch): Email
           body: JSON.stringify({ to: message.to, subject: message.subject, html: message.html }),
         });
       } catch (error) {
-        throw new Error(
-          `react.email relay: no answer (${error instanceof Error ? error.message : String(error)})`,
-          { cause: error }
-        );
+        throw new Error(`react.email relay: no answer (${messageOf(error)})`, { cause: error });
       }
       if (response.status === 429) {
         throw new Error('react.email relay: too many test sends, try again in about a minute');
@@ -284,10 +285,7 @@ export async function sendTestEmail(options: {
     if (isValidationError(error)) {
       throw new TestSendError(422, 'the props do not match the template', error.issues);
     }
-    throw new TestSendError(
-      422,
-      `the template failed to render: ${error instanceof Error ? error.message : String(error)}`
-    );
+    throw new TestSendError(422, `the template failed to render: ${messageOf(error)}`);
   }
   const { subject } = rendered;
   const headers = unsubscribeHeaders(rendered.unsubscribeUrl, undefined);
@@ -305,7 +303,7 @@ export async function sendTestEmail(options: {
       idempotencyKey: `studio-test:${randomUUID()}`,
     });
   } catch (error) {
-    throw new TestSendError(502, error instanceof Error ? error.message : String(error));
+    throw new TestSendError(502, messageOf(error));
   }
   return {
     provider,
@@ -313,19 +311,6 @@ export async function sendTestEmail(options: {
     subject,
     ...(sent.providerMessageId === undefined ? {} : { providerMessageId: sent.providerMessageId }),
   };
-}
-
-function readBody(req: IncomingMessage, limit = 1_000_000): Promise<string> {
-  return new Promise((resolveBody, reject) => {
-    let body = '';
-    req.setEncoding('utf8');
-    req.on('data', (chunk: string) => {
-      body += chunk;
-      if (body.length > limit) reject(new TestSendError(413, 'the body is too large'));
-    });
-    req.on('end', () => resolveBody(body));
-    req.on('error', reject);
-  });
 }
 
 /**
@@ -343,12 +328,6 @@ export function testSendPlugin(options: {
 }): Plugin {
   const { cwd, configPath, rejection, stats } = options;
   const envDirs = [cwd, dirname(configPath)];
-  const sendJson = (res: ServerResponse, status: number, body: unknown): void => {
-    res.statusCode = status;
-    res.setHeader('content-type', 'application/json');
-    res.setHeader('cache-control', 'no-store');
-    res.end(JSON.stringify(body));
-  };
   let server: ViteDevServer | undefined;
 
   /** One request's work: its answer, or the reason and the field paths of what it refused. */
@@ -360,7 +339,7 @@ export function testSendPlugin(options: {
       const failure =
         error instanceof TestSendError
           ? error
-          : new TestSendError(500, error instanceof Error ? error.message : String(error));
+          : new TestSendError(error instanceof RequestError ? error.status : 500, messageOf(error));
       server?.config.logger.error(`[sendwend] test send failed: ${failure.message}`);
       sendJson(res, failure.status, {
         error: failure.message,
@@ -400,6 +379,29 @@ export function testSendPlugin(options: {
       return result;
     },
   };
+  /*
+   * A workflow's test run (server/test-run.ts): it sends nothing, so it needs no provider, but it
+   * reads a person and runs the project's code, so it takes the same own-origin JSON POST.
+   */
+  senders['/workflow'] = async (dev, body) => {
+    const request = parseTestRunRequest(body);
+    const result = await runWorkflowTest({
+      config: await projectConfig(dev),
+      request,
+      stats: await stats(dev),
+    });
+    dev.config.logger.info(
+      `[sendwend] test run of '${request.workflow}': ${result.ok ? result.outcome.status : 'failed'}`
+    );
+    return result;
+  };
+  /* Who a test run would start from, and with what: the Find step, before anything runs. */
+  senders['/workflow/person'] = async (dev, body) =>
+    findTestPerson({
+      config: await projectConfig(dev),
+      request: parseTestRunRequest(body),
+      stats: await stats(dev),
+    });
   /* A POST, though it only reads: an email address does not belong in a URL. */
   senders['/devices'] = async (dev, body) => {
     const { who, platform } = parseDevicesRequest(body);

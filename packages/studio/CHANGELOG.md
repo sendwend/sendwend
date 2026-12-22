@@ -1,5 +1,26 @@
 # @sendwend/studio
 
+## 3.12.0
+
+### Minor Changes
+
+- 9938c55: Home gains a Deliverability section: bounce, spam complaint and unsubscribe rates, the suppression list, and an alert when a rate passes a provider's limit. A status button at the page's top right gives the sender standing and opens the SPF/DKIM/DMARC checks of every sending domain; a record or key that is not set up is a strip across the top of Home until it is fixed. Bounces and complaints are read from the email provider's suppression list (Resend, Cloudflare Email Service, SES); `StatsSource` gains an optional `deliverability` method, which `postgresStats` implements.
+- 85cbe8c: Studio: test a workflow from its canvas. Enter an email or user id (or none, for a made-up person), and the journey runs in memory on a fast clock: the canvas lights the path taken, the panel lists every step, why each branch went the way it did, and every message, which can be sent to yourself with the template test send. Any branch, filter, wait or cohort can be forced the other way. `sendwend/testing`'s simulator gains `trace`, `overrides` and `mockActions` for it.
+
+  `@sendwend/studio` now depends on `@electric-sql/pglite` (it was a dev dependency): the test run's simulator answers conditions with it.
+
+### Patch Changes
+
+- Updated dependencies [85cbe8c]
+  - sendwend@16.8.0
+
+## 3.11.3
+
+### Patch Changes
+
+- Updated dependencies [0503509]
+  - sendwend@16.7.0
+
 ## 3.11.2
 
 ### Patch Changes

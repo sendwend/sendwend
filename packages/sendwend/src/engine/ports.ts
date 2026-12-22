@@ -422,6 +422,12 @@ export interface JourneyContext {
   validator?: MessageValidator | undefined;
   /** Reporting hooks (positions and copies); without one, nothing is reported. */
   observer?: JourneyObserver | undefined;
+  /**
+   * Simulation only (`sendwend/testing`, the Studio's test run): the arm a cohort node puts
+   * the user in, in place of the hash, so every arm of a split can be tried. Undefined, or an
+   * arm name the node lacks, keeps the hash. No host sets it.
+   */
+  cohortArm?: ((nodeId: string) => string | undefined) | undefined;
 }
 
 /**

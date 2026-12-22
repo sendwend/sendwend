@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
-import type { PerformanceTotals, StatsSource } from '../config';
-import { Trends } from './trends';
+import type { PerformanceTotals, StatsSource } from '../../config';
+import { Trends } from '../trends';
 
 /** Milliseconds as a person reads them: `8 ms`, `1.2 s`, `3.5 min`. */
 export function duration(ms: number): string {

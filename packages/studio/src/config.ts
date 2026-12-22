@@ -445,6 +445,99 @@ export interface PerformanceReport {
   days: (PerformanceTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
 }
 
+/**
+ * How email is landing, over a whole range or in one day of it. Sending, delivery and opt-outs are
+ * Sendwend's own facts. Bounces and complaints are what the mailbox providers answered later: the
+ * studio reads them from the provider's suppression list (Resend, Cloudflare Email Service, SES),
+ * where every address that bounced hard or complained lands, whether or not the project takes the
+ * provider's reports. They are null where nobody reported them, which is not a zero.
+ */
+export interface DeliverabilityTotals {
+  /** Emails handed to the transport. */
+  sent: number;
+  /** Of those, the ones it accepted. */
+  delivered: number;
+  /** Addresses that bounced for good: they do not exist, or refuse mail. */
+  bouncedHard: number | null;
+  /** Temporary bounces (a full mailbox, a server that was down); null where not reported. */
+  bouncedSoft: number | null;
+  /** Recipients who marked a message as spam. */
+  complained: number | null;
+  /** Recipients who unsubscribed from a message (its topic, or all email). */
+  unsubscribed: number;
+  /**
+   * People the engine will not email at the end of the day or range: opted out of all email, plus
+   * the addresses on the provider's suppression list where it is read. A stock, not a flow.
+   */
+  suppressed: number;
+  /**
+   * Of `suppressed`, the people opted out because an address of theirs bounced (the provider's
+   * report, where the project takes them). Their addresses are on the provider's list too, so
+   * reading it does not count them again. Someone opted out by a complaint is not told apart
+   * here: the engine records it as an unsubscribe, so that rare person may count twice.
+   */
+  suppressedBounced?: number;
+}
+
+/** Where a report's bounces and complaints came from, and why they may be missing. */
+export interface DeliverabilityFeedback {
+  provider: 'resend' | 'cloudflare' | 'ses';
+  /**
+   * `ok`: read. `forbidden`: the key works for sending but may not read the suppression list.
+   * `failed`: the provider did not answer (the message says how).
+   */
+  status: 'ok' | 'forbidden' | 'failed';
+  message?: string;
+  /** The suppression list was longer than the studio reads; the oldest entries are left out. */
+  truncated?: boolean;
+}
+
+/** The range as a whole and day by day, every day present, oldest first. */
+export interface DeliverabilityReport {
+  totals: DeliverabilityTotals;
+  days: (DeliverabilityTotals & { /** ISO `YYYY-MM-DD`. */ date: string })[];
+  /** Set where the studio read a provider for the bounces and complaints. */
+  feedback?: DeliverabilityFeedback;
+  /**
+   * A fast-forwarded environment's clock (`now - (anchor - t) × scale`, in epoch ms), so the
+   * provider's real timestamps land on the same journey days as the report's own counts.
+   */
+  journeyClock?: { now: number; anchor: number; scale: number };
+  /** The IANA zone the days were cut in, so the provider's timestamps are cut the same way. */
+  timeZone?: string;
+}
+
+/**
+ * One of a sending domain's DNS checks. `unknown` is a check that could not decide (no DKIM key
+ * under any selector tried), which is not a failure.
+ */
+export interface DomainCheck {
+  status: 'pass' | 'warn' | 'fail' | 'unknown';
+  /** Why it is not a pass. */
+  reason?:
+    | 'missing'
+    | 'multiple'
+    | 'allowsAnyone'
+    | 'neutral'
+    | 'monitorOnly'
+    | 'invalid'
+    | 'noSelector';
+  /** The record found, as published. */
+  record?: string;
+  /** DKIM: the selector whose key was found. */
+  selector?: string;
+}
+
+/** How a domain the email templates send from is set up in DNS (the dev server looks it up). */
+export interface DomainAuth {
+  domain: string;
+  spf: DomainCheck;
+  dkim: DomainCheck;
+  dmarc: DomainCheck;
+  /** ISO time of the lookup. */
+  checkedAt: string;
+}
+
 /** A segment over a range, or on one day of it. Everything is about its current members. */
 export interface SegmentTotals {
   /** Its size at the end of the day or range; null before the first one was recorded. */
@@ -636,6 +729,10 @@ export interface StatsSource {
   performance?: (
     range: Pick<StatsRange, 'from' | 'to'>
   ) => Promise<PerformanceReport> | PerformanceReport;
+  /** Bounces, complaints, unsubscribes and the suppression list (Home's Deliverability cards). */
+  deliverability?: (
+    range: Pick<StatsRange, 'from' | 'to'>
+  ) => Promise<DeliverabilityReport> | DeliverabilityReport;
   /** Size per segment. */
   segments?: () => Promise<SegmentReport[]> | SegmentReport[];
   /** One segment's numbers (its page): who can be reached, who is joining, how they respond. */

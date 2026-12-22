@@ -1,5 +1,19 @@
 # sendwend
 
+## 16.8.0
+
+### Minor Changes
+
+- 85cbe8c: Studio: test a workflow from its canvas. Enter an email or user id (or none, for a made-up person), and the journey runs in memory on a fast clock: the canvas lights the path taken, the panel lists every step, why each branch went the way it did, and every message, which can be sent to yourself with the template test send. Any branch, filter, wait or cohort can be forced the other way. `sendwend/testing`'s simulator gains `trace`, `overrides` and `mockActions` for it.
+
+  `@sendwend/studio` now depends on `@electric-sql/pglite` (it was a dev dependency): the test run's simulator answers conditions with it.
+
+## 16.7.0
+
+### Minor Changes
+
+- 0503509: Bounces and complaints stop email. `POST /feedback/resend` takes Resend's webhooks (signed with `RESEND_WEBHOOK_SECRET`) and `POST /feedback/ses` takes SES's notifications over SNS (signature checked, only from the topics in `SES_FEEDBACK_TOPIC_ARN`). A permanent bounce or a spam complaint gives the copy's owner the channel-wide email opt-out, so no email with a topic goes to them and `reachable('email')` turns false; transactional email still goes out. A complaint also marks the copy unsubscribed, and a bounce marks it undelivered with the reason `bounced`. The copy is found by the provider's message id, through a new partial index, `message_provider_message_id_index`: regenerate the drizzle schema and migrate (on a large table, create it `CONCURRENTLY`, as the README shows). Table specs gain `partialIndexes`, rendered in both the DDL and the drizzle schema.
+
 ## 16.6.0
 
 ### Minor Changes

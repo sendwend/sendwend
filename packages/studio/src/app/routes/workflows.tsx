@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { Outlet, createRoute, useLocation, useNavigate, useParams } from '@tanstack/react-router';
 import { clsx } from 'clsx';
+import { FlaskConical } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Button } from '../../components/button';
 import { EmailThumbnail } from '../../components/email-thumbnail';
 import { SearchInput } from '../../components/input/search-input';
 import { NodeInspector, type NodeSource } from '../../components/node-inspector';
@@ -10,6 +12,7 @@ import { PushThumbnail } from '../../components/push-thumbnail';
 import { Select } from '../../components/select';
 import { Tabs } from '../../components/tabs';
 import { findNode } from '../../components/template-refs';
+import { TestRunPanel, useTestRun } from '../../components/test-run';
 import { WorkflowCanvas } from '../../components/workflow-canvas';
 import {
   WORKFLOW_STATES,
@@ -223,6 +226,7 @@ export const workflowDetailRoute = createRoute({
 /* --------------------------------- Canvas --------------------------------- */
 
 const SELECTION_KEY = 'sendwend-studio:canvas-selection';
+const TESTING_KEY = 'sendwend-studio:test-run-open';
 
 /** The node last selected on `workflowId`'s canvas in this tab, if any. */
 export function rememberedSelection(workflowId: string): string | undefined {
@@ -258,7 +262,27 @@ export function CanvasTab() {
     [id]
   );
 
+  /* The test run panel stays open across reloads, like the selection. */
+  const [testing, setTesting] = useState<boolean>(
+    () => sessionStorage.getItem(`${TESTING_KEY}:${id}`) === '1'
+  );
+  const toggleTesting = (open: boolean) => {
+    setTesting(open);
+    if (open) sessionStorage.setItem(`${TESTING_KEY}:${id}`, '1');
+    else sessionStorage.removeItem(`${TESTING_KEY}:${id}`);
+  };
   const ir = lookup(config.workflows, id);
+  /* Asked to bring a node into view (a step of the run, a forced choice); `n` asks again. */
+  const [focus, setFocus] = useState<{ id: string; n: number } | undefined>();
+  const locate = useCallback(
+    (nodeId: string) => {
+      select(nodeId);
+      setFocus((last) => ({ id: nodeId, n: (last?.n ?? 0) + 1 }));
+    },
+    [select]
+  );
+  /* One run for the page; walking it a step at a time brings each step's node into view. */
+  const testRun = useTestRun(id, ir, testing, locate);
   const selected =
     ir !== undefined && selectedId !== undefined ? findNode(ir, selectedId) : undefined;
   const loc = selected?.meta?.loc;
@@ -341,6 +365,16 @@ export function CanvasTab() {
     );
   }
 
+  const inspector =
+    selected === undefined ? undefined : (
+      <NodeInspector
+        node={selected}
+        {...(source !== undefined ? { source } : {})}
+        {...(preview !== undefined ? { preview } : {})}
+        onClose={() => select(undefined)}
+      />
+    );
+
   return (
     /* The exception to the shell's one-scrollport rule: this pane is pinned to
        the viewport rather than growing the page. */
@@ -351,16 +385,46 @@ export function CanvasTab() {
         has nothing definite to resolve against — it collapses to zero. Filling
         an already-positioned parent sidesteps percentage resolution entirely.
       */}
-      <div className="absolute inset-0">
+      {/*
+        With the test run open, the canvas gives up the panel's column rather than sitting
+        under it, and remounts so react-flow fits the graph to what is left.
+      */}
+      <div className={clsx('absolute inset-y-0 left-0', testing ? 'right-[25rem]' : 'right-0')}>
         <WorkflowCanvas
-          key={id}
+          key={`${id}:${testing ? 'test' : 'view'}`}
           ir={ir}
           colorMode={resolved}
           {...(stats !== undefined ? { stats } : {})}
           selectedId={selectedId}
           onSelectNode={select}
+          run={testing ? testRun.canvas : undefined}
+          focus={focus}
         />
       </div>
+      {!testing && (
+        <div className="absolute top-4 left-4 z-10">
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-2 bg-card"
+            onClick={() => toggleTesting(true)}
+          >
+            <FlaskConical size={14} strokeWidth={2} aria-hidden />
+            {t('testRun.open')}
+          </Button>
+        </div>
+      )}
+      {testing && (
+        <div className="absolute top-4 right-4 z-10 flex max-h-[calc(100%-2rem)]">
+          <TestRunPanel
+            ir={ir}
+            testRun={testRun}
+            onClose={() => toggleTesting(false)}
+            selectedId={selectedId}
+            onLocate={locate}
+          />
+        </div>
+      )}
       {/* The graph is the code's and stays; only the count of people on each step is missing. */}
       {statsQuery.isError && (
         <LoadError
@@ -376,15 +440,10 @@ export function CanvasTab() {
         Capped to the pane's height so a long inspector scrolls inside itself.
         z-10 clears react-flow's own panels (controls sit at z-5).
       */}
-      {selected !== undefined && (
-        <div className="absolute top-4 right-4 z-10 flex max-h-[calc(100%-2rem)]">
-          <NodeInspector
-            node={selected}
-            {...(source !== undefined ? { source } : {})}
-            {...(preview !== undefined ? { preview } : {})}
-            onClose={() => select(undefined)}
-          />
-        </div>
+      {/* With a test run open, the run's panel is the one place to read: a node picked on the
+          canvas is found there, among the run's steps, rather than in a second card. */}
+      {!testing && inspector !== undefined && (
+        <div className="absolute top-4 right-4 z-10 flex max-h-[calc(100%-2rem)]">{inspector}</div>
       )}
     </div>
   );
