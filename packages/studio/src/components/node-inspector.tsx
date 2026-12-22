@@ -32,10 +32,6 @@ export interface NodeInspectorProps {
    * host owns the template registry and the render, so it passes the result.
    */
   preview?: ReactNode;
-  /** What the node did in a test run, and the switch to force it (test-run-panel.tsx). */
-  run?: ReactNode;
-  /** Drawn beside its node on the canvas: narrower, and with no shadow of its own. */
-  beside?: boolean;
 }
 
 /** Label / value row, matching the email envelope table. */
@@ -256,24 +252,13 @@ function Business({ node }: { node: NodeIR }) {
   );
 }
 
-export function NodeInspector({
-  node,
-  source,
-  onClose,
-  preview,
-  run,
-  beside = false,
-}: NodeInspectorProps) {
+export function NodeInspector({ node, source, onClose, preview }: NodeInspectorProps) {
   const { t } = useTranslation();
   const fields = fieldsOf(node);
 
   return (
     <aside
-      className={
-        beside
-          ? 'flex max-h-[min(36rem,calc(100vh-12rem))] w-80 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-[0_8px_24px_var(--color-card-shadow)]'
-          : 'flex max-h-full w-80 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-[0_4px_12px_var(--color-card-shadow)]'
-      }
+      className="flex max-h-full w-80 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-[0_4px_12px_var(--color-card-shadow)]"
       style={superellipse}
     >
       <div className="flex min-h-12 shrink-0 items-center gap-3 py-2 pr-2.5 pl-4">
@@ -296,7 +281,6 @@ export function NodeInspector({
 
       <div className="min-h-0 flex-1 overflow-auto p-4 pt-0">
         <Business node={node} />
-        {run}
         {preview}
 
         {/* Ids and literals are for finding the node in code, not for reading what it does. */}

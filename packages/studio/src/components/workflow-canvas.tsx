@@ -8,7 +8,6 @@ import {
   Handle,
   type Node,
   type NodeProps,
-  NodeToolbar,
   Position,
   ReactFlow,
   useReactFlow,
@@ -35,14 +34,7 @@ import {
   User,
   Zap,
 } from 'lucide-react';
-import {
-  type CSSProperties,
-  type ReactNode,
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-} from 'react';
+import { type CSSProperties, createContext, useContext, useEffect, useMemo } from 'react';
 import type { WorkflowIR } from 'sendwend';
 import type { NodeStats } from '../config';
 import { superellipse } from './corner-shape';
@@ -85,8 +77,6 @@ export interface WorkflowCanvasProps {
   onSelectNode?: (id: string | undefined) => void;
   /** A test run to draw over the graph: the path it took, lit, and the rest set back. */
   run?: CanvasRun | undefined;
-  /** What the selected node shows beside it: its details, drawn next to the card. */
-  detail?: ReactNode;
   /** Bring a node into view, beside room for its details; `n` changes to ask again. */
   focus?: { id: string; n: number } | undefined;
 }
@@ -103,7 +93,6 @@ export interface CanvasRun {
 }
 
 const RunContext = createContext<CanvasRun | undefined>(undefined);
-const DetailContext = createContext<ReactNode>(undefined);
 
 /** The callback travels by context: react-flow node data should carry serializable data only. */
 /** Same reason: selection is view state, not node data, so it must not enter the layout. */
@@ -323,7 +312,6 @@ function WorkflowNode({ id, data }: NodeProps<WfNode>) {
         boxShadow: '0 0 0 3px var(--color-accent-badge)',
       }
     : undefined;
-  const detail = useContext(DetailContext);
   const body =
     data.variant === 'icon' ? (
       // Small pill (exit): icon plus a short label, with reason in the tooltip
@@ -360,17 +348,6 @@ function WorkflowNode({ id, data }: NodeProps<WfNode>) {
         <span style={{ ...markStyle, ...MARK_TONE[mark.tone] }} data-testid="run-mark">
           {mark.label}
         </span>
-      )}
-      {isSelected && detail !== undefined && (
-        <NodeToolbar
-          isVisible
-          position={Position.Right}
-          align="start"
-          offset={16}
-          className="nodrag nopan nowheel"
-        >
-          {detail}
-        </NodeToolbar>
       )}
       <Handle type="source" position={Position.Bottom} style={handleStyle} isConnectable={false} />
     </>
@@ -588,7 +565,6 @@ export function WorkflowCanvas({
   selectedId,
   onSelectNode,
   run,
-  detail,
   focus,
 }: WorkflowCanvasProps) {
   const { nodes, edges: laidOut } = useMemo(() => layout(ir, stats), [ir, stats]);
@@ -607,26 +583,21 @@ export function WorkflowCanvas({
   return (
     <SelectedContext value={selectedId}>
       <RunContext value={run}>
-        <DetailContext value={detail}>
-          <CanvasSurface
-            nodes={nodes}
-            edges={edges}
-            colorMode={colorMode}
-            focus={focus}
-            {...(onSelectNode !== undefined ? { onSelectNode } : {})}
-          />
-        </DetailContext>
+        <CanvasSurface
+          nodes={nodes}
+          edges={edges}
+          colorMode={colorMode}
+          focus={focus}
+          {...(onSelectNode !== undefined ? { onSelectNode } : {})}
+        />
       </RunContext>
     </SelectedContext>
   );
 }
 
-/** The details beside a selected node: their width and the gap to the card, in screen pixels. */
-const DETAIL_ROOM = 320 + 16;
-
 /**
- * Pans to a node asked for from outside the canvas, so the node and its details beside it both
- * fit the visible canvas, zooming out as far as needed for a narrow window.
+ * Pans to a node asked for from outside the canvas (a step of a test run), keeping the zoom
+ * unless the node would not fit.
  */
 function FocusNode({ focus }: { focus: { id: string; n: number } | undefined }) {
   const flow = useReactFlow();
@@ -637,10 +608,11 @@ function FocusNode({ focus }: { focus: { id: string; n: number } | undefined }) 
     if (node === undefined) return;
     const width = node.measured?.width ?? CARD_SIZE.w;
     const height = node.measured?.height ?? CARD_SIZE.h;
-    const zoom = Math.min(1, Math.max(0.4, (paneWidth - 48 - DETAIL_ROOM) / width));
-    /* The middle of the card and its details together, in flow coordinates. */
-    const x = node.position.x + (width * zoom + DETAIL_ROOM) / (2 * zoom);
-    void flow.setCenter(x, node.position.y + height / 2 + 120 / zoom, { zoom, duration: 300 });
+    const zoom = Math.min(Math.max(flow.getZoom(), 0.6), (paneWidth - 48) / width);
+    void flow.setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+      zoom,
+      duration: 300,
+    });
     // Only a new ask pans: `n` changes with each one
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.id, focus?.n]);

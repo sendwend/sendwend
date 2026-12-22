@@ -12,7 +12,7 @@ import { PushThumbnail } from '../../components/push-thumbnail';
 import { Select } from '../../components/select';
 import { Tabs } from '../../components/tabs';
 import { findNode } from '../../components/template-refs';
-import { NodeRunDetails, TestRunPanel } from '../../components/test-run-panel';
+import { TestRunPanel } from '../../components/test-run-panel';
 import { useTestRun } from '../../components/test-run-state';
 import { WorkflowCanvas } from '../../components/workflow-canvas';
 import {
@@ -268,9 +268,7 @@ function CanvasTab() {
     else sessionStorage.removeItem(`${TESTING_KEY}:${id}`);
   };
   const ir = lookup(config.workflows, id);
-  /* One run for the page: the panel and the details beside a node read and force the same one. */
-  const testRun = useTestRun(id, ir, testing);
-  /* Asked to bring a node into view (a timeline step, a forced choice); `n` asks again. */
+  /* Asked to bring a node into view (a step of the run, a forced choice); `n` asks again. */
   const [focus, setFocus] = useState<{ id: string; n: number } | undefined>();
   const locate = useCallback(
     (nodeId: string) => {
@@ -279,6 +277,8 @@ function CanvasTab() {
     },
     [select]
   );
+  /* One run for the page; walking it a step at a time brings each step's node into view. */
+  const testRun = useTestRun(id, ir, testing, locate);
   const selected =
     ir !== undefined && selectedId !== undefined ? findNode(ir, selectedId) : undefined;
   const loc = selected?.meta?.loc;
@@ -361,25 +361,12 @@ function CanvasTab() {
     );
   }
 
-  const nodeRun = testing && selected !== undefined ? testRun.nodeRun(selected.id) : undefined;
   const inspector =
     selected === undefined ? undefined : (
       <NodeInspector
         node={selected}
-        beside={testing}
         {...(source !== undefined ? { source } : {})}
         {...(preview !== undefined ? { preview } : {})}
-        {...(nodeRun !== undefined
-          ? {
-              run: (
-                <NodeRunDetails
-                  node={selected}
-                  run={nodeRun}
-                  onForce={(value) => testRun.force(selected.id, value)}
-                />
-              ),
-            }
-          : {})}
         onClose={() => select(undefined)}
       />
     );
@@ -408,7 +395,6 @@ function CanvasTab() {
           onSelectNode={select}
           run={testing ? testRun.canvas : undefined}
           focus={focus}
-          {...(testing && inspector !== undefined ? { detail: inspector } : {})}
         />
       </div>
       {!testing && (
@@ -430,6 +416,7 @@ function CanvasTab() {
             ir={ir}
             testRun={testRun}
             onClose={() => toggleTesting(false)}
+            selectedId={selectedId}
             onLocate={locate}
           />
         </div>
@@ -449,7 +436,8 @@ function CanvasTab() {
         Capped to the pane's height so a long inspector scrolls inside itself.
         z-10 clears react-flow's own panels (controls sit at z-5).
       */}
-      {/* With a test run, the details sit beside their node on the canvas instead. */}
+      {/* With a test run open, the run's panel is the one place to read: a node picked on the
+          canvas is found there, among the run's steps, rather than in a second card. */}
       {!testing && inspector !== undefined && (
         <div className="absolute top-4 right-4 z-10 flex max-h-[calc(100%-2rem)]">{inspector}</div>
       )}

@@ -12,7 +12,12 @@ import { describe, expect, test } from 'vitest';
 import * as z from 'zod';
 import { canvasRun, fittingOverrides } from '../src/components/test-run-state';
 import type { StatsSource } from '../src/config';
-import { parseTestRunRequest, runWorkflowTest, sampleOf } from '../src/server/test-run';
+import {
+  findTestPerson,
+  parseTestRunRequest,
+  runWorkflowTest,
+  sampleOf,
+} from '../src/server/test-run';
 
 const contract = defineContract({
   events: {
@@ -165,6 +170,21 @@ describe('test run', { timeout: 30_000 }, () => {
     expect(decision?.kind === 'decision' && decision.explain).toEqual([
       expect.objectContaining({ kind: 'leaf', holds: false, actual: 'free' }),
     ]);
+  });
+
+  test('finding a person prepares what the run starts with, without running it', async () => {
+    const start = await findTestPerson({
+      config,
+      request: { workflow: 'onboarding', who: 'nobody@acme.test' },
+      stats: undefined,
+      now: NOW,
+    });
+    expect(start).toEqual({
+      person: expect.objectContaining({ found: false, email: 'nobody@acme.test' }),
+      payload: { method: 'google' },
+      event: 'sign_up',
+    });
+    expect(start.person.profile).toEqual({ email: 'nobody@acme.test', plan: 'free' });
   });
 });
 

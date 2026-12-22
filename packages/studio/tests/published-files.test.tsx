@@ -100,6 +100,7 @@ describe('the published tarball', () => {
       '/__studio/test-send/push',
       '/__studio/test-send/slack',
       '/__studio/test-send/workflow',
+      '/__studio/test-send/workflow/person',
     ]);
   });
 });

@@ -1,11 +1,11 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { NodeIR, WorkflowIR } from 'sendwend';
 import type { SimulatorTraceEntry } from 'sendwend/testing';
 import { studioPost } from '../app/studio';
-import type { TestRunRequest, TestRunResult } from '../server/test-run';
+import type { TestRunRequest, TestRunResult, TestRunStart } from '../server/test-run';
 import { conditionLabel } from './layout';
 import { findNode } from './template-refs';
 import type { CanvasRun, RunMarkTone } from './workflow-canvas';
@@ -30,6 +30,10 @@ interface Saved {
   request: TestRunRequest | null;
   /** Counts the Run presses: an unchanged request run again is a new run, not a cached one. */
   run?: number;
+  /** The person the Find step found, and what they start with. */
+  found?: TestRunStart;
+  /** How many steps of the run are shown so far. */
+  shown?: number;
 }
 
 const STORE_KEY = 'sendwend-studio:test-run';
@@ -181,37 +185,48 @@ export function canvasRun(
   return { path, marks };
 }
 
-/** What one node did in the run, for its details beside the canvas. */
-export interface NodeRun {
-  /** When the run first got there, or undefined if it never did. */
-  at?: string | undefined;
-  decision?: Extract<SimulatorTraceEntry, { kind: 'decision' }> | undefined;
-  message?: Extract<SimulatorTraceEntry, { kind: 'message' }> | undefined;
-  skipped?: Extract<SimulatorTraceEntry, { kind: 'skipped' }> | undefined;
-  /** What it is forced to, if anything. */
-  forced?: OverrideValue | undefined;
+/** The trace entries the timeline shows as steps, by index: the rest are said by other rows. */
+export function stepIndexes(ir: WorkflowIR, trace: readonly SimulatorTraceEntry[]): number[] {
+  const steps: number[] = [];
+  trace.forEach((entry, index) => {
+    if (entry.kind === 'node') {
+      const node = findNode(ir, entry.nodeId);
+      /* Messages, decisions and actions say what happened on rows of their own. */
+      if (
+        node === undefined ||
+        node.type === 'message' ||
+        node.type === 'action' ||
+        node.type === 'random_delay' ||
+        DECIDES.has(node.type)
+      )
+        return;
+    }
+    steps.push(index);
+  });
+  return steps;
 }
 
-export function nodeRun(result: TestRunResult, overrides: Overrides, nodeId: string): NodeRun {
-  const run: NodeRun = {};
-  for (const entry of result.trace) {
-    if (!('nodeId' in entry) || entry.nodeId !== nodeId) continue;
-    if (entry.kind === 'node') run.at ??= offsetLabel(entry.at - result.startAt);
-    else if (entry.kind === 'decision') run.decision ??= entry;
-    else if (entry.kind === 'message') run.message ??= entry;
-    else if (entry.kind === 'skipped') run.skipped ??= entry;
-  }
-  if (Object.hasOwn(overrides, nodeId)) run.forced = overrides[nodeId];
-  return run;
-}
+/** The node a step is about, if any. */
+export const stepNode = (entry: SimulatorTraceEntry | undefined): string | undefined =>
+  entry !== undefined && 'nodeId' in entry ? entry.nodeId : undefined;
 
 export type TestRun = ReturnType<typeof useTestRun>;
 
 /**
  * The page's test run. `ir` may be missing while the route resolves; nothing runs until it is
  * there and `enabled` (the panel is open).
+ *
+ * Three moves, as in PostHog's workflow test: find the person (their profile and trigger event
+ * come back filled in, to read or change), start, then walk the run a step at a time with the
+ * canvas following, or show it to the end. The journey itself runs whole on the virtual clock, so
+ * a step is instant and waits cost nothing; walking only reveals it.
  */
-export function useTestRun(workflowId: string, ir: WorkflowIR | undefined, enabled: boolean) {
+export function useTestRun(
+  workflowId: string,
+  ir: WorkflowIR | undefined,
+  enabled: boolean,
+  onStep: (nodeId: string) => void
+) {
   const { t } = useTranslation();
   const [saved, setSaved] = useState<Saved>(() => load(workflowId));
   const [formError, setFormError] = useState<string | undefined>();
@@ -244,6 +259,29 @@ export function useTestRun(workflowId: string, ir: WorkflowIR | undefined, enabl
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [ir?.contentHash]);
 
+  /* Find: who the run starts from, with their profile and trigger event filled in. */
+  const finding = useMutation({
+    mutationFn: (who: string) =>
+      studioPost<TestRunStart>('/__studio/test-send/workflow/person', {
+        workflow: workflowId,
+        ...(who === '' ? {} : { who }),
+      }),
+    onSuccess: (start, who) => {
+      if (who.includes('@')) localStorage.setItem(RECIPIENT_KEY, who);
+      setFormError(undefined);
+      update({
+        ...saved,
+        found: start,
+        form: {
+          who,
+          profile: JSON.stringify(start.person.profile, null, 2),
+          payload: start.event === undefined ? '' : JSON.stringify(start.payload, null, 2),
+        },
+        request: null,
+      });
+    },
+  });
+
   /*
    * Keyed on the workflow's content hash as well: save the file, the IR changes, and the same
    * person walks the new version.
@@ -258,7 +296,15 @@ export function useTestRun(workflowId: string, ir: WorkflowIR | undefined, enabl
   });
   const result = request === null || !enabled ? undefined : query.data;
 
-  const submit = (nextOverrides: Overrides = overrides) => {
+  const steps = useMemo(
+    () => (ir === undefined || result === undefined ? [] : stepIndexes(ir, result.trace)),
+    [ir, result]
+  );
+  /* How many steps are shown; a run walked to the end shows them all. */
+  const shown = Math.min(saved.shown ?? 1, Math.max(steps.length, 1));
+  const atEnd = result !== undefined && shown >= steps.length;
+
+  const submit = (nextOverrides: Overrides = overrides, keepShown = false) => {
     let profile: Record<string, unknown> | undefined;
     let payload: Record<string, unknown> | undefined;
     try {
@@ -275,10 +321,10 @@ export function useTestRun(workflowId: string, ir: WorkflowIR | undefined, enabl
     }
     setFormError(undefined);
     setDropped(0);
-    if (form.who.includes('@')) localStorage.setItem(RECIPIENT_KEY, form.who.trim());
     update({
-      form,
+      ...saved,
       run: (saved.run ?? 0) + 1,
+      shown: keepShown ? shown : 1,
       request: {
         workflow: workflowId,
         ...(form.who.trim() === '' ? {} : { who: form.who.trim() }),
@@ -294,27 +340,49 @@ export function useTestRun(workflowId: string, ir: WorkflowIR | undefined, enabl
     const next = { ...overrides };
     if (value === undefined) delete next[nodeId];
     else next[nodeId] = value;
-    submit(next);
+    /* The walk stays where it was: the steps after it are the ones that change. */
+    submit(next, true);
   };
 
-  const canvas = useMemo(
-    () =>
-      ir === undefined || result === undefined ? undefined : canvasRun(ir, result, overrides, t),
-    [ir, result, overrides, t]
-  );
+  const showSteps = (count: number) => {
+    const next = Math.min(count, steps.length);
+    update({ ...saved, shown: next });
+    const nodeId = result === undefined ? undefined : stepNode(result.trace[steps[next - 1] ?? -1]);
+    if (nodeId !== undefined) onStep(nodeId);
+  };
+
+  /* The canvas shows the run as far as it has been walked. */
+  const canvas = useMemo(() => {
+    if (ir === undefined || result === undefined) return undefined;
+    if (atEnd) return canvasRun(ir, result, overrides, t);
+    const last = steps[shown - 1] ?? 0;
+    const walked: TestRunResult = {
+      ...result,
+      ok: true,
+      finalNow: result.startAt,
+      outcome: { status: 'running' },
+      trace: result.trace.slice(0, last + 1),
+    };
+    return canvasRun(ir, walked, overrides, t);
+  }, [ir, result, overrides, t, atEnd, steps, shown]);
 
   return {
     form,
     setForm: (next: TestRunForm) => setSaved({ ...saved, form: next }),
     formError,
     dropped,
+    finding,
+    found: saved.found,
     query,
     result,
     overrides,
     submit,
     force,
     canvas,
-    nodeRun: (nodeId: string) =>
-      result === undefined ? undefined : nodeRun(result, overrides, nodeId),
+    steps,
+    shown,
+    atEnd,
+    next: () => showSteps(shown + 1),
+    toEnd: () => showSteps(steps.length),
   };
 }

@@ -14,7 +14,7 @@ import {
 import { type Plugin, type ViteDevServer, loadEnv } from 'vite';
 import { parseDevVars } from '../cloudflare-config';
 export { TestSendError } from './test-send-request';
-import { parseTestRunRequest, runWorkflowTest } from './test-run';
+import { findTestPerson, parseTestRunRequest, runWorkflowTest } from './test-run';
 import {
   PUSH_WORKER,
   WEBHOOK_CHANNELS,
@@ -417,6 +417,13 @@ export function testSendPlugin(options: {
     );
     return result;
   };
+  /* Who a test run would start from, and with what: the Find step, before anything runs. */
+  senders['/workflow/person'] = async (dev, body) =>
+    findTestPerson({
+      config: await projectConfig(dev),
+      request: parseTestRunRequest(body),
+      stats: await stats(dev),
+    });
   /* A POST, though it only reads: an email address does not belong in a URL. */
   senders['/devices'] = async (dev, body) => {
     const { who, platform } = parseDevicesRequest(body);

@@ -339,12 +339,21 @@ const NODE_IN_MESSAGE = /^\[test-run (\S+)\]\s*/;
  */
 let queue: Promise<unknown> = Promise.resolve();
 
-export async function runWorkflowTest(options: {
+/** Who a test run starts from and with what, before it runs: what the Find step shows. */
+export interface TestRunStart {
+  person: TestRunPerson;
+  /** The trigger payload the run would enter with; empty for a workflow not triggered by an event. */
+  payload: Record<string, unknown>;
+  /** The trigger event's name, if the workflow has one. */
+  event?: string;
+}
+
+async function prepare(options: {
   config: unknown;
   request: TestRunRequest;
   stats: StatsSource | undefined;
-  now?: number;
-}): Promise<TestRunResult> {
+  now?: number | undefined;
+}) {
   const { config, request } = options;
   if (!isConfig(config)) throw new TestSendError(500, 'the project config did not load');
   const startAt =
@@ -379,7 +388,10 @@ export async function runWorkflowTest(options: {
     (eventSchema as { safeParse?: (v: unknown) => { success: boolean } } | undefined)?.safeParse?.(
       lastOwn
     ).success !== false;
-  const payload = request.payload ?? (ownFits ? lastOwn : sampleObject(eventSchema));
+  const payload: Record<string, unknown> =
+    triggerEvent === undefined
+      ? {}
+      : (request.payload ?? (ownFits ? lastOwn : sampleObject(eventSchema)));
   const trigger =
     triggerEvent === undefined ? {} : { trigger: { event: triggerEvent, payload, ts: startAt } };
   const scenario: SimulatorScenario = {
@@ -391,6 +403,32 @@ export async function runWorkflowTest(options: {
     ...trigger,
     ...(request.overrides === undefined ? {} : { overrides: request.overrides }),
   };
+  return { simulator, scenario, start, payload, startAt, triggerEvent };
+}
+
+/** Finds the person a test run would start from, and the data it would start with, without running. */
+export async function findTestPerson(options: {
+  config: unknown;
+  request: TestRunRequest;
+  stats: StatsSource | undefined;
+  now?: number;
+}): Promise<TestRunStart> {
+  const { start, payload, triggerEvent } = await prepare(options);
+  return {
+    person: start.person,
+    payload,
+    ...(triggerEvent === undefined ? {} : { event: triggerEvent }),
+  };
+}
+
+export async function runWorkflowTest(options: {
+  config: unknown;
+  request: TestRunRequest;
+  stats: StatsSource | undefined;
+  now?: number;
+}): Promise<TestRunResult> {
+  const { request } = options;
+  const { simulator, scenario, start, payload, startAt } = await prepare(options);
 
   const run = queue.then(async (): Promise<TestRunResult> => {
     try {
