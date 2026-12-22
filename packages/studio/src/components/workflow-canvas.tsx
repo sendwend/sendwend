@@ -310,7 +310,7 @@ function WorkflowNode({ id, data }: NodeProps<WfNode>) {
                   : 'var(--color-accent-text)',
               borderWidth: 2,
             }
-          : { borderStyle: 'dashed', background: 'var(--color-canvas)', opacity: 0.75 };
+          : { borderStyle: 'dashed' };
   const isSelected = useContext(SelectedContext) === id;
   const selected = isSelected
     ? {
@@ -551,6 +551,14 @@ function WorkflowEdge({
           <div
             style={{
               ...edgeLabelStyle,
+              /* On a test run's path, the arm's pill lights with its line. */
+              ...(style?.strokeWidth === undefined
+                ? {}
+                : {
+                    borderColor: 'var(--color-accent-text)',
+                    boxShadow: '0 0 0 1px var(--color-accent-text)',
+                    color: 'var(--color-primary)',
+                  }),
               transform: `translate(-50%, -50%) translate(${labelPos.x}px, ${labelPos.y}px)`,
             }}
           >
@@ -588,7 +596,7 @@ export function WorkflowCanvas({
             ? run.next.target === edge.target
             : run.next.label === edge.label))
           ? { stroke: 'var(--color-accent-text)', strokeWidth: 3 }
-          : { stroke: 'var(--color-canvas-edge)', strokeDasharray: '4 4', opacity: 0.7 },
+          : { stroke: 'var(--color-canvas-edge)', strokeDasharray: '4 4' },
     }));
     /* Lit connectors last, so an untaken dashed line never draws over one. */
     return [
