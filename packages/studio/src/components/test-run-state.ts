@@ -222,9 +222,8 @@ export type TestRun = ReturnType<typeof useTestRun>;
  * canvas following, or show it to the end. The journey itself runs whole on the virtual clock, so
  * a step is instant and waits cost nothing; walking only reveals it.
  */
-/** How long each step of a played walk stays before the next; a choice or a message, longer. */
-const STEP_MS = 1000;
-const READ_MS = 1500;
+/** How long each step of a played walk stays before the next. */
+const STEP_MS = 3000;
 
 function prefersReducedMotion(): boolean {
   /* Not there outside a browser, as in tests. */
@@ -410,12 +409,7 @@ export function useTestRun(
       return;
     }
     if (sending) return;
-    const kind =
-      result === undefined
-        ? undefined
-        : (result.trace[steps[shown - 1] ?? -1] as SimulatorTraceEntry | undefined)?.kind;
-    const wait = kind === 'decision' || kind === 'message' ? READ_MS : STEP_MS;
-    const timer = setTimeout(() => advance(shown + 1), wait);
+    const timer = setTimeout(() => advance(shown + 1), STEP_MS);
     return () => clearTimeout(timer);
     // Each beat is scheduled from the render that shows the step before it
     // oxlint-disable-next-line react-hooks/exhaustive-deps
