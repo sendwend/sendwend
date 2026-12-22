@@ -569,6 +569,7 @@ export default {
     previewLocale: '语言',
     previewLocaleUnset: '未设置',
     testSend: {
+      cancel: '取消',
       button: '发送测试',
       title: '发送测试邮件',
       recipient: '收件人',

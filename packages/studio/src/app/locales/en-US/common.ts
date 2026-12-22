@@ -591,6 +591,7 @@ export default {
     previewLocale: 'Language',
     previewLocaleUnset: 'Not set',
     testSend: {
+      cancel: 'Cancel',
       button: 'Send test',
       title: 'Send a test email',
       recipient: 'Recipient',

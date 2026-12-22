@@ -268,7 +268,8 @@ const markStyle: CSSProperties = {
 };
 
 const MARK_TONE: Record<RunMarkTone, CSSProperties> = {
-  done: { background: 'var(--color-accent)', color: 'var(--color-on-accent)' },
+  /* The path's own colour, so a run adds one colour, not two; the text reads on it in both themes. */
+  done: { background: 'var(--color-accent-text)', color: 'var(--color-card)' },
   forced: { background: 'var(--color-amber-400, #fbbf24)', color: '#451a03' },
   skipped: {
     background: 'var(--color-card)',
@@ -420,7 +421,9 @@ const dotStyle: CSSProperties = {
   height: DOT_R * 2,
   borderRadius: '50%',
   background: 'var(--color-card)',
-  border: '1px solid var(--color-canvas-edge)',
+  borderWidth: 1,
+  borderStyle: 'solid',
+  borderColor: 'var(--color-canvas-edge)',
   pointerEvents: 'none',
 };
 /**
@@ -546,6 +549,10 @@ function WorkflowEdge({
         <div
           style={{
             ...dotStyle,
+            /* Lit with its line; above an unlit dot where two arms meet one card. */
+            ...(style?.strokeWidth === undefined
+              ? {}
+              : { borderColor: 'var(--color-accent-text)', borderWidth: 2, zIndex: 1 }),
             transform: `translate(-50%, -50%) translate(${targetX}px, ${targetY + HANDLE_INSET - DOT_R}px)`,
           }}
         />

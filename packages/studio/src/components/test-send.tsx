@@ -30,7 +30,6 @@ import {
   showLocally,
   subscribe,
 } from '../app/test-push';
-import { cn } from '../utils/cn';
 import type { Props, TemplateChannel } from '../utils/template-content';
 import { Button } from './button';
 import { superellipse } from './corner-shape';
@@ -90,7 +89,7 @@ export interface TestSendButtonProps {
   push?: LocalPush | undefined;
   /** The button's words in place of "Send test" (a test run says where it really goes). */
   label?: string | undefined;
-  /** Smaller, for a row in a test run's steps. */
+  /** `xs`: in a row of a test run's steps, smaller, its form opening in the row, not over it. */
   size?: 'sm' | 'xs';
 }
 
@@ -206,6 +205,94 @@ function TestSendPopover<T>({
   ]);
   const canSend = ready && !blocked && !mutation.isPending;
   const { error } = mutation;
+  const inline = size === 'xs';
+
+  const sendButton = (
+    <Button
+      type="submit"
+      size={size}
+      variant={inline ? 'accent' : 'default'}
+      disabled={!canSend}
+      className="gap-2"
+    >
+      {mutation.isPending ? (
+        <LoaderCircle size={14} strokeWidth={2} className="animate-spin" aria-hidden />
+      ) : (
+        <Send size={size === 'xs' ? 12 : 14} strokeWidth={2} aria-hidden />
+      )}
+      {mutation.isPending ? t('emails.testSend.sending') : t('emails.testSend.send')}
+    </Button>
+  );
+  const body = (
+    <>
+      {children}
+
+      {blocked && (
+        <p className="text-xs text-amber-700 dark:text-amber-400">{t('emails.testSend.blocked')}</p>
+      )}
+      {error !== null && (
+        <div role="alert" className="text-xs wrap-anywhere text-red-600 dark:text-red-400">
+          <p>{error.message}</p>
+          {error instanceof StudioRequestError && error.issues !== undefined && (
+            <ul className="mt-1 flex flex-col gap-0.5">
+              {error.issues.map((issue, index) => (
+                <li key={`${issue.path}:${index}`}>
+                  {issue.path !== '' && <code className="mr-1.5 font-mono">{issue.path}</code>}
+                  {issue.message}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {!inline && sendButton}
+    </>
+  );
+  const submit = (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    if (canSend) mutation.mutate();
+  };
+
+  /* In a test run's row the form takes the button's place, and Cancel gives it back. */
+  if (inline) {
+    if (!open) {
+      return (
+        <Button
+          size={size}
+          variant="outline"
+          className="max-w-full min-w-0 gap-1.5"
+          title={label}
+          onClick={() => {
+            if (!mutation.isPending) mutation.reset();
+            setOpen(true);
+          }}
+        >
+          <Send size={12} strokeWidth={2} className="shrink-0" aria-hidden />
+          <span className="min-w-0 truncate">{label ?? t('emails.testSend.button')}</span>
+        </Button>
+      );
+    }
+    return (
+      <form
+        className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3"
+        style={superellipse}
+        aria-label={title}
+        onSubmit={submit}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setOpen(false);
+        }}
+      >
+        {body}
+        <div className="flex justify-end gap-2">
+          <Button size={size} variant="outline" onClick={() => setOpen(false)}>
+            {t('emails.testSend.cancel')}
+          </Button>
+          {sendButton}
+        </div>
+      </form>
+    );
+  }
 
   return (
     <>
@@ -213,11 +300,11 @@ function TestSendPopover<T>({
         ref={setReference}
         size={size}
         variant="outline"
-        className={cn('max-w-full min-w-0', size === 'xs' ? 'gap-1.5' : 'gap-2')}
+        className="max-w-full min-w-0 gap-2"
         title={label}
         {...getReferenceProps()}
       >
-        <Send size={size === 'xs' ? 12 : 14} strokeWidth={2} className="shrink-0" aria-hidden />
+        <Send size={14} strokeWidth={2} className="shrink-0" aria-hidden />
         <span className="min-w-0 truncate">{label ?? t('emails.testSend.button')}</span>
       </Button>
       {open && (
@@ -229,50 +316,9 @@ function TestSendPopover<T>({
               className="z-50 flex w-96 max-w-[calc(100vw-16px)] flex-col gap-3 rounded-2xl border border-transparent bg-card p-4 shadow-lg ring-1 ring-edge outline-hidden"
               aria-label={title}
               {...getFloatingProps()}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (canSend) mutation.mutate();
-              }}
+              onSubmit={submit}
             >
-              {children}
-
-              {blocked && (
-                <p className="text-xs text-amber-700 dark:text-amber-400">
-                  {t('emails.testSend.blocked')}
-                </p>
-              )}
-              {error !== null && (
-                <div role="alert" className="text-xs wrap-anywhere text-red-600 dark:text-red-400">
-                  <p>{error.message}</p>
-                  {error instanceof StudioRequestError && error.issues !== undefined && (
-                    <ul className="mt-1 flex flex-col gap-0.5">
-                      {error.issues.map((issue, index) => (
-                        <li key={`${issue.path}:${index}`}>
-                          {issue.path !== '' && (
-                            <code className="mr-1.5 font-mono">{issue.path}</code>
-                          )}
-                          {issue.message}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              <Button
-                type="submit"
-                size="sm"
-                variant="default"
-                disabled={!canSend}
-                className="gap-2"
-              >
-                {mutation.isPending ? (
-                  <LoaderCircle size={14} strokeWidth={2} className="animate-spin" aria-hidden />
-                ) : (
-                  <Send size={size === 'xs' ? 12 : 14} strokeWidth={2} aria-hidden />
-                )}
-                {mutation.isPending ? t('emails.testSend.sending') : t('emails.testSend.send')}
-              </Button>
+              {body}
             </form>
           </FloatingFocusManager>
         </FloatingPortal>
