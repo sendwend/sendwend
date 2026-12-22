@@ -132,13 +132,6 @@ export default {
       canceled: '已取消',
       missed: '已错过',
     },
-    send: '如何发送',
-    sendHint: 'Studio 只读：用上面算出的人数在终端里确认并启动。',
-    steps: {
-      launch: '立即发送（已填入上面算出的人数）',
-      schedule: '或者定时发送（最多 90 天后）',
-      cancel: '取消还没发完的一批',
-    },
     content: '内容',
     openFlow: '查看流程图',
   },

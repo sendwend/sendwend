@@ -316,8 +316,6 @@ function OverviewTab() {
   const time = (iso: string) =>
     new Date(iso).toLocaleString(i18n.language, { dateStyle: 'medium', timeStyle: 'short' });
   const steps = messageSteps(ir.flow);
-  /* The count the page shows is the one a launch confirms with. */
-  const confirm = counted === undefined ? '<N>' : String(counted.audience);
   const segmentName = (segment: string) =>
     displayName(config.segments.find((other) => other.id === segment)?.meta?.name, segment);
   const runs = runsQuery.data ?? [];
@@ -327,7 +325,7 @@ function OverviewTab() {
   );
 
   return (
-    <div className="grid gap-4 px-6 pb-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+    <div className="grid gap-4 px-6 pt-2 pb-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="flex min-w-0 flex-col gap-4">
         <Card>
           <CardHeader title={t('broadcasts.audience')} description={t('broadcasts.audienceHint')} />
@@ -448,29 +446,6 @@ function OverviewTab() {
       </div>
 
       <div className="flex min-w-0 flex-col gap-4">
-        <Card>
-          <CardHeader title={t('broadcasts.send')} description={t('broadcasts.sendHint')} />
-          <ol className="flex flex-col gap-3 px-4 py-4 text-sm sm:px-5">
-            {(
-              [
-                ['launch', `sendwend broadcast launch ${id} --confirm ${confirm}`],
-                [
-                  'schedule',
-                  `sendwend broadcast launch ${id} --confirm ${confirm} --at 2026-12-31T09:00:00Z`,
-                ],
-                ['cancel', `sendwend broadcast cancel ${id}`],
-              ] as const
-            ).map(([step, command]) => (
-              <li key={step}>
-                <p className="text-secondary">{t(`broadcasts.steps.${step}`)}</p>
-                <pre className="mt-1.5 rounded-lg border border-border bg-page px-3 py-2 font-mono text-xs break-all whitespace-pre-wrap text-primary">
-                  {command}
-                </pre>
-              </li>
-            ))}
-          </ol>
-        </Card>
-
         <Card>
           <CardHeader
             title={t('broadcasts.content')}

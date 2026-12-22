@@ -136,13 +136,6 @@ export default {
       canceled: 'Canceled',
       missed: 'Missed',
     },
-    send: 'How to send',
-    sendHint: 'The Studio is read-only: launch from a terminal, confirming the count above.',
-    steps: {
-      launch: 'Launch now (the count above is filled in)',
-      schedule: 'Or schedule it (at most 90 days ahead)',
-      cancel: 'Cancel a launch still under way',
-    },
     content: 'Content',
     openFlow: 'Open the flow',
   },
