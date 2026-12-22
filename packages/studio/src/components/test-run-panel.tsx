@@ -46,6 +46,8 @@ interface Form {
 interface Saved {
   form: Form;
   request: TestRunRequest | null;
+  /** Counts the Run presses: an unchanged request run again is a new run, not a cached one. */
+  run?: number;
 }
 
 const STORE_KEY = 'sendwend-studio:test-run';
@@ -195,7 +197,7 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
    * person walks the new version.
    */
   const query = useQuery({
-    queryKey: ['test-run', ir.id, ir.contentHash, request],
+    queryKey: ['test-run', ir.id, ir.contentHash, request, saved.run ?? 0],
     queryFn: () => studioPost<TestRunResult>('/__studio/test-send/workflow', request),
     enabled: request !== null,
     retry: false,
@@ -240,6 +242,7 @@ export function TestRunPanel({ ir, onClose, onRun, onSelectNode }: TestRunPanelP
     if (form.who.includes('@')) localStorage.setItem(RECIPIENT_KEY, form.who.trim());
     update({
       form,
+      run: (saved.run ?? 0) + 1,
       request: {
         workflow: ir.id,
         ...(form.who.trim() === '' ? {} : { who: form.who.trim() }),
