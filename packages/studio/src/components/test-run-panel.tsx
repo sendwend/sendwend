@@ -132,7 +132,7 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
       style={superellipse}
       aria-label={t('testRun.title')}
     >
-      <div className="flex h-12 shrink-0 items-center gap-2 pr-2.5 pl-4">
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2.5 pl-4">
         <FlaskConical className="size-4 text-muted" strokeWidth={2} aria-hidden />
         <span className="flex-1 text-sm font-semibold text-primary">{t('testRun.title')}</span>
         {/* Off unless asked for each time: a run can also be of a real person. */}
@@ -152,9 +152,9 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
           <X className="size-4" strokeWidth={2} />
         </button>
       </div>
-      {/* Outside the scroller: what the run does and does not do stays in sight. */}
-      {testRun.live ? (
-        <div className="flex shrink-0 items-start gap-2 border-y border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+      {/* Sending for real stays in sight: it names where mail goes. */}
+      {testRun.live && (
+        <div className="flex shrink-0 items-start gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           <Send className="mt-px size-3.5 shrink-0" strokeWidth={2} aria-hidden />
           <p className="wrap-anywhere">
             <span className="font-semibold">{t('testRun.liveTitle')}</span>{' '}
@@ -163,17 +163,22 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
               : t('testRun.liveNote', { who: testRun.liveTo })}
           </p>
         </div>
-      ) : (
-        <div className="flex shrink-0 items-start gap-2 border-y border-border bg-hover px-4 py-2 text-xs text-secondary">
-          <ShieldCheck className="mt-px size-3.5 shrink-0 text-muted" strokeWidth={2} aria-hidden />
-          <p>
-            <span className="font-semibold text-primary">{t('testRun.simTitle')}</span>{' '}
-            {t('testRun.simNote')}
-          </p>
-        </div>
       )}
-
       <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
+        {/* What a simulated run does and does not do, first; it scrolls away with the rest. */}
+        {!testRun.live && (
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-border bg-hover px-3 py-2 text-xs text-secondary">
+            <ShieldCheck
+              className="mt-px size-3.5 shrink-0 text-muted"
+              strokeWidth={2}
+              aria-hidden
+            />
+            <p>
+              <span className="font-semibold text-primary">{t('testRun.simTitle')}</span>{' '}
+              {t('testRun.simNote')}
+            </p>
+          </div>
+        )}
         {/* 1. Who: find them, and what they start with comes back filled in. */}
         <section>
           <StepHeading n={1}>{t('testRun.stepWho')}</StepHeading>
