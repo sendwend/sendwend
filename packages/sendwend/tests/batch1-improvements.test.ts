@@ -455,4 +455,51 @@ describe('S7: sendwend/testing createSimulator', () => {
       })
     ).rejects.toThrow(/converted|value/i);
   });
+
+  test('traces the path and takes the decisions it is told to', async () => {
+    ran.length = 0;
+    const sim = createSimulator(config, { mockActions: true });
+    const startAt = Date.UTC(2026, 5, 1, 10, 0, 0);
+    const scenario = {
+      startAt,
+      profile: { email: 'ada@acme.test', name: 'Ada' },
+      trigger: { event: e.signup, payload: { plan: 'free' } },
+    };
+    const ir = sim.ir('onboarding');
+    const waitId = ir.flow[2]?.id;
+
+    /* Nothing happens: the wait times out, the cohort's hash picks an arm, the action is recorded. */
+    const natural = await sim.run('onboarding', scenario);
+    const kinds = natural.trace.map((entry) => entry.kind);
+    expect(kinds[0]).toBe('entered');
+    expect(natural.trace).toContainEqual(
+      expect.objectContaining({ kind: 'decision', nodeId: waitId, value: false, forced: false })
+    );
+    expect(natural.trace).toContainEqual(
+      expect.objectContaining({ kind: 'action', action: 'log_step', mocked: true })
+    );
+    expect(natural.trace).toContainEqual(
+      expect.objectContaining({ kind: 'skipped', template: 'ping', reason: 'no_device' })
+    );
+    expect(ran).toEqual([]);
+
+    /* Forced: the wait is met at once, so the timeout arm is never reached. */
+    const met = await sim.run('onboarding', { ...scenario, overrides: { [waitId]: true } });
+    expect(met.trace).toContainEqual(
+      expect.objectContaining({ kind: 'decision', nodeId: waitId, value: true, forced: true })
+    );
+    expect(met.sent.map((m) => m.template)).toEqual(['welcome']);
+
+    /* Forced: the cohort puts the user in the arm named, whatever the hash says. */
+    const cohortId = `${waitId}.t.0`;
+    for (const arm of ['control', 'treatment']) {
+      const run = await sim.run('onboarding', { ...scenario, overrides: { [cohortId]: arm } });
+      expect(run.trace).toContainEqual(
+        expect.objectContaining({ kind: 'decision', nodeId: cohortId, value: arm, forced: true })
+      );
+      expect(run.sent.find((m) => m.template === 'nudge')?.props).toEqual({
+        variant: arm === 'control' ? 'A' : 'B',
+      });
+    }
+  });
 });

@@ -84,7 +84,7 @@ describe('the published tarball', () => {
     expect(offenders).toEqual([]);
   });
 
-  test('the only paths the page posts to are the test sends', () => {
+  test('the only paths the page posts to are the test sends and the test run', () => {
     const posted = [...importedFiles()]
       .filter((file) => /\.tsx?$/.test(file))
       .flatMap((file) =>
@@ -99,6 +99,7 @@ describe('the published tarball', () => {
       '/__studio/test-send/email',
       '/__studio/test-send/push',
       '/__studio/test-send/slack',
+      '/__studio/test-send/workflow',
     ]);
   });
 });
