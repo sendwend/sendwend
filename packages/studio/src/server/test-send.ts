@@ -13,7 +13,6 @@ import {
 } from 'sendwend/transports';
 import { type Plugin, type ViteDevServer, loadEnv } from 'vite';
 import { parseDevVars } from '../cloudflare-config';
-export { TestSendError } from './test-send-request';
 import { RequestError, messageOf, readBody, sendJson } from './http';
 import { findTestPerson, parseTestRunRequest, runWorkflowTest } from './test-run';
 import {
@@ -34,6 +33,7 @@ import {
   webhookStatus,
 } from './test-send-webhook';
 
+export { TestSendError } from './test-send-request';
 /**
  * Test send: one email template, rendered on the dev server exactly as the Worker renders it
  * (`registryRenderer`), sent to one address through a real provider, so the developer sees it in

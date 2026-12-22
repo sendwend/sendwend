@@ -37,9 +37,7 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
   res.end(JSON.stringify(body));
 }
 
-/** The message of anything thrown. */
-export const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+export { messageOf } from '../utils/message-of';
 
 /** `Sec-Fetch-Site` values no other site can produce: our own page, or a direct navigation. */
 const OWN_FETCH_SITES = new Set(['same-origin', 'none']);

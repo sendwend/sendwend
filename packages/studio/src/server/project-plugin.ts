@@ -1,7 +1,7 @@
 import { dirname, resolve } from 'node:path';
 import type { Plugin, ViteDevServer } from 'vite';
 import type { DeliverabilityReport } from '../config';
-import { messageOf, readBody, refused, sendJson } from './http';
+import { RequestError, messageOf, readBody, refused, sendJson } from './http';
 import {
   STATS_METHODS,
   type StatsMethod,
@@ -164,7 +164,9 @@ export function projectPlugin(
             sendJson(res, 200, answer);
           } catch (error) {
             dev.config.logger.error(`[sendwend] stats ${method} failed: ${String(error)}`);
-            sendJson(res, 500, { error: messageOf(error) });
+            sendJson(res, error instanceof RequestError ? error.status : 500, {
+              error: messageOf(error),
+            });
           }
         })();
       });

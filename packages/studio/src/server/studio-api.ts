@@ -15,8 +15,8 @@ const DOMAIN_AUTH_TTL_MS = 5 * 60_000;
  * The studio's dev-server API — read-only. The studio views source and never
  * writes it: edits happen in the editor, and Vite's watcher and HMR bring them
  * to the page. (The test send, `/__studio/test-send`, is its own plugin: it
- * sends a copy to an inbox and writes nothing either.) The one endpoint resolves a node's captured position to a line
- * on disk for display; everything else under `/__studio` answers 404, so the
+ * sends a copy to an inbox and writes nothing either.) Two endpoints: one resolves a node's captured position to a line on
+ * disk for display, the other reads a sending domain's SPF, DKIM and DMARC; everything else under `/__studio` answers 404, so the
  * write routes earlier versions served (`/__studio/envelope`,
  * `/__studio/addresses`, POST `/__studio/node`) are gone rather than hidden.
  */
