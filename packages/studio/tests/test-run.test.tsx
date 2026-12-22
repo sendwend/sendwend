@@ -54,7 +54,11 @@ const config = defineConfig({
 
 const NOW = Date.UTC(2026, 11, 1, 9);
 
-describe('test run', () => {
+/*
+ * The simulator answers conditions with an in-process PGlite, which boots on the first one:
+ * a couple of seconds here, more on a loaded CI runner.
+ */
+describe('test run', { timeout: 30_000 }, () => {
   test('a made-up person starts from the contract: every required field, an accepted value', () => {
     expect(sampleOf(contract.schemas.profile)).toEqual({ email: 'test@example.com', plan: 'free' });
     expect(sampleOf(contract.schemas.events.sign_up)).toEqual({ method: 'google' });
