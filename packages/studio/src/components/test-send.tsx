@@ -209,8 +209,18 @@ function TestSendPopover<T>({
   /* Opened in a row, the whole form is brought into view, its buttons too. */
   const inlineForm = useRef<HTMLFormElement>(null);
   useEffect(() => {
-    if (inline && open)
-      inlineForm.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    const form = inlineForm.current;
+    if (!inline || !open || form === null) return;
+    const reveal = () => form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    reveal();
+    /* It grows as what it reads comes in (the provider, a webhook's state): follow it a moment. */
+    const observer = new ResizeObserver(reveal);
+    observer.observe(form);
+    const done = setTimeout(() => observer.disconnect(), 1500);
+    return () => {
+      clearTimeout(done);
+      observer.disconnect();
+    };
   }, [inline, open]);
 
   const sendButton = (
