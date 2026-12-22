@@ -6,7 +6,6 @@ import {
   Search,
   Send,
   ShieldCheck,
-  X,
 } from 'lucide-react';
 import { type ReactNode, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -15,7 +14,8 @@ import type { TestRunPerson } from '../../server/test-run';
 import { cn } from '../../utils/cn';
 import { Badge } from '../badge';
 import { Button } from '../button';
-import { superellipse } from '../corner-shape';
+import { CanvasPanel } from '../canvas-panel';
+import { CloseButton } from '../icon-button';
 import { Input } from '../input';
 import { layout } from '../layout';
 import { Switch } from '../switch';
@@ -73,24 +73,12 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
   }, [ir]);
 
   return (
-    <aside
-      className="flex max-h-full w-96 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-[0_4px_12px_var(--color-card-shadow)]"
-      style={superellipse}
-      aria-label={t('testRun.title')}
-    >
+    <CanvasPanel className="w-96" label={t('testRun.title')}>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2.5 pl-4">
         <FlaskConical className="size-4 text-muted" strokeWidth={2} aria-hidden />
         <span className="flex-1 text-sm font-semibold text-primary">{t('testRun.title')}</span>
         {testRun.result?.ok === true && <LiveToggle testRun={testRun} />}
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex size-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-primary"
-          style={superellipse}
-          aria-label={t('inspector.close')}
-        >
-          <X className="size-4" strokeWidth={2} />
-        </button>
+        <CloseButton label={t('inspector.close')} onClick={onClose} />
       </div>
       <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
         <RunNotice testRun={testRun} />
@@ -127,7 +115,7 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
         )}
       </div>
       {result !== undefined && <WalkControls testRun={testRun} result={result} />}
-    </aside>
+    </CanvasPanel>
   );
 }
 

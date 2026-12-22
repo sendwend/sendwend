@@ -1,6 +1,7 @@
 import { studioGet, studioPost } from '../../app/studio';
 import type { FoundOwner } from '../../server/test-send-push';
 import type { WebhookStatus } from '../../server/test-send-webhook';
+import { messageOf } from '../../utils/message-of';
 
 /**
  * A test run that really sends: each message the walk reaches goes out through the same endpoints
@@ -105,6 +106,6 @@ export async function liveSend(message: LiveMessage, who: string | undefined): P
         return { state: 'notSetUp', why: 'unsupported' };
     }
   } catch (error) {
-    return { state: 'failed', reason: error instanceof Error ? error.message : String(error) };
+    return { state: 'failed', reason: messageOf(error) };
   }
 }

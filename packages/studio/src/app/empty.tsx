@@ -16,6 +16,7 @@ import {
 } from '../components/illustration/spots';
 import type { ResolvedStudioConfig, StatsSource } from '../config';
 import { cn } from '../utils/cn';
+import { messageOf } from '../utils/message-of';
 
 /*
  * What a page says when it has nothing to show. Four cases that must never look alike: the stats
@@ -254,8 +255,6 @@ interface Failed {
   isFetching: boolean;
   refetch: () => unknown;
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Tries one failed query again; held while it does. */
 export function Retry({

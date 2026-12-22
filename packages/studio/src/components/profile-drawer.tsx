@@ -1,11 +1,11 @@
-import { Check, ChevronDown, Copy, X } from 'lucide-react';
+import { Check, ChevronDown, Copy } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Profile } from '../config';
 import { cn } from '../utils/cn';
 import { Avatar } from './avatar';
-import { superellipse } from './corner-shape';
 import { Flag } from './flag';
+import { CloseButton, IconButton } from './icon-button';
 
 /**
  * A profile's full record, in a panel over the right edge.
@@ -146,22 +146,19 @@ function CopyButton({ label, value }: { label: string; value: string }) {
     return () => clearTimeout(timer);
   }, [copied]);
   return (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
+    <IconButton
+      label={label}
+      size="sm"
       onClick={() => {
         void copyText(value).then(setCopied);
       }}
-      className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-primary"
-      style={superellipse}
     >
       {copied ? (
         <Check size={14} strokeWidth={2} aria-hidden />
       ) : (
         <Copy size={14} strokeWidth={2} aria-hidden />
       )}
-    </button>
+    </IconButton>
   );
 }
 
@@ -323,15 +320,7 @@ export function ProfileDrawer({ profile, onClose }: ProfileDrawerProps) {
               {name !== undefined ? (email ?? profile?.id ?? '') : (profile?.id ?? '')}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-primary"
-            style={superellipse}
-          >
-            <X className="size-4" strokeWidth={2} />
-          </button>
+          <CloseButton label={t('common.close')} size="lg" onClick={onClose} />
         </div>
 
         <div className="min-h-0 flex-1 overflow-auto px-5">
