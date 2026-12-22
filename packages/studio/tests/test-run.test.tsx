@@ -10,8 +10,8 @@ import {
 } from 'sendwend';
 import { describe, expect, test } from 'vitest';
 import * as z from 'zod';
-import type { StatsSource } from '../src/config';
 import { canvasRun, fittingOverrides } from '../src/components/test-run-state';
+import type { StatsSource } from '../src/config';
 import { parseTestRunRequest, runWorkflowTest, sampleOf } from '../src/server/test-run';
 
 const contract = defineContract({
@@ -173,9 +173,9 @@ describe('test run state', () => {
   const routingIR = routing.toIR();
 
   test('forced choices that no longer fit the workflow are dropped, not moved', () => {
-    expect(
-      fittingOverrides(routingIR, { '0': 0, '1': true, '0.c0.0': true, '9': -1 })
-    ).toEqual({ '0': 0 });
+    expect(fittingOverrides(routingIR, { '0': 0, '1': true, '0.c0.0': true, '9': -1 })).toEqual({
+      '0': 0,
+    });
     expect(fittingOverrides(routingIR, { '0': 3 })).toEqual({});
     expect(fittingOverrides(routingIR, { '0': -1 })).toEqual({ '0': -1 });
   });
