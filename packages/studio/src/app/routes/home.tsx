@@ -3,10 +3,10 @@ import { createRoute, redirect } from '@tanstack/react-router';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Stat } from '../../components/stat';
-import { Deliverability, DeliverabilityBanner, DeliverabilityStatus } from '../deliverability';
 import { FirstRun, LoadError, MissingSource } from '../empty';
+import { Deliverability, DeliverabilityBanner, DeliverabilityStatus } from '../home/deliverability';
+import { Performance } from '../home/performance';
 import { PageHeader } from '../page-header';
-import { Performance } from '../performance';
 import { Route as rootRoute } from './__root';
 
 function Home() {

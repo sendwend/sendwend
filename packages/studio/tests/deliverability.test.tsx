@@ -7,10 +7,8 @@ import {
   Deliverability,
   DeliverabilityBanner,
   DeliverabilityStatus,
-  domainOf,
-  senderDomains,
-  standing,
-} from '../src/app/deliverability';
+} from '../src/app/home/deliverability';
+import { domainOf, senderDomains, standing } from '../src/app/home/deliverability-rates';
 import type { DeliverabilityReport, DeliverabilityTotals, DomainAuth } from '../src/config';
 
 afterEach(() => {
