@@ -372,3 +372,17 @@ describe('TestSendButton in a test run step (size xs)', () => {
     expect(screen.getByRole('button', { name: 'Really send' })).toBeTruthy();
   });
 });
+
+test('on a template page, the popover still closes on a press outside it', async () => {
+  const user = openOn(
+    <div>
+      <p>Outside</p>
+      <TestSendButton channel="email" templateKey="greeting" props={undefined} />
+    </div>
+  );
+  await user.click(screen.getByRole('button', { name: 'Send test' }));
+  await user.click(await screen.findByLabelText('Recipient'));
+  expect(screen.getByRole('dialog')).toBeTruthy();
+  await user.click(screen.getByText('Outside'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});

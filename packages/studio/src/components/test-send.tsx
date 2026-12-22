@@ -19,7 +19,17 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { LoaderCircle, Send } from 'lucide-react';
-import { type ComponentProps, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ComponentProps,
+  type HTMLProps,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { StudioRequestError, studioGet, studioPost } from '../app/studio';
@@ -156,17 +166,7 @@ function useTestSend<T>({
   });
 }
 
-function TestSendPopover<T>({
-  label,
-  size = 'sm',
-  title,
-  open,
-  setOpen,
-  mutation,
-  ready,
-  blocked,
-  children,
-}: {
+interface ShellProps<T> {
   label?: string | undefined;
   size?: 'sm' | 'xs';
   title: string;
@@ -177,58 +177,45 @@ function TestSendPopover<T>({
   ready: boolean;
   blocked: boolean;
   children: ReactNode;
+}
+
+/**
+ * The send form, wherever it is shown: a popover over a template's page, or in place of the button
+ * in a test run's step (`size="xs"`). Only the shell differs; the form is the same one.
+ */
+function TestSendPopover<T>(props: ShellProps<T>) {
+  return props.size === 'xs' ? <InlineShell {...props} /> : <PopoverShell {...props} />;
+}
+
+/** What a send asks for and says, and its Send button, with no notion of where it is shown. */
+function SendForm<T>({
+  size = 'sm',
+  title,
+  mutation,
+  ready,
+  blocked,
+  children,
+  formRef,
+  formProps,
+  className,
+  style,
+  onCancel,
+}: Pick<ShellProps<T>, 'size' | 'title' | 'mutation' | 'ready' | 'blocked' | 'children'> & {
+  formRef?: Ref<HTMLFormElement>;
+  formProps?: HTMLProps<HTMLFormElement>;
+  className: string;
+  style?: CSSProperties;
+  /** Given, a Cancel button beside Send. */
+  onCancel?: () => void;
 }) {
   const { t } = useTranslation();
-  const inline = size === 'xs';
-  const { refs, floatingStyles, context } = useFloating({
-    /* In a row there is nothing floating: a press in its form is not one outside a popover. */
-    open: open && !inline,
-    onOpenChange: (next) => {
-      setOpen(next);
-      /* A send still on its way stays one: reset, the button would send a second copy. */
-      if (next && !mutation.isPending) mutation.reset();
-    },
-    placement: 'bottom-end',
-    whileElementsMounted: autoUpdate,
-    middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
-  });
-  /* Taken out of `refs` here, as Menu does: they are callbacks, not refs read during render. */
-  const {
-    setFloating,
-    setReference,
-  }: {
-    setFloating: (this: void, node: HTMLElement | null) => void;
-    setReference: (this: void, node: ReferenceType | null) => void;
-  } = refs;
-  const { getReferenceProps, getFloatingProps } = useInteractions([
-    useClick(context, { enabled: !inline }),
-    useDismiss(context, { enabled: !inline }),
-    useRole(context, { role: 'dialog', enabled: !inline }),
-  ]);
   const canSend = ready && !blocked && !mutation.isPending;
   const { error } = mutation;
-  /* Opened in a row, the whole form is brought into view, its buttons too. */
-  const inlineForm = useRef<HTMLFormElement>(null);
-  useEffect(() => {
-    const form = inlineForm.current;
-    if (!inline || !open || form === null) return;
-    const reveal = () => form.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    reveal();
-    /* It grows as what it reads comes in (the provider, a webhook's state): follow it a moment. */
-    const observer = new ResizeObserver(reveal);
-    observer.observe(form);
-    const done = setTimeout(() => observer.disconnect(), 1500);
-    return () => {
-      clearTimeout(done);
-      observer.disconnect();
-    };
-  }, [inline, open]);
-
-  const sendButton = (
+  const send = (
     <Button
       type="submit"
       size={size}
-      variant={inline ? 'accent' : 'default'}
+      variant={onCancel === undefined ? 'default' : 'accent'}
       disabled={!canSend}
       className="gap-2"
     >
@@ -240,8 +227,18 @@ function TestSendPopover<T>({
       {mutation.isPending ? t('emails.testSend.sending') : t('emails.testSend.send')}
     </Button>
   );
-  const body = (
-    <>
+  return (
+    <form
+      ref={formRef}
+      style={style}
+      className={className}
+      aria-label={title}
+      {...formProps}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSend) mutation.mutate();
+      }}
+    >
       {children}
 
       {blocked && (
@@ -263,60 +260,108 @@ function TestSendPopover<T>({
         </div>
       )}
 
-      {!inline && sendButton}
-    </>
-  );
-  const submit = (event: { preventDefault: () => void }) => {
-    event.preventDefault();
-    if (canSend) mutation.mutate();
-  };
-
-  /* In a test run's row the form takes the button's place, and Cancel gives it back. */
-  if (inline) {
-    if (!open) {
-      return (
-        <Button
-          size={size}
-          variant="outline"
-          className="max-w-full min-w-0 gap-1.5"
-          title={label}
-          onClick={() => {
-            if (!mutation.isPending) mutation.reset();
-            setOpen(true);
-          }}
-        >
-          <Send size={12} strokeWidth={2} className="shrink-0" aria-hidden />
-          <span className="min-w-0 truncate">{label ?? t('emails.testSend.button')}</span>
-        </Button>
-      );
-    }
-    return (
-      <form
-        ref={inlineForm}
-        className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3"
-        style={superellipse}
-        aria-label={title}
-        onSubmit={submit}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setOpen(false);
-        }}
-      >
-        {body}
+      {onCancel === undefined ? (
+        send
+      ) : (
         <div className="flex justify-end gap-2">
-          <Button size={size} variant="outline" onClick={() => setOpen(false)}>
+          <Button size={size} variant="outline" onClick={onCancel}>
             {t('emails.testSend.cancel')}
           </Button>
-          {sendButton}
+          {send}
         </div>
-      </form>
+      )}
+    </form>
+  );
+}
+
+/** In a test run's step: the form takes the button's place, and Cancel or Escape gives it back. */
+function InlineShell<T>({ label, open, setOpen, mutation, ...form }: ShellProps<T>) {
+  const { t } = useTranslation();
+  const ref = useRef<HTMLFormElement>(null);
+  /* Opened, the whole form is brought into view; it grows as what it reads comes in. */
+  useEffect(() => {
+    const node = ref.current;
+    if (!open || node === null) return;
+    const reveal = () => node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(node);
+    const done = setTimeout(() => observer.disconnect(), 1500);
+    return () => {
+      clearTimeout(done);
+      observer.disconnect();
+    };
+  }, [open]);
+
+  if (!open) {
+    return (
+      <Button
+        size="xs"
+        variant="outline"
+        className="max-w-full min-w-0 gap-1.5"
+        title={label}
+        onClick={() => {
+          /* A send still on its way stays one: reset, the button would send a second copy. */
+          if (!mutation.isPending) mutation.reset();
+          setOpen(true);
+        }}
+      >
+        <Send size={12} strokeWidth={2} className="shrink-0" aria-hidden />
+        <span className="min-w-0 truncate">{label ?? t('emails.testSend.button')}</span>
+      </Button>
     );
   }
+  return (
+    <SendForm
+      {...form}
+      size="xs"
+      mutation={mutation}
+      formRef={ref}
+      className="flex flex-col gap-3 rounded-lg border border-border bg-card p-3"
+      style={superellipse}
+      formProps={{
+        onKeyDown: (event) => {
+          if (event.key === 'Escape') setOpen(false);
+        },
+      }}
+      onCancel={() => setOpen(false)}
+    />
+  );
+}
+
+/** Over a template's page: a popover from the button, closed by a press outside or Escape. */
+function PopoverShell<T>({ label, open, setOpen, mutation, ...form }: ShellProps<T>) {
+  const { t } = useTranslation();
+  const { refs, floatingStyles, context } = useFloating({
+    open,
+    onOpenChange: (next) => {
+      setOpen(next);
+      /* A send still on its way stays one: reset, the button would send a second copy. */
+      if (next && !mutation.isPending) mutation.reset();
+    },
+    placement: 'bottom-end',
+    whileElementsMounted: autoUpdate,
+    middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
+  });
+  /* Taken out of `refs` here, as Menu does: they are callbacks, not refs read during render. */
+  const {
+    setFloating,
+    setReference,
+  }: {
+    setFloating: (this: void, node: HTMLElement | null) => void;
+    setReference: (this: void, node: ReferenceType | null) => void;
+  } = refs;
+  const { getReferenceProps, getFloatingProps } = useInteractions([
+    useClick(context),
+    useDismiss(context),
+    useRole(context, { role: 'dialog' }),
+  ]);
 
   return (
     <>
       <Button
         ref={setReference}
-        size={size}
+        size="sm"
         variant="outline"
         className="max-w-full min-w-0 gap-2"
         title={label}
@@ -328,16 +373,15 @@ function TestSendPopover<T>({
       {open && (
         <FloatingPortal>
           <FloatingFocusManager context={context} modal={false} initialFocus={-1}>
-            <form
-              ref={setFloating}
+            <SendForm
+              {...form}
+              size="sm"
+              mutation={mutation}
+              formRef={setFloating}
               style={{ ...floatingStyles, ...superellipse }}
               className="z-50 flex w-96 max-w-[calc(100vw-16px)] flex-col gap-3 rounded-2xl border border-transparent bg-card p-4 shadow-lg ring-1 ring-edge outline-hidden"
-              aria-label={title}
-              {...getFloatingProps()}
-              onSubmit={submit}
-            >
-              {body}
-            </form>
+              formProps={getFloatingProps() as HTMLProps<HTMLFormElement>}
+            />
           </FloatingFocusManager>
         </FloatingPortal>
       )}
