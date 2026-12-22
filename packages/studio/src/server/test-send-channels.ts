@@ -15,6 +15,7 @@ import {
 import { channelsFromConfig, createProviderCache, http2Fetch } from 'sendwend/node';
 import { type VapidKeys, generateVapidKeys } from 'sendwend/webpush';
 import type { DeviceOwner, StatsSource } from '../config';
+import { messageOf } from './http';
 import { type Env, TestSendError, isValidationError, parseBody } from './test-send-request';
 
 /**
@@ -94,7 +95,7 @@ async function deliver(
     }
     throw new TestSendError(
       unanswered(error) ? 504 : 502,
-      error instanceof Error ? error.message : String(error),
+      messageOf(error),
       undefined,
       reasonOf(error)
     );
@@ -445,7 +446,7 @@ async function lookupStatus(
   } catch (error) {
     return {
       lookup: 'failed',
-      lookupError: error instanceof Error ? error.message : String(error),
+      lookupError: messageOf(error),
     };
   }
 }
