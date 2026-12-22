@@ -339,3 +339,36 @@ describe('a push template', () => {
     await waitFor(() => expect(localStorage.getItem('sendwend-studio-test-person')).toBe('ada'));
   });
 });
+
+describe('TestSendButton in a test run step (size xs)', () => {
+  test('its form opens in place and stays open while typed into, until Cancel', async () => {
+    /* What jsdom lacks: the form brings itself into view as it opens and grows. */
+    Element.prototype.scrollIntoView = vi.fn<() => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    );
+    const user = openOn(
+      <TestSendButton
+        channel="email"
+        templateKey="greeting"
+        props={undefined}
+        label="Really send"
+        size="xs"
+      />
+    );
+    await user.click(screen.getByRole('button', { name: 'Really send' }));
+    const field = await screen.findByLabelText('Recipient');
+    /* Real presses inside the form: no popover is there to call them outside ones. */
+    await user.click(field);
+    await user.type(field, 'me@example.com');
+    await user.click(await screen.findByText(/sent through Resend/));
+    expect(screen.getByLabelText('Recipient')).toHaveProperty('value', 'me@example.com');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText('Recipient')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Really send' })).toBeTruthy();
+  });
+});
