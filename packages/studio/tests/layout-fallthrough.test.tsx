@@ -1,7 +1,7 @@
 import { event, performed, trigger, workflow } from 'sendwend';
 import { describe, expect, test } from 'vitest';
 import { CARD_SIZE, layout } from '../src/components/layout';
-import { lanePath } from '../src/components/workflow-canvas';
+import { lanePath } from '../src/components/workflow-canvas/edge';
 
 const e = event<{
   sign_up: Record<string, never>;
