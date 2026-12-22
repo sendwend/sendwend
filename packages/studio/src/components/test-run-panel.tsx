@@ -10,6 +10,7 @@ import {
   Play,
   RotateCcw,
   Search,
+  Send,
   ShieldCheck,
   SquareFunction,
   StepForward,
@@ -134,6 +135,13 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
       <div className="flex h-12 shrink-0 items-center gap-2 pr-2.5 pl-4">
         <FlaskConical className="size-4 text-muted" strokeWidth={2} aria-hidden />
         <span className="flex-1 text-sm font-semibold text-primary">{t('testRun.title')}</span>
+        {/* Off unless asked for each time: a run can also be of a real person. */}
+        {testRun.result?.ok === true && (
+          <label className="flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-secondary">
+            {t('testRun.liveToggle')}
+            <Toggle variant="accent" checked={testRun.live} onChange={testRun.setLive} />
+          </label>
+        )}
         <button
           type="button"
           onClick={onClose}
@@ -145,13 +153,25 @@ export function TestRunPanel({ ir, testRun, selectedId, onClose, onLocate }: Tes
         </button>
       </div>
       {/* Outside the scroller: what the run does and does not do stays in sight. */}
-      <div className="flex shrink-0 items-start gap-2 border-y border-border bg-hover px-4 py-2 text-xs text-secondary">
-        <ShieldCheck className="mt-px size-3.5 shrink-0 text-muted" strokeWidth={2} aria-hidden />
-        <p>
-          <span className="font-semibold text-primary">{t('testRun.simTitle')}</span>{' '}
-          {t('testRun.simNote')}
-        </p>
-      </div>
+      {testRun.live ? (
+        <div className="flex shrink-0 items-start gap-2 border-y border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+          <Send className="mt-px size-3.5 shrink-0" strokeWidth={2} aria-hidden />
+          <p className="wrap-anywhere">
+            <span className="font-semibold">{t('testRun.liveTitle')}</span>{' '}
+            {testRun.liveTo === undefined
+              ? t('testRun.liveNoteNobody')
+              : t('testRun.liveNote', { who: testRun.liveTo })}
+          </p>
+        </div>
+      ) : (
+        <div className="flex shrink-0 items-start gap-2 border-y border-border bg-hover px-4 py-2 text-xs text-secondary">
+          <ShieldCheck className="mt-px size-3.5 shrink-0 text-muted" strokeWidth={2} aria-hidden />
+          <p>
+            <span className="font-semibold text-primary">{t('testRun.simTitle')}</span>{' '}
+            {t('testRun.simNote')}
+          </p>
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-auto px-4 pt-3 pb-4">
         {/* 1. Who: find them, and what they start with comes back filled in. */}
@@ -488,74 +508,59 @@ function RunSteps({
 function WalkControls({ testRun, result }: { testRun: TestRun; result: TestRunResult }) {
   const { t } = useTranslation();
   const { steps, shown, atEnd, playing, live } = testRun;
-  const who = testRun.liveTo ?? '';
   const button = 'shrink-0 gap-1.5 whitespace-nowrap';
   return (
-    <div className="flex shrink-0 flex-col gap-2 border-t border-border bg-card px-4 py-2.5">
-      {/* Off unless asked for each time: a run can also be of a real person. */}
-      {result.ok && (
-        <label className="flex items-center gap-2 text-xs">
-          <Toggle variant="accent" checked={live} onChange={testRun.setLive} />
-          <span className="min-w-0 flex-1">
-            <span className="block wrap-anywhere text-primary">
-              {who === '' ? t('testRun.liveSendNobody') : t('testRun.liveSend', { who })}
-            </span>
-            {live && <span className="block text-muted">{t('testRun.liveHint')}</span>}
+    <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-4 py-2.5">
+      {atEnd ? (
+        <Badge tone={result.ok ? (OUTCOME_TONE[result.outcome.status] ?? 'gray') : 'red'}>
+          {result.ok
+            ? t(`testRun.outcome.${result.outcome.status}` as 'testRun.outcome.completed')
+            : t('testRun.failed')}
+        </Badge>
+      ) : (
+        <>
+          <span className="mr-auto shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
+            {shown} / {steps.length}
           </span>
-        </label>
-      )}
-      <div className="flex items-center gap-2">
-        {atEnd ? (
-          <Badge tone={result.ok ? (OUTCOME_TONE[result.outcome.status] ?? 'gray') : 'red'}>
-            {result.ok
-              ? t(`testRun.outcome.${result.outcome.status}` as 'testRun.outcome.completed')
-              : t('testRun.failed')}
-          </Badge>
-        ) : (
-          <>
-            <span className="mr-auto shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
-              {shown} / {steps.length}
-            </span>
-            {playing ? (
-              <>
-                <Button size="sm" variant="accent" className={button} onClick={testRun.pause}>
-                  <Pause size={14} strokeWidth={2} aria-hidden />
-                  {t('testRun.pause')}
-                </Button>
-                {!live && (
-                  <Button size="sm" variant="outline" className={button} onClick={testRun.skip}>
-                    <ChevronsRight size={14} strokeWidth={2} aria-hidden />
-                    {t('testRun.skipToEnd')}
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
-                <Button
-                  size="sm"
-                  variant="accent"
-                  className={button}
-                  disabled={testRun.sending}
-                  onClick={testRun.next}
-                >
-                  <StepForward size={14} strokeWidth={2} aria-hidden />
-                  {t('testRun.next')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className={button}
-                  disabled={testRun.sending}
-                  onClick={testRun.play}
-                >
+          {playing ? (
+            <>
+              <Button size="sm" variant="accent" className={button} onClick={testRun.pause}>
+                <Pause size={14} strokeWidth={2} aria-hidden />
+                {t('testRun.pause')}
+              </Button>
+              {!live && (
+                <Button size="sm" variant="outline" className={button} onClick={testRun.skip}>
                   <ChevronsRight size={14} strokeWidth={2} aria-hidden />
-                  {t('testRun.toEnd')}
+                  {t('testRun.skipToEnd')}
                 </Button>
-              </>
-            )}
-          </>
-        )}
-      </div>
+              )}
+            </>
+          ) : (
+            <>
+              <Button
+                size="sm"
+                variant="accent"
+                className={button}
+                disabled={testRun.sending}
+                onClick={testRun.next}
+              >
+                <StepForward size={14} strokeWidth={2} aria-hidden />
+                {t('testRun.next')}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className={button}
+                disabled={testRun.sending}
+                onClick={testRun.play}
+              >
+                <ChevronsRight size={14} strokeWidth={2} aria-hidden />
+                {t('testRun.toEnd')}
+              </Button>
+            </>
+          )}
+        </>
+      )}
     </div>
   );
 }

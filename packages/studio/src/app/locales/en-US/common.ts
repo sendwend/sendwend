@@ -744,7 +744,7 @@ export default {
     emitted: 'Emits {{event}}',
     simTitle: 'Simulated run.',
     simNote:
-      'Nothing is written to the database. Messages are sent only by a “Really send” button, or by the switch at the bottom.',
+      'Nothing is written to the database. Messages are sent only by a “Really send” button, or with “Send for real” on.',
     wouldSend: 'Would send {{channel}} {{template}}',
     skippedMark: 'Skipped',
     because: 'Because: {{reason}}',
@@ -784,9 +784,11 @@ export default {
     toEnd: 'Run to end',
     pause: 'Pause',
     skipToEnd: 'Skip to end',
-    liveSend: 'Really send messages to {{who}}',
-    liveSendNobody: 'Really send messages',
-    liveHint: 'Each message is sent as the walk reaches it',
+    liveToggle: 'Send for real',
+    liveTitle: 'Sending for real.',
+    liveNote:
+      'Each message the walk reaches is sent: email to {{who}}, Slack and Discord to their own channel.',
+    liveNoteNobody: 'Each message the walk reaches is really sent.',
     live: {
       sending: 'Sending…',
       sent: 'Sent',
