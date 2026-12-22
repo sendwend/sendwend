@@ -151,7 +151,7 @@ export interface JourneyConfigDefinition<C extends Contract | undefined = Contra
   /** The shared `defineContract(...)` the Worker validates ingest against. */
   contract?: C;
   workflows: readonly WorkflowBuilder[];
-  /** The `broadcast()` definitions: sends a person launches (`sendwend broadcast`, the client). */
+  /** The `broadcast()` definitions: sends a person launches (by API or the client). */
   broadcasts?: readonly BroadcastBuilder[];
   segments?: readonly SegmentRef[];
   actions?: readonly ActionRef[];

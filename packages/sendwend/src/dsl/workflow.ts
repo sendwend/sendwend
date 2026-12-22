@@ -299,7 +299,7 @@ export function workflow(definition: WorkflowDefinition): WorkflowBuilder {
  * A broadcast: a send to everyone its `audience` holds for, started by a person rather than by
  * the code. It is defined like a workflow (the same steps after it) and listed under the config's
  * `broadcasts`. Deploying it sends nothing; each launch (`broadcasts.launch` on the client,
- * `POST /broadcasts/:id/launch`, `sendwend broadcast launch`) names a time, now or later, and
+ * `POST /broadcasts/:id/launch`, `journeys.broadcasts.launch`) names a time, now or later, and
  * from then on the scheduled sweep starts a journey for every user the audience holds for, page
  * by page, as at a `trigger.date` time. A launch must confirm the audience size a preview gave,
  * so a mistaken audience cannot reach far more people than meant. One launch runs at a time; one

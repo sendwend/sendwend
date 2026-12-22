@@ -144,15 +144,6 @@ on Cloudflare a new version's code serves the moment it is published, so the
 host's own refusal (`409` on deploy) comes too late to protect a running
 journey from a template change. See `sendwend`'s README, "Versioning".
 
-## broadcast
-
-`sendwend broadcast <launch|status|cancel> <id>` drives a `broadcast()` on the
-host (`--origin <url>` or `WORKFLOW_ORIGIN`, the bearer from `API_TOKEN`).
-`launch` needs `--confirm <audience>`, the count the broadcast's Studio page shows (without it,
-it prints the count now and the command to run, and launches nothing), and takes
-`--at <ISO time>` to start later; `status` lists the launches; `cancel` stops the one under way. See `sendwend`'s README,
-"A send someone launches".
-
 ## Read-only
 
 The studio views your project; it never changes it. Edit workflows, templates

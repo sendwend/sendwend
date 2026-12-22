@@ -10,7 +10,6 @@ import { startStudio } from './server';
  *   sendwend plan --database-url $DATABASE_URL
  *   sendwend check-env [--env ./src/env.ts] [--cf-config ./cloudflare.config.ts] [--local]
  *   sendwend vapid-keys
- *   sendwend broadcast <launch|status|cancel> <id> [--confirm <n>] [--at <time>]
  */
 
 interface Args {
@@ -25,9 +24,6 @@ interface Args {
   env?: string;
   mode?: string;
   tz?: string;
-  origin?: string;
-  confirm?: string;
-  at?: string;
   local: boolean;
   check: boolean;
   open: boolean;
@@ -55,9 +51,6 @@ function parseArgs(argv: string[]): Args {
     else if (arg === '--env' || arg === '-e') args.env = argv[++i];
     else if (arg === '--mode') args.mode = argv[++i];
     else if (arg === '--tz') args.tz = argv[++i];
-    else if (arg === '--origin') args.origin = argv[++i];
-    else if (arg === '--confirm') args.confirm = argv[++i];
-    else if (arg === '--at') args.at = argv[++i];
     else if (arg === '--port' || arg === '-p') args.port = Number(argv[++i]);
     else if (arg === '--config' || arg === '-c') args.config = argv[++i];
     else if (arg === '--stats' || arg === '-s') args.stats = argv[++i];
@@ -74,7 +67,6 @@ const HELP = `
     $ sendwend plan --database-url <url> [--config <path>]
     $ sendwend check-env [--config <path>] [--env <schema>] [--cf-config <path>] [--local]
     $ sendwend vapid-keys
-    $ sendwend broadcast <launch|status|cancel> <id> [--confirm <n>] [--at <time>]
 
   Commands
     dev                  Start the studio: workflows, templates and reports in the browser
@@ -82,8 +74,6 @@ const HELP = `
     plan                 Check the bundle against the journeys still running in the database
     check-env            Verify required vars and secrets from workflow.config.ts (and --env)
     vapid-keys           Generate a P-256 VAPID key pair for Web Push
-    broadcast            Preview, launch, follow or cancel a broadcast() on
-                         the host (--origin or $WORKFLOW_ORIGIN, bearer $API_TOKEN)
 
   Options
     -p, --port <port>      dev: port to listen on (default 4321)
@@ -102,9 +92,6 @@ const HELP = `
         --check            generate: fail when the file is out of date, write nothing
         --mode <mode>      check-env: target mode (default production, or development with --local)
         --local            check-env: validate against .dev.vars + process.env
-        --origin <url>     broadcast: the host (default $WORKFLOW_ORIGIN)
-        --confirm <n>      broadcast launch: the audience its Studio page shows
-        --at <time>        broadcast launch: when to start (ISO 8601; default now)
     -h, --help             Show this message
 `;
 
@@ -188,33 +175,6 @@ async function main(): Promise<void> {
       });
       console.log(`\n  ${formatEnvCheck(report).join('\n  ')}\n`);
       if (report.missing.length > 0 || report.issues.length > 0) process.exitCode = 1;
-    } catch (error) {
-      console.error(`\n${error instanceof Error ? error.message : String(error)}\n`);
-      process.exitCode = 1;
-    }
-    return;
-  }
-
-  if (command === 'broadcast') {
-    const [action, id, ...flags] = rest;
-    const args = parseArgs(flags);
-    if (args.help || action === '--help' || action === '-h') {
-      console.log(HELP);
-      return;
-    }
-    try {
-      const { runBroadcast } = await import('./broadcast');
-      const result = await runBroadcast({
-        action,
-        id,
-        confirm: args.confirm,
-        at: args.at,
-        origin: args.origin ?? process.env.WORKFLOW_ORIGIN,
-        token: process.env.API_TOKEN,
-      });
-      const print = result.failed ? console.error : console.log;
-      print(`\n  ${result.lines.join('\n  ')}\n`);
-      if (result.failed) process.exitCode = 1;
     } catch (error) {
       console.error(`\n${error instanceof Error ? error.message : String(error)}\n`);
       process.exitCode = 1;

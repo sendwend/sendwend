@@ -527,10 +527,7 @@ await journeys.broadcasts.get('product_update'); // every launch: scheduled, sen
 await journeys.broadcasts.cancel('product_update'); // the launch under way stops
 ```
 
-or from the Studio and a terminal: the broadcast's Studio page shows its audience now, per time
-zone, and the command that launches it with that count, `sendwend broadcast launch
-product_update --confirm 12345` (the host is `--origin` or `$WORKFLOW_ORIGIN`, the bearer
-`$API_TOKEN`; without `--confirm` it prints the count and launches nothing).
+The broadcast's Studio page shows its audience now, per time zone, and its launches.
 
 - **A launch confirms the audience.** It counts the audience again and is refused
   (`audience_changed`) when it differs from `confirm` by more than a tenth, so a filter that
