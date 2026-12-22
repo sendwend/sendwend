@@ -951,7 +951,9 @@ export const demoStats: StatsSource = {
   reports: (): WorkflowReport[] => WORKFLOWS.map((builder) => reportFor(builder.toIR().id)),
   /* A made-up count, a little different each time it is asked, as a live audience is. */
   broadcastAudience: async (id): Promise<BroadcastAudience> => {
-    await new Promise((resolve) => setTimeout(resolve, 600));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 600);
+    });
     const base = id === 'new_year_sale' ? 34_200 : 10_150;
     const audience = base + Math.floor(Math.random() * 40);
     // Where a typical audience lives; the rest have no time zone set
