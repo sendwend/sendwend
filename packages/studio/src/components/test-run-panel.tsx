@@ -1,6 +1,5 @@
 import type { TFunction } from 'i18next';
 import {
-  Check,
   ChevronsRight,
   CircleAlert,
   Crosshair,
@@ -656,18 +655,18 @@ function TraceRow({
       const forced = Object.hasOwn(overrides, entry.nodeId);
       return (
         <Row at={at} title={title(entry.nodeId)} onLocate={() => onLocate(entry.nodeId)} {...marks}>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="font-semibold text-primary">→ {wentLabel(node, entry.value, t)}</span>
-            {node.type !== 'random_delay' && <DecidedBy forced={forced} />}
-          </p>
-          <Reason node={node} entry={entry} forced={forced} />
-          {DECIDES.has(node.type) && (
+          {/* The dropdown is the result: what the data chose, or what was forced. */}
+          {DECIDES.has(node.type) ? (
             <Switch
               node={node}
               forced={forced ? overrides[entry.nodeId] : undefined}
+              natural={forced ? naturalLabel(node, entry, t) : wentLabel(node, entry.value, t)}
               onForce={(value) => onForce(entry.nodeId, value)}
             />
+          ) : (
+            <p className="mt-0.5 font-semibold text-primary">→ {wentLabel(node, entry.value, t)}</p>
           )}
+          <Reason node={node} entry={entry} />
         </Row>
       );
     }
@@ -693,6 +692,7 @@ function TraceRow({
                 templateKey={message.template}
                 props={message.props}
                 label={realSendLabel(message.channel, t)}
+                size="xs"
               />
             </div>
           )}
@@ -737,75 +737,51 @@ function TraceRow({
   }
 }
 
-/** Whether a decision came from the person's data or was forced for this run. */
+/** A decision forced for this run, not taken from the person's data. */
 function DecidedBy({ forced }: { forced: boolean }) {
   const { t } = useTranslation();
-  return forced ? (
-    <Badge tone="amber">{t('testRun.forced')}</Badge>
-  ) : (
-    <span className="text-muted">{t('testRun.byData')}</span>
-  );
+  return forced ? <Badge tone="amber">{t('testRun.forced')}</Badge> : null;
 }
 
-/** Why a decision went its way, in one line, with the conditions it weighed a click away. */
+/** The conditions a decision weighed, a line each. */
 function Reason({
   node,
   entry,
-  forced,
 }: {
   node: NodeIR;
   entry: Extract<SimulatorTraceEntry, { kind: 'decision' }>;
-  forced: boolean;
 }) {
-  const { t } = useTranslation();
-  const byData = naturalChoice(node, entry.explain);
-  let line: string | undefined;
-  if (forced && byData !== undefined)
-    line = t('testRun.reason.forced', { to: choiceLabel(node, byData, t) });
-  else if (node.type === 'branch' && byData !== undefined)
-    line =
-      byData === -1
-        ? t('testRun.reason.none')
-        : t('testRun.reason.matched', { case: choiceLabel(node, byData, t) });
-  else if (node.type === 'filter' && byData !== undefined)
-    line = byData ? t('testRun.reason.kept') : t('testRun.reason.dropped');
-  if (line === undefined && entry.explain === undefined) return null;
-  return (
-    <div className="mt-0.5">
-      {line !== undefined && <p className="text-secondary">{line}</p>}
-      {entry.explain !== undefined && (
-        <details className="mt-0.5">
-          <summary className="cursor-pointer text-muted hover:text-secondary">
-            {t('testRun.why')}
-          </summary>
-          <Explanation node={node} explain={entry.explain} />
-        </details>
-      )}
-    </div>
-  );
+  if (entry.explain === undefined) return null;
+  return <Explanation node={node} explain={entry.explain} />;
 }
 
 /** Send a decision another way, on its own step: for this simulation only. */
 function Switch({
   node,
   forced,
+  natural,
   onForce,
 }: {
   node: NodeIR;
   forced: OverrideValue | undefined;
+  /** Where their data goes, when known. */
+  natural: string | undefined;
   onForce: (value: OverrideValue | undefined) => void;
 }) {
   const { t } = useTranslation();
   const options = choices(node, t);
   return (
-    <div className="mt-1.5 flex flex-col gap-1">
+    <div className="mt-1.5 flex items-center gap-2">
       <Select
         size="xs"
-        className="w-full"
+        className="min-w-0 flex-1"
         aria-label={t('testRun.goOther')}
         value={forced === undefined ? '' : JSON.stringify(forced)}
         options={[
-          { value: '', label: t('testRun.asIs') },
+          {
+            value: '',
+            label: natural === undefined ? t('testRun.asIs') : t('testRun.asIsTo', { to: natural }),
+          },
           ...options.map((choice) => ({
             value: JSON.stringify(choice.value),
             label: t('testRun.goTo', { to: choice.label }),
@@ -815,9 +791,19 @@ function Switch({
           onForce(value === '' ? undefined : (JSON.parse(value) as OverrideValue))
         }
       />
-      <span className="text-muted">{t('testRun.onlyThisRun')}</span>
+      {forced !== undefined && <DecidedBy forced />}
     </div>
   );
+}
+
+/** Where their data takes a forced decision, when its explanation says. */
+function naturalLabel(
+  node: NodeIR,
+  entry: Extract<SimulatorTraceEntry, { kind: 'decision' }>,
+  t: TFunction
+): string | undefined {
+  const byData = naturalChoice(node, entry.explain);
+  return byData === undefined ? undefined : choiceLabel(node, byData, t);
 }
 
 /** Where the data takes a branch or filter, from its explanation. */
@@ -831,45 +817,50 @@ function naturalChoice(
   return undefined;
 }
 
-/** Each condition the node weighed, with whether it held and the value it saw. */
+/**
+ * Each condition the node weighed, a line each: held or not, in words, with the value it saw.
+ * An arm named after its one condition shows just that condition.
+ */
 function Explanation({ node, explain }: { node: NodeIR; explain: ConditionExplanation[] }) {
   const { t } = useTranslation();
-  const firstHeld = node.type === 'branch' ? explain.findIndex((part) => part.holds) : -1;
   return (
-    <div className="mt-2 flex flex-col gap-1.5">
-      <p className="font-medium text-secondary">{t('testRun.why')}</p>
+    <ul className="mt-1 flex flex-col gap-1">
       {explain.map((part, index) => (
-        <div
-          key={index}
-          className={cn(
-            'rounded-lg bg-hover p-2',
-            index === firstHeld && 'ring-1 ring-[var(--color-accent-text)]'
-          )}
-        >
-          <p className="mb-1 flex items-start gap-2 font-medium text-primary">
-            <span className="min-w-0 flex-1 wrap-anywhere">
-              {node.type === 'branch' ? choiceLabel(node, index, t) : t('testRun.condition')}
-            </span>
-            <Holds holds={part.holds} />
-          </p>
-          <ExplainTree part={part} />
-        </div>
+        <li key={index} className="flex items-start gap-1.5">
+          <Mark holds={part.holds} />
+          <div className="min-w-0 flex-1">
+            {part.kind === 'leaf' ? (
+              <ExplainTree part={part} />
+            ) : (
+              /* Several conditions fold away, behind the case's name. */
+              <details>
+                <summary className="cursor-pointer wrap-anywhere text-primary hover:text-secondary">
+                  {node.type === 'branch' ? choiceLabel(node, index, t) : t('testRun.details')}
+                </summary>
+                <div className="mt-1">
+                  <ExplainTree part={part} />
+                </div>
+              </details>
+            )}
+          </div>
+        </li>
       ))}
-    </div>
+    </ul>
   );
 }
 
-function Holds({ holds }: { holds: boolean }) {
+function Mark({ holds }: { holds: boolean }) {
   const { t } = useTranslation();
-  return holds ? (
-    <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-green-700 dark:text-green-400">
-      <Check className="size-3" strokeWidth={3} aria-hidden />
-      {t('testRun.holds')}
-    </span>
-  ) : (
-    <span className="inline-flex shrink-0 items-center gap-0.5 font-semibold text-muted">
-      <X className="size-3" strokeWidth={3} aria-hidden />
-      {t('testRun.fails')}
+  return (
+    <span
+      aria-label={holds ? t('testRun.holds') : t('testRun.fails')}
+      title={holds ? t('testRun.holds') : t('testRun.fails')}
+      className={cn(
+        'mt-px w-3 shrink-0 font-semibold',
+        holds ? 'text-green-700 dark:text-green-400' : 'text-muted'
+      )}
+    >
+      {holds ? '✓' : '✗'}
     </span>
   );
 }
@@ -878,10 +869,11 @@ function ExplainTree({ part }: { part: ConditionExplanation }) {
   const { t } = useTranslation();
   if (part.kind === 'leaf') {
     return (
-      <div className="flex flex-col gap-0.5">
+      <p className="wrap-anywhere">
         <ConditionLine condition={part.condition} className="wrap-anywhere" />
         {'actual' in part && (
           <span className="text-muted">
+            {' · '}
             {t('testRun.actual', {
               value:
                 part.actual === null || part.actual === undefined
@@ -890,7 +882,7 @@ function ExplainTree({ part }: { part: ConditionExplanation }) {
             })}
           </span>
         )}
-      </div>
+      </p>
     );
   }
   return (
@@ -904,15 +896,7 @@ function ExplainTree({ part }: { part: ConditionExplanation }) {
       <ul className="flex flex-col gap-1 border-l border-border pl-2">
         {part.children.map((child, index) => (
           <li key={index} className="flex items-start gap-1.5">
-            <span
-              aria-label={child.holds ? t('testRun.holds') : t('testRun.fails')}
-              className={cn(
-                'mt-px font-semibold',
-                child.holds ? 'text-green-700 dark:text-green-400' : 'text-muted'
-              )}
-            >
-              {child.holds ? '✓' : '✗'}
-            </span>
+            <Mark holds={child.holds} />
             <div className="min-w-0 flex-1">
               <ExplainTree part={child} />
             </div>

@@ -30,6 +30,7 @@ import {
   showLocally,
   subscribe,
 } from '../app/test-push';
+import { cn } from '../utils/cn';
 import type { Props, TemplateChannel } from '../utils/template-content';
 import { Button } from './button';
 import { superellipse } from './corner-shape';
@@ -89,6 +90,8 @@ export interface TestSendButtonProps {
   push?: LocalPush | undefined;
   /** The button's words in place of "Send test" (a test run says where it really goes). */
   label?: string | undefined;
+  /** Smaller, for a row in a test run's steps. */
+  size?: 'sm' | 'xs';
 }
 
 /**
@@ -156,6 +159,7 @@ function useTestSend<T>({
 
 function TestSendPopover<T>({
   label,
+  size = 'sm',
   title,
   open,
   setOpen,
@@ -165,6 +169,7 @@ function TestSendPopover<T>({
   children,
 }: {
   label?: string | undefined;
+  size?: 'sm' | 'xs';
   title: string;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -206,13 +211,13 @@ function TestSendPopover<T>({
     <>
       <Button
         ref={setReference}
-        size="sm"
+        size={size}
         variant="outline"
-        className="max-w-full min-w-0 gap-2"
+        className={cn('max-w-full min-w-0', size === 'xs' ? 'gap-1.5' : 'gap-2')}
         title={label}
         {...getReferenceProps()}
       >
-        <Send size={14} strokeWidth={2} className="shrink-0" aria-hidden />
+        <Send size={size === 'xs' ? 12 : 14} strokeWidth={2} className="shrink-0" aria-hidden />
         <span className="min-w-0 truncate">{label ?? t('emails.testSend.button')}</span>
       </Button>
       {open && (
@@ -264,7 +269,7 @@ function TestSendPopover<T>({
                 {mutation.isPending ? (
                   <LoaderCircle size={14} strokeWidth={2} className="animate-spin" aria-hidden />
                 ) : (
-                  <Send size={14} strokeWidth={2} aria-hidden />
+                  <Send size={size === 'xs' ? 12 : 14} strokeWidth={2} aria-hidden />
                 )}
                 {mutation.isPending ? t('emails.testSend.sending') : t('emails.testSend.send')}
               </Button>
@@ -323,7 +328,7 @@ function Loading({ error, text }: { error: Error | null; text?: string }) {
 
 /* ---------------------------------- Email --------------------------------- */
 
-function EmailTest({ templateKey, props, blocked = false, label }: TestProps) {
+function EmailTest({ templateKey, props, blocked = false, label, size }: TestProps) {
   const { t } = useTranslation();
   const [to, setTo] = useState(() => localStorage.getItem(RECIPIENT_KEY) ?? '');
   const toId = useId();
@@ -360,6 +365,7 @@ function EmailTest({ templateKey, props, blocked = false, label }: TestProps) {
   return (
     <TestSendPopover
       label={label}
+      size={size}
       title={t('emails.testSend.title')}
       open={open}
       setOpen={setOpen}
@@ -464,6 +470,7 @@ function WebhookTest({
   props,
   blocked = false,
   label,
+  size,
 }: TestProps & { channel: 'slack' | 'discord' }) {
   const { t } = useTranslation();
   const service = SERVICE[channel];
@@ -507,6 +514,7 @@ function WebhookTest({
   return (
     <TestSendPopover
       label={label}
+      size={size}
       title={t('emails.testSend.postTitle', { service: service.name })}
       open={open}
       setOpen={setOpen}
@@ -576,7 +584,7 @@ const PLATFORMS: readonly Platform[] = ['web', 'ios', 'android'];
 const storedPlatform = (): Platform =>
   PLATFORMS.find((platform) => platform === localStorage.getItem(PLATFORM_KEY)) ?? 'web';
 
-function PushTest({ templateKey, props, blocked = false, push, label }: TestProps) {
+function PushTest({ templateKey, props, blocked = false, push, label, size }: TestProps) {
   const { t } = useTranslation();
   const id = useId();
   const [platform, setPlatform] = useState(storedPlatform);
@@ -678,6 +686,7 @@ function PushTest({ templateKey, props, blocked = false, push, label }: TestProp
   return (
     <TestSendPopover
       label={label}
+      size={size}
       title={t('emails.testSend.pushTitle')}
       open={open}
       setOpen={setOpen}
