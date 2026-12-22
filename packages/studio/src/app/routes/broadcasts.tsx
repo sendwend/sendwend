@@ -338,7 +338,7 @@ function TimeZones({ zones, total }: { zones: Record<string, number>; total: num
       <p className="text-xs font-medium text-secondary">
         {t('broadcasts.byTimeZone', { count: rows.length })}
       </p>
-      <ul className="mt-3 grid grid-cols-[minmax(0,11rem)_minmax(3rem,1fr)_auto_2.5rem] items-center gap-x-3 gap-y-2.5 text-sm">
+      <ul className="mt-3 grid grid-cols-[minmax(0,14rem)_minmax(3rem,1fr)_auto_2.5rem] items-center gap-x-3 gap-y-2.5 text-sm">
         {shown.map(([zone, count]) => (
           <li key={zone} className="col-span-4 grid grid-cols-subgrid items-center">
             <span className="flex min-w-0 items-baseline gap-1.5">
