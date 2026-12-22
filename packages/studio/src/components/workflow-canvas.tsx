@@ -90,6 +90,12 @@ export interface CanvasRun {
   path: readonly string[];
   /** A pill per reached node: when the run got there, and whether it was forced or failed. */
   marks: Readonly<Record<string, { label: string; tone: RunMarkTone }>>;
+  /**
+   * The arm a decision is about to take, while a run is walked and stopped on it: its connector
+   * lights ahead of the card it leads to. `label` names the arm as the connector does; a decision
+   * that does not fork names the card it goes on to as `target` instead.
+   */
+  next?: { source: string; label?: string; target?: string } | undefined;
 }
 
 const RunContext = createContext<CanvasRun | undefined>(undefined);
@@ -573,12 +579,22 @@ export function WorkflowCanvas({
     if (run === undefined) return laidOut;
     const taken = new Set<string>();
     for (let i = 1; i < run.path.length; i++) taken.add(`${run.path[i - 1]}>${run.path[i]}`);
-    return laidOut.map((edge) => ({
+    const lit = laidOut.map((edge) => ({
       ...edge,
-      style: taken.has(`${edge.source}>${edge.target}`)
-        ? { stroke: 'var(--color-accent-text)', strokeWidth: 3 }
-        : { stroke: 'var(--color-canvas-edge)', strokeDasharray: '4 4', opacity: 0.7 },
+      style:
+        taken.has(`${edge.source}>${edge.target}`) ||
+        (run.next?.source === edge.source &&
+          (run.next.label === undefined
+            ? run.next.target === edge.target
+            : run.next.label === edge.label))
+          ? { stroke: 'var(--color-accent-text)', strokeWidth: 3 }
+          : { stroke: 'var(--color-canvas-edge)', strokeDasharray: '4 4', opacity: 0.7 },
     }));
+    /* Lit connectors last, so an untaken dashed line never draws over one. */
+    return [
+      ...lit.filter((edge) => edge.style.strokeWidth === undefined),
+      ...lit.filter((edge) => edge.style.strokeWidth !== undefined),
+    ];
   }, [laidOut, run]);
   return (
     <SelectedContext value={selectedId}>

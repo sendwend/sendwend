@@ -6,7 +6,7 @@ import type { NodeIR, WorkflowIR } from 'sendwend';
 import type { SimulatorTraceEntry } from 'sendwend/testing';
 import { studioPost } from '../app/studio';
 import type { TestRunRequest, TestRunResult, TestRunStart } from '../server/test-run';
-import { conditionLabel } from './layout';
+import { conditionLabel, groupsOf } from './layout';
 import { findNode } from './template-refs';
 import type { CanvasRun, RunMarkTone } from './workflow-canvas';
 
@@ -356,6 +356,39 @@ export function useTestRun(
     if (ir === undefined || result === undefined) return undefined;
     if (atEnd) return canvasRun(ir, result, overrides, t);
     const last = steps[shown - 1] ?? 0;
+    /* Stopped on a decision that forks: light the arm it takes, not yet the card it leads to. */
+    const stop = result.trace[last] as SimulatorTraceEntry | undefined;
+    let next: CanvasRun['next'];
+    if (stop?.kind === 'decision') {
+      const node = findNode(ir, stop.nodeId);
+      const groups = node === undefined ? null : groupsOf(node);
+      const index =
+        node === undefined || groups === null
+          ? -1
+          : node.type === 'branch'
+            ? stop.value === -1
+              ? groups.length - 1
+              : Number(stop.value)
+            : node.type === 'cohort'
+              ? node.arms.findIndex((arm) => arm.name === stop.value)
+              : node.type === 'wait_until'
+                ? stop.value === true
+                  ? 0
+                  : 1
+                : -1;
+      const label = groups?.[index]?.label;
+      if (label !== undefined) next = { source: stop.nodeId, label };
+      else {
+        /* No fork (a wait that carries on either way): the line to where the run goes next. */
+        const ahead = result.trace
+          .slice(last + 1)
+          .find(
+            (entry): entry is Extract<SimulatorTraceEntry, { kind: 'node' }> =>
+              entry.kind === 'node'
+          );
+        if (ahead !== undefined) next = { source: stop.nodeId, target: ahead.nodeId };
+      }
+    }
     const walked: TestRunResult = {
       ...result,
       ok: true,
@@ -363,7 +396,7 @@ export function useTestRun(
       outcome: { status: 'running' },
       trace: result.trace.slice(0, last + 1),
     };
-    return canvasRun(ir, walked, overrides, t);
+    return { ...canvasRun(ir, walked, overrides, t), next };
   }, [ir, result, overrides, t, atEnd, steps, shown]);
 
   return {

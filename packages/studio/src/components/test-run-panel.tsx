@@ -485,7 +485,7 @@ function RunSteps({
           </Badge>
         ) : (
           <>
-            <span className="shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
+            <span className="mr-auto shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">
               {shown} / {steps.length}
             </span>
             <Button
@@ -784,10 +784,10 @@ function Switch({
   const { t } = useTranslation();
   const options = choices(node, t);
   return (
-    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+    <div className="mt-1.5 flex flex-col gap-1">
       <Select
         size="xs"
-        className="min-w-0 flex-1"
+        className="w-full"
         aria-label={t('testRun.goOther')}
         value={forced === undefined ? '' : JSON.stringify(forced)}
         options={[

@@ -158,7 +158,7 @@ export function conditionLabel(c: ConditionIR, fallback: string): string {
   return fallback;
 }
 
-function groupsOf(n: NodeIR): Group[] | null {
+export function groupsOf(n: NodeIR): Group[] | null {
   switch (n.type) {
     case 'branch': {
       const groups = n.cases.map((c, i) => ({
