@@ -224,7 +224,7 @@ export type TestRun = ReturnType<typeof useTestRun>;
  */
 /** How long each step of a played walk stays before the next; a choice or a message, longer. */
 const STEP_MS = 1000;
-const READ_MS = 1800;
+const READ_MS = 1500;
 
 function prefersReducedMotion(): boolean {
   /* Not there outside a browser, as in tests. */
