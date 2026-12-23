@@ -404,6 +404,24 @@ describe('a broadcast', () => {
     expect(await entered()).toEqual([]);
   });
 
+  test('a launch already sending goes on through a deploy that changes its audience', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call } = await setup();
+    await buyer('a');
+    await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
+    await sweepDateTriggers(env, store);
+    // Started: someone was reached, so ending it would have a later launch reach them again
+    await database.client.query(
+      `UPDATE workflow.date_run SET finished_at = NULL, cursor = 'a' WHERE workflow = 'monthly_update'`
+    );
+    const everyone = segment({ id: 'purchaser', condition: performed(e.sign_up) });
+    await deployBundle(env, compileBundle({ broadcasts: [update()], segments: [everyone] }), store);
+    const runs = (await call('GET', '/broadcasts/monthly_update')).body.runs as {
+      status: string;
+    }[];
+    expect(runs.map((run) => run.status)).toEqual(['sending']);
+  });
+
   test('a cancelled launch time can be launched again; one that sent cannot', async () => {
     clock('2026-12-01 00:00:00');
     const { env, store, bundle, call, entered } = await setup();

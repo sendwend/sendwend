@@ -1419,6 +1419,9 @@ export class PostgresJourneyStore implements JourneyStore {
 
   replaceRoutes(bundle: BundleIR, version?: BundleVersion): Promise<void> {
     return this.sql.transaction(async (tx) => {
+      // As launchBroadcast and cancelBroadcast, which lock the routes this rewrites: under a
+      // stricter default isolation a deploy racing a launch would fail to serialize
+      await beginReadCommitted(tx);
       if (version !== undefined) {
         // Unconditional, unlike replaceRoutesIfNewer: a forced apply wins, and the row must then
         // name the code its routes came from. Leaving it naming a newer version would make that
@@ -1451,6 +1454,8 @@ export class PostgresJourneyStore implements JourneyStore {
 
   replaceRoutesIfNewer(bundle: BundleIR, version: BundleVersion): Promise<boolean> {
     return this.sql.transaction(async (tx) => {
+      // The claim below relies on it: the loser re-reads the winner's row, as launches do routes
+      await beginReadCommitted(tx);
       // The row lock decides between versions applying at once: the loser's WHERE re-reads the
       // winner's committed row and updates nothing
       const claimed = await tx.query(
@@ -1583,9 +1588,11 @@ export class PostgresJourneyStore implements JourneyStore {
         // is written here: deploying sends nothing, a launch does (launchBroadcast). A run left
         // by what the workflow was before (a date trigger's, or a launch of a broadcast that was
         // stopped or taken out) is not a launch of this one: it is closed, so it sends nothing
-        // A launch under way was confirmed for an audience: a deploy that changes it (the
-        // filter, or a segment the filter reads, directly or not) ends the launch, which is
-        // then launched again with the new count. Its content may change without that
+        // A launch was confirmed for an audience: a deploy that changes it (the filter, or a
+        // segment the filter reads, directly or not) ends a launch that has not started anyone,
+        // which is then launched again with the new count. One already sending goes on: ended
+        // there, a launch at another time would reach again the people it reached. Its content
+        // may change without either
         const filter =
           workflow.trigger.filter === undefined ? null : JSON.stringify(workflow.trigger.filter);
         let audienceChanged = false;
@@ -1600,10 +1607,16 @@ export class PostgresJourneyStore implements JourneyStore {
               // `reseeded` holds a segment built on a changed one as well
               segmentsNamed(workflow.trigger.filter).some((id) => reseeded.has(id)));
         }
-        if (!broadcasts.has(workflow.id) || audienceChanged) {
+        if (!broadcasts.has(workflow.id)) {
           await tx.query(
             `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
              WHERE workflow = $1 AND finished_at IS NULL`,
+            [workflow.id, now]
+          );
+        } else if (audienceChanged) {
+          await tx.query(
+            `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
+             WHERE workflow = $1 AND finished_at IS NULL AND entered = 0 AND cursor IS NULL`,
             [workflow.id, now]
           );
         }
