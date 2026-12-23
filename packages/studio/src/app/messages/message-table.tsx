@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
-import { useAgo } from '../person-item';
+import { useAgo } from '../../components/person-item';
 import type { Day } from './group-by-day';
 import { ChannelGlyph, Highlight, Recipient, StatusBadge, Title } from './row';
 

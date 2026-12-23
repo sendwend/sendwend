@@ -6,10 +6,6 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/button';
 import { Card, CardHeader } from '../../components/card';
 import { SearchInput } from '../../components/input/search-input';
-import { ContentView } from '../../components/message-log/content-view';
-import { groupByDay } from '../../components/message-log/group-by-day';
-import { MessageTable } from '../../components/message-log/message-table';
-import { StatusBadge } from '../../components/message-log/row';
 import { useNextPage } from '../../components/people-list';
 import { Select } from '../../components/select';
 import {
@@ -20,6 +16,10 @@ import {
   searchWords,
 } from '../../config';
 import { LoadError, LoadFailure, Missing, MissingSource, NoMatches } from '../empty';
+import { ContentView } from '../messages/content-view';
+import { groupByDay } from '../messages/group-by-day';
+import { MessageTable } from '../messages/message-table';
+import { StatusBadge } from '../messages/row';
 import { PageHeader } from '../page-header';
 import { useDebounced } from '../use-debounced';
 import { Route as rootRoute } from './__root';

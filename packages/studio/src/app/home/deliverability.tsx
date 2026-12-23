@@ -31,7 +31,7 @@ import type {
   StatsSource,
 } from '../../config';
 import { cn } from '../../utils/cn';
-import { studioGet } from '../studio';
+import { studioGet } from '../../utils/studio-client';
 import { DEFAULT_RANGE, Trends } from '../trends';
 import {
   LIMITS,

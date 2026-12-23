@@ -1,11 +1,15 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useTheme } from '../../app/integrations/theme/root-provider';
+import { EmailFrame } from '../../components/email-frame';
+import {
+  type PreviewDevice,
+  type PreviewScheme,
+  PreviewStage,
+} from '../../components/preview-stage';
+import { type PushPlatform, PushPreview } from '../../components/push-preview';
 import type { MessageContentView } from '../../config';
 import { emailDocument } from '../../utils/email-document';
-import { EmailFrame } from '../email-frame';
-import { type PreviewDevice, type PreviewScheme, PreviewStage } from '../preview-stage';
-import { type PushPlatform, PushPreview } from '../push-preview';
+import { useTheme } from '../integrations/theme/root-provider';
 
 /** The lock screen a push copy went to; a web push has none of its own, so it shows both. */
 const PLATFORM_OF: Record<string, PushPlatform | undefined> = {

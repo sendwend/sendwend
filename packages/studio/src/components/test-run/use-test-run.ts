@@ -2,8 +2,8 @@ import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WorkflowIR } from 'sendwend';
-import { studioPost } from '../../app/studio';
 import type { TestRunRequest, TestRunResult, TestRunStart } from '../../server/test-run';
+import { studioPost } from '../../utils/studio-client';
 import { rememberRecipient, storedRecipient } from '../test-recipient';
 import {
   type OverrideValue,

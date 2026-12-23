@@ -1,7 +1,7 @@
-import { studioGet, studioPost } from '../../app/studio';
 import type { FoundOwner } from '../../server/test-send-push';
 import type { WebhookStatus } from '../../server/test-send-webhook';
 import { messageOf } from '../../utils/message-of';
+import { studioGet, studioPost } from '../../utils/studio-client';
 
 /**
  * A test run that really sends: each message the walk reaches goes out through the same endpoints
