@@ -393,6 +393,53 @@ export class PostgresJourneyStore implements JourneyStore {
     });
   }
 
+  async countDateCandidates(query: {
+    filter?: ConditionIR | undefined;
+    now: number;
+  }): Promise<Record<string, number>> {
+    const segments = mentionsSegment(query.filter)
+      ? await this.segments.definitions()
+      : NO_SEGMENTS;
+    const params: unknown[] = [];
+    const bind = (value: unknown) => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+    const clock = bind(query.now);
+    const matches =
+      query.filter === undefined
+        ? 'TRUE'
+        : compileCondition(query.filter, {
+            tables: this.t,
+            subjectColumn: 'subject_id',
+            subject: 'u.subject_id',
+            userId: 'u.user_id',
+            props: 'p.props',
+            now: 'c.now',
+            segments,
+            bind,
+          }).predicate;
+    // The users listDateCandidates pages through, counted in one statement
+    const rows = await this.sql.query<{ time_zone: string | null; count: number | string }>(
+      `SELECT coalesce(p.props->>'time_zone', '') AS time_zone, count(*)::bigint AS count
+       FROM (
+         SELECT s.id AS subject_id, i.value AS user_id
+         FROM ${this.t.subject} s
+         JOIN ${this.t.identity} i ON i.subject_id = s.id AND i.kind = 'user'
+         WHERE s.kind = 'user'
+       ) u
+       CROSS JOIN (SELECT to_timestamp(${clock}::double precision / 1000) AS now) c
+       LEFT JOIN ${this.t.profile} p ON p.subject_id = u.subject_id
+       WHERE ${matches}
+       GROUP BY 1`,
+      params
+    );
+    // No prototype: a zone is any string a profile holds
+    const counts = Object.create(null) as Record<string, number>;
+    for (const row of rows) counts[row.time_zone ?? ''] = Number(row.count);
+    return counts;
+  }
+
   async listDateCandidates(page: {
     filter?: ConditionIR | undefined;
     now: number;
@@ -1227,13 +1274,13 @@ export class PostgresJourneyStore implements JourneyStore {
     workflow: string,
     revision: BroadcastRevision,
     at: number
-  ): Promise<'launched' | 'running' | 'not_deployed' | 'changed'> {
+  ): Promise<'launched' | 'running' | 'not_deployed' | 'changed' | 'taken'> {
     return this.sql.transaction(async (tx) => {
       await beginReadCommitted(tx);
       // The route's row, locked: a deploy rewriting the routes waits for the launch (and then
       // points the new route at it), or the launch waits for the deploy and finds the new route
-      const routes = await tx.query<{ hash: string }>(
-        `SELECT hash FROM ${this.t.dateTrigger} WHERE workflow = $1 FOR UPDATE`,
+      const routes = await tx.query<{ hash: string; at: number | string }>(
+        `SELECT hash, ${MS('at')} AS at FROM ${this.t.dateTrigger} WHERE workflow = $1 FOR UPDATE`,
         [workflow]
       );
       const route = routes.at(0);
@@ -1258,18 +1305,27 @@ export class PostgresJourneyStore implements JourneyStore {
           return 'changed';
         }
       }
+      // The launch under way is the run the route points at: only that one sends
       const running = await tx.query(
-        `SELECT 1 AS x FROM ${this.t.dateRun} WHERE workflow = $1 AND finished_at IS NULL`,
-        [workflow]
+        `SELECT 1 AS x FROM ${this.t.dateRun}
+         WHERE workflow = $1 AND at = ${TS('$2')} AND finished_at IS NULL`,
+        [workflow, Number(route.at)]
       );
       if (running.length > 0) return 'running';
+      // Any other open run is no launch (the route points elsewhere, so it sends nothing): it
+      // is closed, so a later deploy cannot point the route back at it
+      await tx.query(
+        `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
+         WHERE workflow = $1 AND finished_at IS NULL`,
+        [workflow, Date.now()]
+      );
       const written = await tx.query(
         `INSERT INTO ${this.t.dateRun} (workflow, at, cursor, entered, finished_at, skipped)
          VALUES ($1, ${TS('$2')}, NULL, 0, NULL, NULL) ON CONFLICT DO NOTHING RETURNING workflow`,
         [workflow, at]
       );
-      // The same instant as an earlier launch: that run is over, and a run's time is its identity
-      if (written.length === 0) return 'running';
+      // The same instant as an earlier launch, over now: a run's time is its identity
+      if (written.length === 0) return 'taken';
       await tx.query(`UPDATE ${this.t.dateTrigger} SET at = ${TS('$2')} WHERE workflow = $1`, [
         workflow,
         at,
@@ -1412,14 +1468,15 @@ export class PostgresJourneyStore implements JourneyStore {
     await tx.query(`DELETE FROM ${this.t.trigger}`);
     await tx.query(`DELETE FROM ${this.t.segmentTrigger}`);
     // The broadcasts live until now: only a launch of one of them is kept by the routes below
-    const broadcasts = new Set(
+    // With the audience each one's launch was confirmed with (its filter, as the route has it)
+    const broadcasts = new Map(
       (
-        await tx.query<{ workflow: string }>(
+        await tx.query<{ workflow: string; filter: string | null }>(
           `DELETE FROM ${this.t.dateTrigger} d USING ${this.t.ir} i
            WHERE i.content_hash = d.hash AND i.ir->'trigger'->>'type' = 'broadcast'
-           RETURNING d.workflow`
+           RETURNING d.workflow, d.filter::text AS filter`
         )
-      ).map((row) => row.workflow)
+      ).map((row) => [row.workflow, row.filter])
     );
     await tx.query(`DELETE FROM ${this.t.dateTrigger}`);
     const before = new Map(
@@ -1521,7 +1578,24 @@ export class PostgresJourneyStore implements JourneyStore {
         // is written here: deploying sends nothing, a launch does (launchBroadcast). A run left
         // by what the workflow was before (a date trigger's, or a launch of a broadcast that was
         // stopped or taken out) is not a launch of this one: it is closed, so it sends nothing
-        if (!broadcasts.has(workflow.id)) {
+        // A launch under way was confirmed for an audience: a deploy that changes it (the
+        // filter, or a segment the filter reads, directly or not) ends the launch, which is
+        // then launched again with the new count. Its content may change without that
+        const filter =
+          workflow.trigger.filter === undefined ? null : JSON.stringify(workflow.trigger.filter);
+        let audienceChanged = false;
+        if (broadcasts.has(workflow.id)) {
+          const [same] = await tx.query<{ same: boolean }>(
+            `SELECT $1::jsonb IS NOT DISTINCT FROM $2::text::jsonb AS same`,
+            [broadcasts.get(workflow.id) ?? null, filter]
+          );
+          audienceChanged =
+            !(same?.same ?? false) ||
+            (workflow.trigger.filter !== undefined &&
+              // `reseeded` holds a segment built on a changed one as well
+              segmentsNamed(workflow.trigger.filter).some((id) => reseeded.has(id)));
+        }
+        if (!broadcasts.has(workflow.id) || audienceChanged) {
           await tx.query(
             `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
              WHERE workflow = $1 AND finished_at IS NULL`,

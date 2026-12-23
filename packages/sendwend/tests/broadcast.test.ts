@@ -329,6 +329,146 @@ describe('a broadcast', () => {
     expect(await entered()).toEqual(['a']);
   });
 
+  test('a launch time in the past is refused; one a few minutes back means now', async () => {
+    clock('2026-12-01 12:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    // A mistyped year must not send to the whole audience at once
+    expect(
+      await call('POST', '/broadcasts/monthly_update/launch', {
+        confirm: 1,
+        at: '2025-12-02T09:00:00Z',
+      })
+    ).toEqual({
+      status: 400,
+      body: {
+        error: 'at is in the past: leave it out to launch now, or name a time ahead',
+        code: 'invalid_request',
+      },
+    });
+    expect((await call('GET', '/broadcasts/monthly_update')).body.runs).toEqual([]);
+    // The caller's clock a little behind
+    const launched = await call('POST', '/broadcasts/monthly_update/launch', {
+      confirm: 1,
+      at: '2026-12-01T11:58:00Z',
+    });
+    expect(launched.body.run).toMatchObject({ at: '2026-12-01T12:00:00.000Z', status: 'sending' });
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a']);
+  });
+
+  test('a deploy that changes the audience ends the launch under way; one that does not keeps it', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    await call('POST', '/broadcasts/monthly_update/launch', {
+      confirm: 1,
+      at: '2026-12-02T09:00:00Z',
+    });
+    // Its content changed, its audience did not: the launch stays
+    const reworded = broadcast({
+      id: 'monthly_update',
+      reentry: { mode: 'concurrent' },
+      audience: purchaser,
+    }).email(plainEmail('update, reworded'));
+    await deployBundle(env, bundleOf(reworded), store);
+    expect(
+      ((await call('GET', '/broadcasts/monthly_update')).body.runs as { status: string }[]).map(
+        (run) => run.status
+      )
+    ).toEqual(['scheduled']);
+    // The segment it reads, broadened: the confirmed count is no longer the audience
+    const everyone = segment({ id: 'purchaser', condition: performed(e.sign_up) });
+    await deployBundle(env, compileBundle({ broadcasts: [reworded], segments: [everyone] }), store);
+    clock('2026-12-02 09:01:00');
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual([]);
+    const runs = (await call('GET', '/broadcasts/monthly_update')).body.runs as {
+      status: string;
+    }[];
+    expect(runs.map((run) => run.status)).toEqual(['canceled']);
+  });
+
+  test('a deploy that changes the filter ends the launch under way', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
+    // To everyone now, mid-launch: nobody of the new audience is sent to
+    const toAll = broadcast({ id: 'monthly_update', reentry: { mode: 'concurrent' } }).email(
+      plainEmail('update')
+    );
+    await deployBundle(env, bundleOf(toAll), store);
+    await store.mergeProfile('b', { email: 'b@example.com' });
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual([]);
+  });
+
+  test('a cancelled launch time cannot be launched again, and says so', async () => {
+    clock('2026-12-01 00:00:00');
+    const { call } = await setup();
+    await buyer('a');
+    const body = { confirm: 1, at: '2026-12-05T00:00:00Z' };
+    await call('POST', '/broadcasts/monthly_update/launch', body);
+    await call('POST', '/broadcasts/monthly_update/cancel');
+    expect((await call('POST', '/broadcasts/monthly_update/launch', body)).body.code).toBe(
+      'launch_time_taken'
+    );
+    expect(
+      (
+        await call('POST', '/broadcasts/monthly_update/launch', {
+          ...body,
+          at: '2026-12-05T00:01:00Z',
+        })
+      ).status
+    ).toBe(200);
+  });
+
+  test('an open run the route does not point at does not block a launch', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    // Left open by an earlier state of the workflow, and pointed at by no route
+    await database.client.query(
+      `INSERT INTO workflow.date_run (workflow, at, cursor, entered, finished_at, skipped)
+       VALUES ('monthly_update', to_timestamp(1700000000), NULL, 0, NULL, NULL)`
+    );
+    expect((await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 })).status).toBe(
+      200
+    );
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a']);
+    const open = await database.client.query(
+      `SELECT 1 FROM workflow.date_run WHERE workflow = 'monthly_update' AND finished_at IS NULL`
+    );
+    expect(open).toEqual([]);
+  });
+
+  test('the store counts the audience in one statement, per time zone, as the pages do', async () => {
+    for (const id of ['a', 'b', 'c']) await buyer(id);
+    await database.store.mergeProfile('a', { time_zone: 'Asia/Singapore' });
+    await database.store.mergeProfile('b', { time_zone: 'Not/A_Zone' });
+    const { countBroadcastAudience, broadcastAudienceByTimeZone } =
+      await import('../src/store/audience');
+    const { bundle } = await setup();
+    const filter =
+      bundle.workflows[0]?.trigger.type === 'broadcast'
+        ? bundle.workflows[0].trigger.filter
+        : undefined;
+    const now = Date.now();
+    const counted = await broadcastAudienceByTimeZone(database.store, filter, now);
+    expect(counted.audience).toBe(3);
+    expect({ ...counted.timeZones }).toEqual({ 'Asia/Singapore': 1, '': 2 });
+    // The same as a page at a time
+    const paged = await broadcastAudienceByTimeZone(
+      { listDateCandidates: (page) => database.store.listDateCandidates(page) },
+      filter,
+      now
+    );
+    expect(paged).toEqual(counted);
+    expect(await countBroadcastAudience(database.store, filter, now)).toBe(3);
+  });
+
   test('answers 404 for a workflow that is not a broadcast, and checks the launch body', async () => {
     const { call } = await setup();
     expect((await call('POST', '/broadcasts/nope/preview')).body.code).toBe('broadcast_not_found');

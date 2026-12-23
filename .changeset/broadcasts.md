@@ -11,3 +11,5 @@ The Studio has a Broadcasts page in its sidebar: each broadcast's audience, its 
 A broadcast's Studio page counts its audience as the host's preview does (the new `broadcastAudience` stats method, served by the Postgres stats source through the engine's own count, exported as `countBroadcastAudience` from `sendwend/store`), and fills that count into the launch command.
 
 The audience count also comes per time zone (`broadcastAudienceByTimeZone` in `sendwend/store`, from each user's `time_zone` property), which the Studio page lists.
+
+A launch refuses an `at` more than five minutes in the past (`invalid_request`) instead of sending at once, and a time an earlier launch already had (`launch_time_taken`). A deploy that changes a broadcast's audience (its filter, or a segment the filter reads) while a launch is scheduled or sending ends that launch (shown as canceled), so it is confirmed again with the new count; a deploy that changes only its content keeps it. The Postgres store counts the audience in one statement (`countDateCandidates`).

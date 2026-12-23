@@ -792,7 +792,8 @@ export interface JourneyStore {
    * audience was counted with: the workflow's content hash and that of every segment its filter
    * reads, those segments are built on included. `changed` when the live route or one of those
    * segments is another (a deploy moved on since, or this process still serves an older bundle). `running` while another
-   * launch of it is not over (one runs at a time), `not_deployed` when it has no route (not
+   * launch of it is not over (one runs at a time), `taken` when an earlier launch, over now, had
+   * this very time, `not_deployed` when it has no route (not
    * deployed, or stopped). Optional, with `broadcastRuns` and `cancelBroadcast`: a store without them serves
    * no broadcasts.
    */
@@ -800,7 +801,16 @@ export interface JourneyStore {
     workflow: string,
     revision: BroadcastRevision,
     at: number
-  ): Promise<'launched' | 'running' | 'not_deployed' | 'changed'>;
+  ): Promise<'launched' | 'running' | 'not_deployed' | 'changed' | 'taken'>;
+  /**
+   * How many users `listDateCandidates` would list in all, per raw `time_zone` property (`''`
+   * when none): one count rather than a page at a time, for a broadcast's audience. Optional:
+   * without it the audience is counted from the pages.
+   */
+  countDateCandidates?(query: {
+    filter?: ConditionIR | undefined;
+    now: number;
+  }): Promise<Record<string, number>>;
   /** A broadcast's launches, latest first. */
   broadcastRuns?(workflow: string): Promise<BroadcastRun[]>;
   /**

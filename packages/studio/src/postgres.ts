@@ -842,7 +842,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           at: row.at.toISOString(),
           // As the host's describeRun says it
           status:
-            row.skipped === 'canceled'
+            row.skipped === 'canceled' || row.skipped === 'superseded'
               ? 'canceled'
               : row.skipped !== null
                 ? 'missed'

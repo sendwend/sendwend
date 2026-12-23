@@ -14,12 +14,15 @@ const AUDIENCE_TOLERANCE = 0.1;
 
 /** How far ahead a launch may be scheduled. */
 const MAX_SCHEDULE_MS = 90 * 24 * 60 * 60 * 1000;
+/** How far in the past an `at` may be and still mean now: the caller's clock may be behind. */
+const PAST_SKEW_MS = 5 * 60 * 1000;
 
 export type BroadcastErrorCode =
   | 'broadcast_not_found'
   | 'not_supported'
   | 'invalid_request'
   | 'audience_changed'
+  | 'launch_time_taken'
   | 'broadcast_running'
   | 'broadcast_changed'
   | 'no_launch_under_way';
@@ -39,7 +42,8 @@ const refuse = (
 /** Where a launch stands: its status said in a word, and its counts. */
 export function describeRun(run: BroadcastRun, now: number): Record<string, unknown> {
   const status =
-    run.skipped === 'canceled'
+    // Superseded: a deploy changed the audience it was confirmed for
+    run.skipped === 'canceled' || run.skipped === 'superseded'
       ? 'canceled'
       : run.skipped !== undefined
         ? 'missed'
@@ -101,13 +105,18 @@ export async function previewBroadcast(
   return { status: 200, body: { id, audience } };
 }
 
-/** The launch time a request names: epoch milliseconds or an ISO string; now when absent or past. */
-function launchTime(value: unknown, now: number): number | undefined | 'invalid' {
+/**
+ * The launch time a request names: epoch milliseconds or an ISO string; now when absent or a
+ * few minutes past (clock skew). `past` for an earlier time: a mistyped date must not launch to
+ * the whole audience at once.
+ */
+function launchTime(value: unknown, now: number): number | 'invalid' | 'too_far' | 'past' {
   if (value === undefined) return now;
   const at =
     typeof value === 'number' ? value : typeof value === 'string' ? Date.parse(value) : Number.NaN;
   if (!Number.isFinite(at)) return 'invalid';
-  if (at - now > MAX_SCHEDULE_MS) return undefined;
+  if (at - now > MAX_SCHEDULE_MS) return 'too_far';
+  if (now - at > PAST_SKEW_MS) return 'past';
   return Math.max(at, now);
 }
 
@@ -141,8 +150,15 @@ export async function launchBroadcast(
   if (at === 'invalid') {
     return refuse(400, 'invalid_request', 'at must be a time (epoch milliseconds or ISO 8601)');
   }
-  if (at === undefined) {
+  if (at === 'too_far') {
     return refuse(400, 'invalid_request', 'at may be at most 90 days ahead');
+  }
+  if (at === 'past') {
+    return refuse(
+      400,
+      'invalid_request',
+      'at is in the past: leave it out to launch now, or name a time ahead'
+    );
   }
   const workflow = broadcastOf(bundle, id);
   if (bundle === undefined || workflow === undefined) return notFound(id);
@@ -162,6 +178,13 @@ export async function launchBroadcast(
       409,
       'broadcast_changed',
       `'${id}' was deployed again since this audience was counted: preview again`
+    );
+  }
+  if (outcome === 'taken') {
+    return refuse(
+      409,
+      'launch_time_taken',
+      `an earlier launch of '${id}' had this time: name another one`
     );
   }
   if (outcome === 'running') {

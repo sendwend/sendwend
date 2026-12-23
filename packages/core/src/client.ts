@@ -772,6 +772,7 @@ export type BroadcastResponse<T> =
  * content and audience are in the code; these say when. Every answer is `{ data }` or `{ error }`:
  * `broadcast_not_found`, `audience_changed` (preview again), `broadcast_running` (one launch at a
  * time), `broadcast_changed` (deployed again since the preview: preview again),
+ * `launch_time_taken` (an earlier launch had that time), `invalid_request` (an `at` in the past),
  * `no_launch_under_way`, or the transport's codes.
  */
 export interface JourneyBroadcasts {

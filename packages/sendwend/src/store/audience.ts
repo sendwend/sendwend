@@ -10,7 +10,7 @@ const PAGE = 5_000;
  * host's preview and launch confirm with it; the Studio shows it on a broadcast's page.
  */
 export async function countBroadcastAudience(
-  store: Pick<JourneyStore, 'listDateCandidates'>,
+  store: Pick<JourneyStore, 'listDateCandidates' | 'countDateCandidates'>,
   filter: ConditionIR | undefined,
   now: number
 ): Promise<number> {
@@ -34,7 +34,7 @@ const isZone = (zone: string) => {
 
 /** `countBroadcastAudience`, counted per time zone too (the Studio's breakdown). */
 export async function broadcastAudienceByTimeZone(
-  store: Pick<JourneyStore, 'listDateCandidates'>,
+  store: Pick<JourneyStore, 'listDateCandidates' | 'countDateCandidates'>,
   filter: ConditionIR | undefined,
   now: number
 ): Promise<AudienceByTimeZone> {
@@ -42,6 +42,16 @@ export async function broadcastAudienceByTimeZone(
   // No prototype: a zone is any string a profile holds
   const timeZones = Object.create(null) as Record<string, number>;
   const known = new Map<string, boolean>();
+  // One count in the store when it has one: a page at a time is a query per 5,000 users
+  if (store.countDateCandidates !== undefined) {
+    const counts = await store.countDateCandidates({ filter, now });
+    for (const [raw, count] of Object.entries(counts)) {
+      const zone = raw !== '' && isZone(raw) ? raw : '';
+      audience += count;
+      timeZones[zone] = (timeZones[zone] ?? 0) + count;
+    }
+    return { audience, timeZones };
+  }
   let after: string | undefined;
   for (;;) {
     const page = await store.listDateCandidates({ filter, now, after, limit: PAGE });
