@@ -185,6 +185,7 @@ export default {
     wouldReach: '现在启动会发给',
     countedAt: '{{at}} 计算，未扣除退订的人',
     counting: '正在计算…',
+    canceledByDeploy: '部署后取消',
     recount: '重新计算',
     byTimeZone: '按时区（{{count}} 个）',
     noTimeZone: '未设置时区',

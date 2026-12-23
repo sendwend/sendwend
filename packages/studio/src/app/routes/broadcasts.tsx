@@ -504,7 +504,9 @@ function OverviewTab() {
                     <td className="px-4 py-2.5 tabular-nums sm:px-5">{time(run.at)}</td>
                     <td className="px-2 py-2.5">
                       <Badge tone={RUN_TONE[run.status]}>
-                        {t(`broadcasts.status.${run.status}`)}
+                        {run.canceledBy === 'deploy'
+                          ? t('broadcasts.canceledByDeploy')
+                          : t(`broadcasts.status.${run.status}`)}
                       </Badge>
                     </td>
                     <td className="px-2 py-2.5 text-right tabular-nums">

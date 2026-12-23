@@ -854,6 +854,7 @@ export function postgresStats(options: PostgresStatsOptions): StatsSource {
           entered: row.entered,
         };
         if (row.finished_at !== null) run.finishedAt = row.finished_at.toISOString();
+        if (row.skipped === 'superseded') run.canceledBy = 'deploy';
         return run;
       });
     },

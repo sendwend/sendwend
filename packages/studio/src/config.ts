@@ -33,6 +33,8 @@ export interface BroadcastRunReport {
   /** When it starts (or started), ISO 8601. */
   at: string;
   status: 'scheduled' | 'sending' | 'done' | 'canceled' | 'missed';
+  /** `deploy` when a deploy ended it (its audience changed, or it was stopped or taken out). */
+  canceledBy?: 'deploy';
   /** Journeys started so far. */
   entered: number;
   /** When it ended, ISO 8601: done, canceled or missed. */

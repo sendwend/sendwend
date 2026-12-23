@@ -386,7 +386,7 @@ describe('a broadcast', () => {
     const runs = (await call('GET', '/broadcasts/monthly_update')).body.runs as {
       status: string;
     }[];
-    expect(runs.map((run) => run.status)).toEqual(['canceled']);
+    expect(runs).toEqual([expect.objectContaining({ status: 'canceled', canceledBy: 'deploy' })]);
   });
 
   test('a deploy that changes the filter ends the launch under way', async () => {
@@ -404,24 +404,58 @@ describe('a broadcast', () => {
     expect(await entered()).toEqual([]);
   });
 
-  test('a cancelled launch time cannot be launched again, and says so', async () => {
+  test('a cancelled launch time can be launched again; one that sent cannot', async () => {
     clock('2026-12-01 00:00:00');
-    const { call } = await setup();
+    const { env, store, bundle, call, entered } = await setup();
     await buyer('a');
     const body = { confirm: 1, at: '2026-12-05T00:00:00Z' };
     await call('POST', '/broadcasts/monthly_update/launch', body);
     await call('POST', '/broadcasts/monthly_update/cancel');
-    expect((await call('POST', '/broadcasts/monthly_update/launch', body)).body.code).toBe(
-      'launch_time_taken'
-    );
+    // It started nobody: the same time is launched again
+    expect((await call('POST', '/broadcasts/monthly_update/launch', body)).body.run).toMatchObject({
+      status: 'scheduled',
+    });
+    clock('2026-12-05 00:01:00');
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a']);
+    // That one sent: its time stays its own
+    const [run] = await store.broadcastRuns('monthly_update');
+    const route = bundle.workflows[0];
     expect(
-      (
-        await call('POST', '/broadcasts/monthly_update/launch', {
-          ...body,
-          at: '2026-12-05T00:01:00Z',
-        })
-      ).status
-    ).toBe(200);
+      await store.launchBroadcast(
+        'monthly_update',
+        {
+          hash: route?.contentHash ?? '',
+          segments: { purchaser: bundle.segments[0]?.contentHash ?? '' },
+        },
+        run?.at ?? 0
+      )
+    ).toBe('taken');
+  });
+
+  test('stopping a broadcast ends its launch, shown as ended by a deploy', async () => {
+    clock('2026-12-01 00:00:00');
+    const { env, store, call, entered } = await setup();
+    await buyer('a');
+    await call('POST', '/broadcasts/monthly_update/launch', {
+      confirm: 1,
+      at: '2026-12-05T00:00:00Z',
+    });
+    const stopped = broadcast({
+      id: 'monthly_update',
+      reentry: { mode: 'concurrent' },
+      audience: purchaser,
+      status: 'stopped',
+    }).email(plainEmail('update'));
+    await deployBundle(env, bundleOf(stopped), store);
+    // Running again later does not pick the old launch back up
+    await deployBundle(env, bundleOf(), store);
+    clock('2026-12-05 00:01:00');
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual([]);
+    expect((await call('GET', '/broadcasts/monthly_update')).body.runs).toEqual([
+      expect.objectContaining({ status: 'canceled', canceledBy: 'deploy' }),
+    ]);
   });
 
   test('an open run the route does not point at does not block a launch', async () => {

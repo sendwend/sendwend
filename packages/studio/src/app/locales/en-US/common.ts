@@ -193,6 +193,7 @@ export default {
     wouldReach: 'A launch now would reach',
     countedAt: 'Counted {{at}}, before opt-outs',
     counting: 'Counting…',
+    canceledByDeploy: 'Ended by a deploy',
     recount: 'Count again',
     byTimeZone: 'By time zone ({{count}})',
     noTimeZone: 'No time zone set',

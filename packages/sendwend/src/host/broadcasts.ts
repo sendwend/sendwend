@@ -55,6 +55,8 @@ export function describeRun(run: BroadcastRun, now: number): Record<string, unkn
   return {
     at: new Date(run.at).toISOString(),
     status,
+    // Who ended it: a cancel, or a deploy that changed its audience or took it out
+    ...(run.skipped === 'superseded' ? { canceledBy: 'deploy' } : {}),
     entered: run.entered,
     ...(run.finishedAt === undefined ? {} : { finishedAt: new Date(run.finishedAt).toISOString() }),
   };

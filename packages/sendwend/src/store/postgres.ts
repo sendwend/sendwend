@@ -1319,12 +1319,17 @@ export class PostgresJourneyStore implements JourneyStore {
          WHERE workflow = $1 AND finished_at IS NULL`,
         [workflow, Date.now()]
       );
+      // The same instant as an earlier launch that was ended before it started anyone (canceled,
+      // or ended by a deploy) is launched again; one that sent is kept: a run's time is its
+      // identity, and the people it reached are recorded under it
       const written = await tx.query(
-        `INSERT INTO ${this.t.dateRun} (workflow, at, cursor, entered, finished_at, skipped)
-         VALUES ($1, ${TS('$2')}, NULL, 0, NULL, NULL) ON CONFLICT DO NOTHING RETURNING workflow`,
+        `INSERT INTO ${this.t.dateRun} AS r (workflow, at, cursor, entered, finished_at, skipped)
+         VALUES ($1, ${TS('$2')}, NULL, 0, NULL, NULL)
+         ON CONFLICT (workflow, at) DO UPDATE SET finished_at = NULL, skipped = NULL
+           WHERE r.entered = 0 AND r.cursor IS NULL AND r.skipped IN ('canceled', 'superseded')
+         RETURNING r.workflow`,
         [workflow, at]
       );
-      // The same instant as an earlier launch, over now: a run's time is its identity
       if (written.length === 0) return 'taken';
       await tx.query(`UPDATE ${this.t.dateTrigger} SET at = ${TS('$2')} WHERE workflow = $1`, [
         workflow,
@@ -1630,6 +1635,24 @@ export class PostgresJourneyStore implements JourneyStore {
           ]
         );
       }
+    }
+    // A broadcast that was live and is no longer (stopped, drafted, taken out, or another kind of
+    // workflow now) has no route, so its launch would sit open with nothing to send it: it ends
+    // here, as a deploy ended it. A run a date trigger's route points at now is that trigger's
+    const routed = new Set(
+      bundle.workflows
+        .filter((w) => w.status === undefined && w.trigger.type === 'broadcast')
+        .map((w) => w.id)
+    );
+    const gone = [...broadcasts.keys()].filter((id) => !routed.has(id));
+    if (gone.length > 0) {
+      await tx.query(
+        `UPDATE ${this.t.dateRun} r SET finished_at = ${TS('$2')}, skipped = 'superseded'
+         WHERE r.workflow = ANY($1::text[]) AND r.finished_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM ${this.t.dateTrigger} d
+                           WHERE d.workflow = r.workflow AND d.at = r.at)`,
+        [gone, now]
+      );
     }
     // Drop orphaned pending segment starts whose (segment, workflow) trigger is no longer deployed
     await tx.query(
