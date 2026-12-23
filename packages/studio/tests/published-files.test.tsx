@@ -68,7 +68,7 @@ describe('the published tarball', () => {
    * The studio never writes source. A write path the page can still reach is a write path,
    * whatever the buttons say, so this reads what actually ships: no former write route, no call
    * to the deprecated test-send hook (the config type still declares it, ignored), and a request
-   * with a body from one place only — `studioPost` in app/studio.ts, which the test send uses.
+   * with a body from one place only — `studioPost` in utils/studio-client.ts, which the test send uses.
    */
   test('the studio app holds no client for writing source or publishing', () => {
     const offenders = [...importedFiles()]
@@ -77,7 +77,7 @@ describe('the published tarball', () => {
         const source = readFileSync(file, 'utf8');
         if (/__studio\/(?:envelope|addresses)|\.sendTest\b/.test(source)) return true;
         const posts = /method:\s*['"](?:POST|PUT|PATCH|DELETE)['"]/.test(source);
-        return posts && relative(packageRoot, file) !== join('src', 'app', 'studio.ts');
+        return posts && relative(packageRoot, file) !== join('src', 'utils', 'studio-client.ts');
       })
       .map((file) => relative(packageRoot, file));
 

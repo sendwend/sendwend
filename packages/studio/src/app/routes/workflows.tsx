@@ -22,12 +22,12 @@ import {
 } from '../../components/workflow-list';
 import { displayName } from '../../utils/label';
 import { lookup } from '../../utils/lookup';
+import { studioGet } from '../../utils/studio-client';
 import { formatIssues, resolvePush } from '../../utils/template-content';
 import { useEmailPreview } from '../email-preview';
 import { FirstRun, LoadError, Missing, NoMatches, SourceNotice } from '../empty';
 import { useTheme } from '../integrations/theme/root-provider';
 import { PageHeader } from '../page-header';
-import { studioGet } from '../studio';
 import { useSearch } from '../use-search';
 import { Route as rootRoute } from './__root';
 

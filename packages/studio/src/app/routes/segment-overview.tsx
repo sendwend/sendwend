@@ -12,8 +12,8 @@ import { Stat } from '../../components/stat';
 import type { PeoplePage, Profile, SegmentTotals } from '../../config';
 import { displayName } from '../../utils/label';
 import { LoadError, Missing, Retry, SourceNotice } from '../empty';
+import { errorMessage } from '../metrics/query-state';
 import { DEFAULT_RANGE, Trends, percent } from '../trends';
-import { errorMessage } from './metrics';
 import { collectSegments, segmentDetailRoute } from './segments';
 
 const PAGE_SIZE = 25;

@@ -6,7 +6,8 @@ import { MetricCard, type Trend } from '../components/metric-card';
 import { TabList } from '../components/tabs/tab-list';
 import type { StatsRange } from '../config';
 import { cn } from '../utils/cn';
-import { StatsNotice, previousRange, statsStatus } from './routes/metrics';
+import { previousRange } from './metrics/cards';
+import { StatsNotice, statsStatus } from './metrics/query-state';
 
 const RANGES = ['7', '30', '90'] as const;
 type Range = (typeof RANGES)[number];

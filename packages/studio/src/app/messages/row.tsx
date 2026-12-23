@@ -1,8 +1,8 @@
 import { Lock } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { Badge, type BadgeTone } from '../../components/badge';
+import { CHANNEL_ICON, TEMPLATE_ICON } from '../../components/channel-icon';
 import type { MessageLogEntry, MessageLogStatus, MetricChannel } from '../../config';
-import { Badge, type BadgeTone } from '../badge';
-import { CHANNEL_ICON, TEMPLATE_ICON } from '../channel-icon';
 
 /** The pieces of a message log row: where it landed, what it was about, who it went to, how it ended. */
 

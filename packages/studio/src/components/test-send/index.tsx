@@ -1,5 +1,5 @@
-import type { LocalPush } from '../../app/test-push';
 import type { Props, TemplateChannel } from '../../utils/template-content';
+import type { LocalPush } from '../../utils/test-push';
 import { EmailTest } from './email';
 import { PushTest } from './push';
 import { WebhookTest } from './webhook';

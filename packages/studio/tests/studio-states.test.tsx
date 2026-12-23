@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { type NodeIR, defineConfig } from 'sendwend';
 import { afterEach, describe, expect, test } from 'vitest';
-import { StatsNotice, errorMessage, statsStatus } from '../src/app/routes/metrics';
+import { StatsNotice, errorMessage, statsStatus } from '../src/app/metrics/query-state';
 import { rememberSelection, rememberedSelection } from '../src/app/routes/workflows';
 import { NodeInspector } from '../src/components/node-inspector';
 import { statsTimeScale } from '../src/postgres';

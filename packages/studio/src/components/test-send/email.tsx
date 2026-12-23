@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { studioGet, studioPost } from '../../app/studio';
+import { studioGet, studioPost } from '../../utils/studio-client';
 import { Input } from '../input';
 import { rememberRecipient, storedRecipient } from '../test-recipient';
 import type { TestProps } from './index';
