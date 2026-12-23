@@ -1250,12 +1250,15 @@ export class PostgresJourneyStore implements JourneyStore {
   ): Promise<void> {
     const over = progress.finished === true || progress.skipped !== undefined;
     await this.sql.query(
+      // A run ended while its page was being started (a cancel, a deploy) still counts whom the
+      // page started; only its cursor and its end stay as they were
       `UPDATE ${this.t.dateRun} SET
-         cursor = COALESCE($3, cursor),
+         cursor = CASE WHEN finished_at IS NULL THEN COALESCE($3, cursor) ELSE cursor END,
          entered = entered + $4::int,
-         finished_at = CASE WHEN $5 THEN ${TS('$6')} ELSE finished_at END,
-         skipped = COALESCE($7, skipped)
-       WHERE workflow = $1 AND at = ${TS('$2')} AND finished_at IS NULL
+         finished_at = CASE WHEN finished_at IS NULL AND $5 THEN ${TS('$6')} ELSE finished_at END,
+         skipped = CASE WHEN finished_at IS NULL THEN COALESCE($7, skipped) ELSE skipped END
+       WHERE workflow = $1 AND at = ${TS('$2')}
+         AND (finished_at IS NULL OR $4::int > 0)
          AND cursor IS NOT DISTINCT FROM $8`,
       [
         run.workflow,
@@ -1325,8 +1328,13 @@ export class PostgresJourneyStore implements JourneyStore {
       const written = await tx.query(
         `INSERT INTO ${this.t.dateRun} AS r (workflow, at, cursor, entered, finished_at, skipped)
          VALUES ($1, ${TS('$2')}, NULL, 0, NULL, NULL)
-         ON CONFLICT (workflow, at) DO UPDATE SET finished_at = NULL, skipped = NULL
-           WHERE r.entered = 0 AND r.cursor IS NULL AND r.skipped IN ('canceled', 'superseded')
+         ON CONFLICT (workflow, at) DO UPDATE SET finished_at = NULL, skipped = NULL, cursor = NULL
+           WHERE r.skipped IN ('canceled', 'superseded')
+             -- Whom it started is in the ledger: a page cut short by the cancel may not have
+             -- counted them yet
+             AND NOT EXISTS (SELECT 1 FROM ${this.t.entry} e
+             WHERE e.workflow = r.workflow
+               AND e.occurrence = '$date:' || (extract(epoch FROM r.at) * 1000)::bigint::text)
          RETURNING r.workflow`,
         [workflow, at]
       );
@@ -1589,10 +1597,10 @@ export class PostgresJourneyStore implements JourneyStore {
         // by what the workflow was before (a date trigger's, or a launch of a broadcast that was
         // stopped or taken out) is not a launch of this one: it is closed, so it sends nothing
         // A launch was confirmed for an audience: a deploy that changes it (the filter, or a
-        // segment the filter reads, directly or not) ends a launch that has not started anyone,
-        // which is then launched again with the new count. One already sending goes on: ended
-        // there, a launch at another time would reach again the people it reached. Its content
-        // may change without either
+        // segment the filter reads, directly or not) ends the launch, scheduled or sending, so
+        // no page goes to an audience nobody confirmed. It is launched again with the new count;
+        // as after a cancel, that reaches again whom it reached unless `reentry` says `never`.
+        // Its content may change without either
         const filter =
           workflow.trigger.filter === undefined ? null : JSON.stringify(workflow.trigger.filter);
         let audienceChanged = false;
@@ -1616,7 +1624,7 @@ export class PostgresJourneyStore implements JourneyStore {
         } else if (audienceChanged) {
           await tx.query(
             `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
-             WHERE workflow = $1 AND finished_at IS NULL AND entered = 0 AND cursor IS NULL`,
+             WHERE workflow = $1 AND finished_at IS NULL`,
             [workflow.id, now]
           );
         }

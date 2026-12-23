@@ -404,22 +404,64 @@ describe('a broadcast', () => {
     expect(await entered()).toEqual([]);
   });
 
-  test('a launch already sending goes on through a deploy that changes its audience', async () => {
+  test('a launch already sending ends too when a deploy changes its audience', async () => {
     clock('2026-12-01 00:00:00');
-    const { env, store, call } = await setup();
+    const { env, store, call, entered } = await setup();
     await buyer('a');
     await call('POST', '/broadcasts/monthly_update/launch', { confirm: 1 });
     await sweepDateTriggers(env, store);
-    // Started: someone was reached, so ending it would have a later launch reach them again
+    // Mid-launch: a page went out, more are to come
     await database.client.query(
       `UPDATE workflow.date_run SET finished_at = NULL, cursor = 'a' WHERE workflow = 'monthly_update'`
     );
     const everyone = segment({ id: 'purchaser', condition: performed(e.sign_up) });
     await deployBundle(env, compileBundle({ broadcasts: [update()], segments: [everyone] }), store);
-    const runs = (await call('GET', '/broadcasts/monthly_update')).body.runs as {
-      status: string;
-    }[];
-    expect(runs.map((run) => run.status)).toEqual(['sending']);
+    await store.insertEvent({
+      id: 's-b',
+      subject: 'b',
+      event: 'sign_up',
+      ts: at('2026-12-01 00:00:00'),
+      payload: {},
+    });
+    // The widened audience gets nothing nobody confirmed
+    await sweepDateTriggers(env, store);
+    expect(await entered()).toEqual(['a']);
+    expect((await call('GET', '/broadcasts/monthly_update')).body.runs).toEqual([
+      expect.objectContaining({ status: 'canceled', canceledBy: 'deploy', entered: 1 }),
+    ]);
+  });
+
+  test('a canceled launch whose first page had started someone is not launched again at its time', async () => {
+    clock('2026-12-01 00:00:00');
+    const { bundle, call } = await setup();
+    await buyer('a');
+    const body = { confirm: 1, at: '2026-12-05T00:00:00Z' };
+    await call('POST', '/broadcasts/monthly_update/launch', body);
+    await call('POST', '/broadcasts/monthly_update/cancel');
+    // A page started 'a' as the cancel landed, before its count was written
+    await database.client.query(
+      `INSERT INTO workflow.entry (workflow, subject_id, instance_id, occurrence, hash, status, ts, claimed_at)
+       VALUES ('monthly_update', 'a', 'i-a', $1, $2, 'running', now(), now())`,
+      [`$date:${at('2026-12-05 00:00:00')}`, bundle.workflows[0]?.contentHash ?? '']
+    );
+    expect((await call('POST', '/broadcasts/monthly_update/launch', body)).body.code).toBe(
+      'launch_time_taken'
+    );
+  });
+
+  test('a page that ends after its run was canceled still counts whom it started', async () => {
+    clock('2026-12-01 00:00:00');
+    const { store, call } = await setup();
+    await call('POST', '/broadcasts/monthly_update/launch', { confirm: 0 });
+    const [run] = await store.broadcastRuns('monthly_update');
+    await call('POST', '/broadcasts/monthly_update/cancel');
+    await store.advanceDateRun(
+      { workflow: 'monthly_update', at: run?.at ?? 0 },
+      { after: 'z', entered: 2, finished: true, now: Date.now() }
+    );
+    expect((await call('GET', '/broadcasts/monthly_update')).body.runs).toEqual([
+      expect.objectContaining({ status: 'canceled', entered: 2 }),
+    ]);
   });
 
   test('a cancelled launch time can be launched again; one that sent cannot', async () => {
