@@ -335,6 +335,47 @@ describe('JourneyClient.devices and JourneyClient.subscriptions', () => {
     });
   });
 
+  test('broadcasts.launch posts the confirmed audience and the time, and answers a refusal', async () => {
+    const { calls, fetchFn } = stub(409, {
+      error: 'the audience is 5 now, not the 2 confirmed: preview again',
+      code: 'audience_changed',
+      audience: 5,
+    });
+    const client = new JourneyClient({ origin: 'https://wf.example', token: 't', fetch: fetchFn });
+
+    const result = await client.broadcasts.launch('monthly update', {
+      confirm: 2,
+      at: new Date('2026-12-02T09:00:00Z'),
+    });
+
+    expect(result).toEqual({
+      error: {
+        code: 'audience_changed',
+        message: 'the audience is 5 now, not the 2 confirmed: preview again',
+        status: 409,
+      },
+    });
+    expect(calls[0]?.url).toBe('https://wf.example/broadcasts/monthly%20update/launch');
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({
+      confirm: 2,
+      at: '2026-12-02T09:00:00.000Z',
+    });
+  });
+
+  test('broadcasts.preview, get and cancel reach their routes and answer data', async () => {
+    const { calls, fetchFn } = stub(200, { id: 'news', audience: 3 });
+    const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });
+
+    expect(await client.broadcasts.preview('news')).toEqual({ data: { id: 'news', audience: 3 } });
+    await client.broadcasts.get('news');
+    await client.broadcasts.cancel('news');
+    expect(calls.map((c) => [c.init.method, c.url])).toEqual([
+      ['POST', 'https://wf.example/broadcasts/news/preview'],
+      ['GET', 'https://wf.example/broadcasts/news'],
+      ['POST', 'https://wf.example/broadcasts/news/cancel'],
+    ]);
+  });
+
   test('messages.sendPush without props or a key sends empty props and a key of its own', async () => {
     const { calls, fetchFn } = stub(200, { replayed: false, messages: [] });
     const client = new JourneyClient({ origin: 'https://wf.example', fetch: fetchFn });

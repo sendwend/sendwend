@@ -15,6 +15,7 @@ import { TemplateValidationError } from '../templates';
 import { isPushServiceEndpoint, subscriptionEndpoint } from '../webpush';
 import { type Authorize, authorized } from './auth';
 import { identityError, ingestBatch, isNonEmptyString, isPlainObject, parseBatch } from './batch';
+import { broadcastStatus, cancelBroadcast, launchBroadcast, previewBroadcast } from './broadcasts';
 import { journeyMode } from './channels';
 import { type FeedbackRead, readResend, readSes, topicList } from './email-feedback';
 import {
@@ -178,6 +179,14 @@ async function userSubject(store: JourneyStore, userId: string): Promise<string>
 
 const TRANSACTIONAL = /^\/messages\/(email|push)$/;
 
+/** `/broadcasts/:id` and its actions; the id is a workflow id. */
+const BROADCAST = /^\/broadcasts\/([^/]+)(?:\/(preview|launch|cancel))?$/;
+const broadcastPath = (url: URL) => {
+  const match = BROADCAST.exec(url.pathname);
+  const id = match?.[1] === undefined ? undefined : safeDecodeSegment(match[1]);
+  return { id, action: match?.[2] };
+};
+
 const SUBSCRIPTIONS = /^\/subscriptions\/[^/]+$/;
 const subscriptionsUser = (url: URL) =>
   safeDecodeSegment(url.pathname.slice('/subscriptions/'.length));
@@ -324,6 +333,34 @@ const routes: readonly Route[] = [
         }
         throw error;
       }
+    },
+  },
+  {
+    method: 'GET',
+    path: BROADCAST,
+    auth: 'api',
+    async handle({ url, store, host }) {
+      const { id, action } = broadcastPath(url);
+      if (id === undefined || action !== undefined) return notFound();
+      const answer = await broadcastStatus(id, host.bundle?.(), store);
+      return json(answer.body, answer.status);
+    },
+  },
+  {
+    method: 'POST',
+    path: BROADCAST,
+    auth: 'api',
+    async handle({ request, url, store, host }) {
+      const { id, action } = broadcastPath(url);
+      if (id === undefined || action === undefined) return notFound();
+      const bundle = host.bundle?.();
+      const answer =
+        action === 'preview'
+          ? await previewBroadcast(id, bundle, store)
+          : action === 'cancel'
+            ? await cancelBroadcast(id, bundle, store)
+            : await launchBroadcast(id, await readBody(request), bundle, store);
+      return json(answer.body, answer.status);
     },
   },
   {

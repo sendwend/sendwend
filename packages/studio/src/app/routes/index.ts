@@ -1,4 +1,11 @@
 import { Route as rootRoute } from './__root';
+import {
+  broadcastDetailRoute,
+  broadcastFlowRoute,
+  broadcastMetricsRoute,
+  broadcastOverviewRoute,
+  broadcastsIndexRoute,
+} from './broadcasts';
 import { designSystemEntryRoute, designSystemIndexRoute, designSystemRoute } from './design-system';
 import { emailRoute, emailsIndexRoute } from './emails';
 import { homeRoute, settingsRedirect } from './home';
@@ -15,6 +22,12 @@ export const routeTree = rootRoute.addChildren([
   settingsRedirect,
   workflowsIndexRoute,
   workflowDetailRoute.addChildren([workflowCanvasRoute, workflowMetricsRoute]),
+  broadcastsIndexRoute,
+  broadcastDetailRoute.addChildren([
+    broadcastOverviewRoute,
+    broadcastFlowRoute,
+    broadcastMetricsRoute,
+  ]),
   peopleRoute,
   personRoute,
   messagesRoute,

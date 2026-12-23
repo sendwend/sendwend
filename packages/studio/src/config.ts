@@ -19,6 +19,28 @@ import type {
 export type NodeStats = Record<string, number>;
 
 /** Per-workflow totals for the list and metrics views. */
+/** A broadcast's audience as the host's preview counts it. */
+export interface BroadcastAudience {
+  audience: number;
+  /** How many of it are in each `time_zone` (`''`: none set, or not a time zone). */
+  timeZones?: Record<string, number>;
+  /** When it was counted, ISO 8601. */
+  countedAt: string;
+}
+
+/** One launch of a broadcast, as the host's `GET /broadcasts/:id` describes it. */
+export interface BroadcastRunReport {
+  /** When it starts (or started), ISO 8601. */
+  at: string;
+  status: 'scheduled' | 'sending' | 'done' | 'canceled' | 'missed';
+  /** `deploy` when a deploy ended it (its audience changed, or it was stopped or taken out). */
+  canceledBy?: 'deploy';
+  /** Journeys started so far. */
+  entered: number;
+  /** When it ended, ISO 8601: done, canceled or missed. */
+  finishedAt?: string;
+}
+
 export interface WorkflowReport {
   /** The workflow's id, matching `WorkflowIR.id`. */
   id: string;
@@ -734,6 +756,13 @@ export interface StatsSource {
   message?: (id: string) => Promise<MessageDetail | null> | MessageDetail | null;
   /** Who is in one segment right now, a page at a time. */
   profiles?: (segmentName: string, query: ProfileQuery) => Promise<ProfilePage> | ProfilePage;
+  /**
+   * How many people a launch of broadcast `id` would reach now, counted as the host's preview
+   * counts them (its page's Audience card, and the `--confirm` its launch command carries).
+   */
+  broadcastAudience?: (id: string) => Promise<BroadcastAudience> | BroadcastAudience;
+  /** One broadcast's launches, latest first (its page's Launches card). */
+  broadcastRuns?: (id: string) => Promise<BroadcastRunReport[]> | BroadcastRunReport[];
   /** Users waiting on each node of one workflow (drives the canvas badges). */
   nodeStats?: (workflowName: string) => Promise<NodeStats> | NodeStats;
   /** Time series behind the Overview's chart cards, bucketed as asked. */

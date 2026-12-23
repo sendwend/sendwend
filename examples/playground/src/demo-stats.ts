@@ -1,4 +1,6 @@
 import {
+  type BroadcastAudience,
+  type BroadcastRunReport,
   type DeliverabilityReport,
   type DeliverabilityTotals,
   type DeviceOwner,
@@ -25,6 +27,7 @@ import {
   parseEmailStatusFilter,
 } from '@sendwend/studio/config';
 import type { NodeIR, SegmentRef, WorkflowBuilder, WorkflowIR } from 'sendwend';
+import { newYearSale, productUpdate } from './broadcasts';
 import { demoMessageId, demoMessages } from './demo-messages';
 import {
   activationNudge,
@@ -53,6 +56,8 @@ const WORKFLOWS: WorkflowBuilder[] = [
   onboarding,
   christmasPromo,
   activationNudge,
+  newYearSale,
+  productUpdate,
 ];
 
 const pseudoRandom = (seed: string, max: number) => {
@@ -376,7 +381,18 @@ const reportFor = (name: string): WorkflowReport => {
   const sum = (key: 'delivered' | 'opened' | 'clicked' | 'converted') =>
     points.reduce((total, point) => total + point[key], 0);
 
-  const entered = 2_000 + pseudoRandom(name, 8_000);
+  /* At least as many entered as the sends delivered need: each journey sends each step once. */
+  let steps = 0;
+  const ir = irOf(name);
+  if (ir !== undefined) {
+    walk(ir.flow, (node) => {
+      if (node.type === 'message') steps += 1;
+    });
+  }
+  const entered = Math.max(
+    2_000 + pseudoRandom(name, 8_000),
+    Math.ceil(sum('delivered') / Math.max(1, steps) / 0.9)
+  );
   const active = pseudoRandom(`${name}:active`, Math.floor(entered / 4));
   /* A few workflows carry failed runs, so the list's failure badge has something to show. */
   const failed =
@@ -933,6 +949,56 @@ export const demoStats: StatsSource = {
     };
   },
   reports: (): WorkflowReport[] => WORKFLOWS.map((builder) => reportFor(builder.toIR().id)),
+  /* A made-up count, a little different each time it is asked, as a live audience is. */
+  broadcastAudience: async (id): Promise<BroadcastAudience> => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 600);
+    });
+    const base = id === 'new_year_sale' ? 34_200 : 10_150;
+    const audience = base + Math.floor(Math.random() * 40);
+    // Where a typical audience lives; the rest have no time zone set
+    const shares: [string, number][] = [
+      ['America/New_York', 0.27],
+      ['America/Los_Angeles', 0.14],
+      ['Europe/London', 0.12],
+      ['Europe/Berlin', 0.1],
+      ['America/Chicago', 0.08],
+      ['Asia/Singapore', 0.06],
+      ['Asia/Tokyo', 0.05],
+      ['Australia/Sydney', 0.04],
+      ['Europe/Paris', 0.03],
+      ['', 0.11],
+    ];
+    const timeZones = Object.fromEntries(
+      shares.map(([zone, share]) => [zone, Math.round(audience * share)])
+    );
+    // The rounding's remainder goes to those without one, so the zones add up to the audience
+    const counted = Object.values(timeZones).reduce((sum, count) => sum + count, 0);
+    timeZones[''] = (timeZones[''] ?? 0) + audience - counted;
+    return { audience, timeZones, countedAt: new Date().toISOString() };
+  },
+  /* Made-up launches: the monthly update ran three times; the sale ran once and is scheduled again. */
+  broadcastRuns: (id): BroadcastRunReport[] => {
+    const at = (days: number, hour = 9) => {
+      const day = new Date(Date.now() + days * DAY_MS);
+      day.setUTCHours(hour, 0, 0, 0);
+      return day.toISOString();
+    };
+    if (id === 'new_year_sale') {
+      // Last year's sale went out; this year's is scheduled
+      return [
+        { at: '2027-01-01T01:00:00.000Z', status: 'scheduled', entered: 0 },
+        { at: at(-20), status: 'done', entered: 33_810, finishedAt: at(-20, 12) },
+      ];
+    }
+    if (id !== 'product_update') return [];
+    return [
+      { at: at(-3), status: 'sending', entered: 3_412 },
+      { at: at(-33), status: 'done', entered: 9_870, finishedAt: at(-33, 11) },
+      { at: at(-40), status: 'canceled', entered: 1_204, finishedAt: at(-40, 9) },
+      { at: at(-63), status: 'done', entered: 9_518, finishedAt: at(-63, 10) },
+    ];
+  },
   metrics: (workflowName, query) => metricsFor(workflowName, query),
   links: (workflowName, query) => linksFor(workflowName, query),
   messages: (workflowName, query) => {

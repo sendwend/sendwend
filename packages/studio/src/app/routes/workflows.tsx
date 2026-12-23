@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Outlet, createRoute, useLocation, useNavigate } from '@tanstack/react-router';
+import { Outlet, createRoute, useLocation, useNavigate, useParams } from '@tanstack/react-router';
 import { clsx } from 'clsx';
 import { FlaskConical } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
@@ -44,7 +44,11 @@ function WorkflowsIndex() {
   const [state, setState] = useState<WorkflowState | typeof ALL>(ALL);
 
   const items = useMemo(
-    () => Object.entries(config.workflows).map(([key, ir]) => ({ key, ir })),
+    () =>
+      Object.entries(config.workflows)
+        // Broadcasts have their own page
+        .filter(([, ir]) => ir.trigger.type !== 'broadcast')
+        .map(([key, ir]) => ({ key, ir })),
     [config]
   );
 
@@ -237,10 +241,11 @@ export function rememberSelection(workflowId: string, nodeId: string | undefined
   else sessionStorage.setItem(key, nodeId);
 }
 
-function CanvasTab() {
+/** A workflow's or a broadcast's canvas: it reads the id of whichever detail page it is under. */
+export function CanvasTab() {
   const { t } = useTranslation();
-  const { id } = workflowDetailRoute.useParams();
-  const { config } = workflowDetailRoute.useRouteContext();
+  const { id = '' } = useParams({ strict: false });
+  const { config } = rootRoute.useRouteContext();
   const navigate = useNavigate();
   const { resolved } = useTheme();
   /*

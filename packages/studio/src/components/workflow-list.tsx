@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { WorkflowIR } from 'sendwend';
 import type { WorkflowReport } from '../config';
@@ -19,6 +20,8 @@ export interface WorkflowListProps {
   items: { key: string; ir: WorkflowIR }[];
   reports?: WorkflowReport[];
   onOpen: (key: string) => void;
+  /** The badge in place of the workflow's state, where the page says it its own way (a broadcast's launch). */
+  stateBadge?: (ir: WorkflowIR) => ReactNode;
 }
 
 const compact = (value: number) =>
@@ -81,7 +84,7 @@ export function WorkflowStateBadge({ state }: { state: WorkflowState }) {
   );
 }
 
-export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
+export function WorkflowList({ items, reports, onOpen, stateBadge }: WorkflowListProps) {
   const { t } = useTranslation();
   /* Reported on and not in the report: nobody has entered it yet. Without a report, not known. */
   const none = reports === undefined ? '—' : '0';
@@ -143,7 +146,7 @@ export function WorkflowList({ items, reports, onOpen }: WorkflowListProps) {
                   {active > 0 && (
                     <Badge tone="blue">{t('workflows.active', { count: active })}</Badge>
                   )}
-                  <WorkflowStateBadge state={workflowState(ir, active)} />
+                  {stateBadge?.(ir) ?? <WorkflowStateBadge state={workflowState(ir, active)} />}
                 </div>
               </div>
               <p className="mt-1 truncate text-sm text-secondary">{triggerLabel(ir.trigger)}</p>

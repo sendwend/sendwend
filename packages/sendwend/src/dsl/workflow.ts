@@ -13,7 +13,7 @@ import { captureLoc } from '../provenance';
 import type { Duration } from './base';
 import { type Condition, condIR, positiveDurationIR } from './condition';
 import { type FlowBuilder, FlowBuilderImpl } from './flow';
-import type { TriggerInternal, TriggerRef } from './trigger';
+import { type TriggerInternal, type TriggerRef, broadcastTrigger } from './trigger';
 
 /**
  * The workflow — a named flow chain plus its configuration (options =
@@ -293,4 +293,65 @@ class WorkflowBuilderImpl extends FlowBuilderImpl implements WorkflowBuilder {
  */
 export function workflow(definition: WorkflowDefinition): WorkflowBuilder {
   return new WorkflowBuilderImpl(definition, captureLoc(workflow));
+}
+
+/**
+ * A broadcast: a send to everyone its `audience` holds for, started by a person rather than by
+ * the code. It is defined like a workflow (the same steps after it) and listed under the config's
+ * `broadcasts`. Deploying it sends nothing; each launch (`broadcasts.launch` on the client,
+ * `POST /broadcasts/:id/launch`, `journeys.broadcasts.launch`) names a time, now or later, and
+ * from then on the scheduled sweep starts a journey for every user the audience holds for, page
+ * by page, as at a `trigger.date` time. A launch must confirm the audience size a preview gave,
+ * so a mistaken audience cannot reach far more people than meant. One launch runs at a time; one
+ * that is still scheduled or sending can be cancelled.
+ *
+ *   export const xmasSale = broadcast({ id: 'xmas_sale', audience: purchaser })
+ *     .email(email.xmas_sale, { code: 'XMAS25' });
+ */
+export interface BroadcastDefinition {
+  /** Wire identity, as a workflow's: unique across workflows and broadcasts. */
+  id: string;
+  /** Who a launch reaches: every known user it holds for then. Every known user without one. */
+  audience?: Condition;
+  /**
+   * Whether a person enters again at the next launch. `{ mode: 'after_exit' }` by default: each
+   * launch reaches everyone again, except someone still on the journey of an earlier one.
+   * `{ mode: 'never' }` sends each person one launch ever.
+   */
+  reentry?: Reentry;
+  goal?: Condition | GoalOptions;
+  exitWhen?: Condition;
+  /** As a workflow's: `'draft'`, `'stopped'` and `'archived'` cannot be launched. */
+  status?: WorkflowStatus;
+  name?: string;
+  description?: string;
+}
+
+export interface BroadcastBuilder extends WorkflowBuilder {
+  readonly kind: 'broadcast';
+}
+
+class BroadcastBuilderImpl extends WorkflowBuilderImpl implements BroadcastBuilder {
+  readonly kind = 'broadcast';
+}
+
+export function broadcast(definition: BroadcastDefinition): BroadcastBuilder {
+  const { audience, reentry, ...rest } = definition;
+  return new BroadcastBuilderImpl(
+    { ...rest, reentry: reentry ?? { mode: 'after_exit' }, trigger: broadcastTrigger(audience) },
+    captureLoc(broadcast)
+  );
+}
+
+/**
+ * Whether `value` was built by `broadcast()`. By its `kind`, not `instanceof`: the config and the
+ * tool reading it (the Studio's dev server, a bundler) may each load their own copy of this module.
+ */
+export function isBroadcast(value: unknown): value is BroadcastBuilder {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (value as { kind?: unknown }).kind === 'broadcast' &&
+    typeof (value as { toIR?: unknown }).toIR === 'function'
+  );
 }

@@ -232,6 +232,8 @@ export const STATS_METHODS = [
   'messageLog',
   'message',
   'nodeStats',
+  'broadcastRuns',
+  'broadcastAudience',
   'metrics',
   'links',
   'messages',

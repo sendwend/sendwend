@@ -496,6 +496,58 @@ Visitors do not.
 - The journey's entry time is the trigger's, and its trigger carries no
   payload.
 
+#### A send someone launches
+
+```ts
+// src/broadcasts/product-update.ts
+export const productUpdate = broadcast({
+  id: 'product_update',
+  audience: purchaser, // every known user without one
+}).email(email.product_update, { name: u.name, code: 'XMAS25' });
+
+// sendwend.config.ts
+defineConfig({ workflows: [welcomeSeries], broadcasts: [productUpdate], segments: [purchaser] });
+```
+
+A broadcast is defined like a workflow, with the same steps after it, but it has no trigger: a
+person starts it. It goes under the config's `broadcasts`, not `workflows` (the compile refuses
+one in the other's list), and its id is unique across both. Its `reentry` is `{ mode:
+'after_exit' }` unless it says otherwise: each launch reaches everyone again, except someone
+still on the journey of an earlier one. Underneath, a launch runs as a `trigger.date` whose time
+is chosen after the deploy. Deploying it sends nothing. The content and the audience stay in the code, reviewed like any other change; when to
+send is an operation:
+
+```ts
+const { data } = await journeys.broadcasts.preview('product_update'); // { audience: 12345 }
+await journeys.broadcasts.launch('product_update', {
+  confirm: data.audience, // what the preview said
+  at: '2026-12-02T09:00:00Z', // optional: now when absent, at most 90 days ahead
+});
+await journeys.broadcasts.get('product_update'); // every launch: scheduled, sending, done, canceled
+await journeys.broadcasts.cancel('product_update'); // the launch under way stops
+```
+
+The broadcast's Studio page shows its audience now, per time zone, and its launches.
+
+- **A launch confirms the audience.** It counts the audience again and is refused
+  (`audience_changed`) when it differs from `confirm` by more than a tenth, so a filter that
+  went wrong between the preview and the launch cannot reach far more people than agreed to.
+  The count is everyone the filter holds for, before opt-outs. It is refused too
+  (`broadcast_changed`) when the workflow live in the database, or a segment its filter reads,
+  is not the one counted: a deploy came between, or this instance still serves an older
+  bundle during a rollout.
+- **From its time it runs as a date trigger does**: the sweep starts a journey for each user
+  the filter holds for then, a page at a time, and the entry ledger starts each person once per
+  launch. A deploy while a launch is scheduled or sending keeps it. A run the workflow had
+  before it was a broadcast (a date trigger's) is closed when it is deployed as one, so it
+  sends nothing.
+- **One launch at a time.** Another is refused (`broadcast_running`) until the one under way
+  is done or cancelled. A cancel stops the pages still to come; journeys already started run on.
+- **Each launch is a new occurrence for `reentry`**: `{ mode: 'never' }` sends each person one
+  launch ever, `after_exit` or `concurrent` reaches them at every launch.
+- Launches are kept in the date trigger's run table, so this needs no migration. A launch takes
+  no data of its own yet: what it sends is what the code says.
+
 #### Entering a segment is not being in it
 
 `trigger.enters(s)` looks forward. Whoever already matches `s` when it is first
@@ -1258,21 +1310,22 @@ Discord; supply anything else with `journeyWorker({ messages })`.
 
 `defineConfig` takes:
 
-| Field       | Holds                                                                                     |
-| ----------- | ----------------------------------------------------------------------------------------- |
-| `title`     | The Studio title                                                                          |
-| `contract`  | The `defineContract(...)` every `/ingest` is validated against                            |
-| `workflows` | The workflows to deploy                                                                   |
-| `segments`  | Named segments                                                                            |
-| `actions`   | Custom actions `.run()` uses                                                              |
-| `templates` | The registries: `{ email?, push?, discord?, slack? }`; topics typed by the contract       |
-| `email`     | `{ unsubscribeUrl?, preferencesUrl?, tracking? }`: what every topic email template shares |
-| `runtime`   | Per mode (`development`, `production`, …): `{ timeScale?, logMessages? }`                 |
-| `apns`      | `{ topic, keyId, teamId, environment? }`                                                  |
-| `fcm`       | `{ androidChannelId? }`                                                                   |
-| `webPush`   | `{ subject, openedEvent?, pushServices? }`                                                |
-| `database`  | `{ schema? }`: the Postgres schema, `workflow` by default                                 |
-| `messages`  | `{ contentRetentionDays? }`: how long what each copy said is kept, 30 by default          |
+| Field        | Holds                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------- |
+| `title`      | The Studio title                                                                          |
+| `contract`   | The `defineContract(...)` every `/ingest` is validated against                            |
+| `workflows`  | The workflows to deploy                                                                   |
+| `broadcasts` | The `broadcast()` definitions: sends a person launches                                    |
+| `segments`   | Named segments                                                                            |
+| `actions`    | Custom actions `.run()` uses                                                              |
+| `templates`  | The registries: `{ email?, push?, discord?, slack? }`; topics typed by the contract       |
+| `email`      | `{ unsubscribeUrl?, preferencesUrl?, tracking? }`: what every topic email template shares |
+| `runtime`    | Per mode (`development`, `production`, …): `{ timeScale?, logMessages? }`                 |
+| `apns`       | `{ topic, keyId, teamId, environment? }`                                                  |
+| `fcm`        | `{ androidChannelId? }`                                                                   |
+| `webPush`    | `{ subject, openedEvent?, pushServices? }`                                                |
+| `database`   | `{ schema? }`: the Postgres schema, `workflow` by default                                 |
+| `messages`   | `{ contentRetentionDays? }`: how long what each copy said is kept, 30 by default          |
 
 The `ENVIRONMENT` var picks the `runtime` entry (production when unset).
 `timeScale` fast-forwards every duration: 600 turns "1 day" into 2.4 minutes. Time windows are
@@ -2491,6 +2544,14 @@ the full host: with no `API_TOKEN` and an `ENVIRONMENT` that is not a mode that 
   and an optional `Idempotency-Key` header, and send a transactional template now (see
   [Transactional messages](#transactional-messages)). Every refusal answers
   `{ error, code }`. The bare API (`handleRequest`) answers them 404.
+- `POST /broadcasts/:id/preview` answers `{ id, audience }`; `POST /broadcasts/:id/launch`
+  takes `{ confirm, at? }` (`at` in epoch milliseconds or ISO 8601) and answers
+  `{ id, audience, run }`; `GET /broadcasts/:id` answers `{ id, runs }`, latest first;
+  `POST /broadcasts/:id/cancel` answers `{ id, run }`. A run is `{ at, status, entered,
+  finishedAt? }`, its status `scheduled`, `sending`, `done`, `canceled` or `missed`. Refusals
+  answer `{ error, code }`: 404 `broadcast_not_found` (not a deployed, running broadcast) or
+  `no_launch_under_way`, 409 `audience_changed` (with the `audience` now),
+  `broadcast_changed` or `broadcast_running`, 400 `invalid_request`.
 - `POST /feedback/resend` and `POST /feedback/ses` take the email providers' bounce and
   complaint reports (see [Bounces and complaints](#bounces-and-complaints)) and answer
   `{ ok: true, recorded }`, the number of copies on record they stopped email for; 401 when the

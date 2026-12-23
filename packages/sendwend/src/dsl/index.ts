@@ -99,6 +99,9 @@ export {
   trigger,
 } from './trigger';
 export {
+  type BroadcastBuilder,
+  type BroadcastDefinition,
+  broadcast,
   type GoalOptions,
   type Reentry,
   type WorkflowBuilder,

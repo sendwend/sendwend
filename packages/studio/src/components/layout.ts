@@ -114,7 +114,7 @@ const OP_LABEL: Record<string, string> = {
 
 /**
  * What starts a workflow, as one line: `event sign_up where email exists`, `enters segment
- * inactive_30d`, `on 2026-12-25 09:00:00`, `webhook`.
+ * inactive_30d`, `on 2026-12-25 09:00:00`, `broadcast`, `webhook`.
  */
 export function triggerLabel(t: WorkflowIR['trigger']): string {
   if (t.type === 'event') {
@@ -128,6 +128,11 @@ export function triggerLabel(t: WorkflowIR['trigger']): string {
     return t.filter === undefined
       ? `on ${t.at}`
       : `on ${t.at} where ${conditionLabel(t.filter, '…')}`;
+  }
+  if (t.type === 'broadcast') {
+    return t.filter === undefined
+      ? 'broadcast'
+      : `broadcast where ${conditionLabel(t.filter, '…')}`;
   }
   return 'webhook';
 }
@@ -497,7 +502,9 @@ export function layout(
         ? `enters ${t.segment}`
         : t.type === 'date'
           ? `${t.at}${t.filter ? ' · +filter' : ''}`
-          : 'webhook';
+          : t.type === 'broadcast'
+            ? `broadcast${t.filter ? ' · +filter' : ''}`
+            : 'webhook';
   addNode('__trigger', -CARD_SIZE.w / 2, 0, {
     title: 'Trigger',
     subtitle: triggerSubtitle,

@@ -489,6 +489,29 @@ export interface JourneyReporting {
 }
 
 /**
+ * One launch of a broadcast (`broadcast()`): its time and how far its fan-out got. A launch
+ * is a date trigger's run, kept in the same table; its time names it.
+ */
+/** What a broadcast's audience is counted with: its workflow, and the segments its filter reads. */
+export interface BroadcastRevision {
+  /** The workflow's content hash. */
+  hash: string;
+  /** Segment id → content hash, for every segment the filter reads, directly or not. */
+  segments: Record<string, string>;
+}
+
+export interface BroadcastRun {
+  /** When it starts (or started), epoch milliseconds. */
+  at: number;
+  /** Journeys started so far. */
+  entered: number;
+  /** When its fan-out ended: every page done, cancelled, or missed. */
+  finishedAt: number | undefined;
+  /** Why it ended without finishing: 'canceled', or 'missed' (no sweep ran it within a day). */
+  skipped: string | undefined;
+}
+
+/**
  * A date trigger whose time has come and whose fan-out is not over: the route (what to start, on
  * which version) and how far it got.
  */
@@ -509,6 +532,8 @@ export interface DueDateTrigger {
 /** A user a date trigger's fan-out starts: known, not a visitor, and the filter holds. */
 export interface DateCandidate {
   subject: string;
+  /** Their `time_zone` profile property, as it is (a time window's `tz: 'user'` reads the same). */
+  timeZone?: string | undefined;
 }
 
 /**
@@ -761,6 +786,39 @@ export interface JourneyStore {
       now: number;
     }
   ): Promise<void>;
+  /**
+   * Launch a deployed broadcast at `at`: its run is written and its route points at it, so the
+   * sweep fans it out from then on, as a date trigger's. `revision` is what the confirmed
+   * audience was counted with: the workflow's content hash and that of every segment its filter
+   * reads, those segments are built on included. `changed` when the live route or one of those
+   * segments is another (a deploy moved on since, or this process still serves an older bundle). `running` while another
+   * launch of it is not over (one runs at a time), `taken` when an earlier launch, over now, had
+   * this very time, `not_deployed` when it has no route (not
+   * deployed, or stopped). Optional, with `broadcastRuns` and `cancelBroadcast`: a store without them serves
+   * no broadcasts.
+   */
+  launchBroadcast?(
+    workflow: string,
+    revision: BroadcastRevision,
+    at: number
+  ): Promise<'launched' | 'running' | 'not_deployed' | 'changed' | 'taken'>;
+  /**
+   * How many users `listDateCandidates` would list in all, per raw `time_zone` property (`''`
+   * when none): one count rather than a page at a time, for a broadcast's audience. Optional:
+   * without it the audience is counted from the pages.
+   */
+  countDateCandidates?(query: {
+    filter?: ConditionIR | undefined;
+    now: number;
+  }): Promise<Record<string, number>>;
+  /** A broadcast's launches, latest first. */
+  broadcastRuns?(workflow: string): Promise<BroadcastRun[]>;
+  /**
+   * End the broadcast's launch that is not over, scheduled or sending: no page after this one
+   * starts anyone, and the journeys already started run on. The run as it ended; undefined when
+   * none was under way.
+   */
+  cancelBroadcast?(workflow: string, now: number): Promise<BroadcastRun | undefined>;
   putWorkflowIR(workflow: WorkflowIR): Promise<void>;
   getWorkflowIR(contentHash: string): Promise<WorkflowIR | undefined>;
   /**
@@ -849,6 +907,11 @@ export interface JourneyStore {
   unsubscribe(handle: string): Promise<void>;
 }
 
+export {
+  type AudienceByTimeZone,
+  broadcastAudienceByTimeZone,
+  countBroadcastAudience,
+} from './audience';
 export { PostgresJourneyStore } from './postgres';
 export { PostgresReporting } from './postgres-reporting';
 export {

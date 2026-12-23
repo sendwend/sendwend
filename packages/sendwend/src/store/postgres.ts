@@ -11,6 +11,8 @@ import { type BundleIR, ConditionIR, ReentryIR, WorkflowIR } from '../ir';
 import { type ErasureState, SubjectMergedError, UserErasedError } from './erasure';
 import type {
   AdmittedEntry,
+  BroadcastRevision,
+  BroadcastRun,
   BundleVersion,
   DateCandidate,
   DeviceInput,
@@ -91,6 +93,21 @@ async function addressDigest(address: string): Promise<string> {
 const TS = (param: string) => `to_timestamp(${param}::double precision / 1000)`;
 /** A timestamptz column as epoch milliseconds, the inverse of `TS`. */
 const MS = (column: string) => `(extract(epoch FROM ${column}) * 1000)::double precision`;
+
+/** A broadcast's run as `date_run` keeps it. */
+function broadcastRun(row: {
+  at: number | string;
+  entered: number;
+  finished_at: number | string | null;
+  skipped: string | null;
+}): BroadcastRun {
+  return {
+    at: Number(row.at),
+    entered: row.entered,
+    finishedAt: row.finished_at === null ? undefined : Number(row.finished_at),
+    skipped: row.skipped ?? undefined,
+  };
+}
 
 function asJson<T>(value: unknown): T {
   return (typeof value === 'string' ? JSON.parse(value) : value) as T;
@@ -376,6 +393,53 @@ export class PostgresJourneyStore implements JourneyStore {
     });
   }
 
+  async countDateCandidates(query: {
+    filter?: ConditionIR | undefined;
+    now: number;
+  }): Promise<Record<string, number>> {
+    const segments = mentionsSegment(query.filter)
+      ? await this.segments.definitions()
+      : NO_SEGMENTS;
+    const params: unknown[] = [];
+    const bind = (value: unknown) => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+    const clock = bind(query.now);
+    const matches =
+      query.filter === undefined
+        ? 'TRUE'
+        : compileCondition(query.filter, {
+            tables: this.t,
+            subjectColumn: 'subject_id',
+            subject: 'u.subject_id',
+            userId: 'u.user_id',
+            props: 'p.props',
+            now: 'c.now',
+            segments,
+            bind,
+          }).predicate;
+    // The users listDateCandidates pages through, counted in one statement
+    const rows = await this.sql.query<{ time_zone: string | null; count: number | string }>(
+      `SELECT coalesce(p.props->>'time_zone', '') AS time_zone, count(*)::bigint AS count
+       FROM (
+         SELECT s.id AS subject_id, i.value AS user_id
+         FROM ${this.t.subject} s
+         JOIN ${this.t.identity} i ON i.subject_id = s.id AND i.kind = 'user'
+         WHERE s.kind = 'user'
+       ) u
+       CROSS JOIN (SELECT to_timestamp(${clock}::double precision / 1000) AS now) c
+       LEFT JOIN ${this.t.profile} p ON p.subject_id = u.subject_id
+       WHERE ${matches}
+       GROUP BY 1`,
+      params
+    );
+    // No prototype: a zone is any string a profile holds
+    const counts = Object.create(null) as Record<string, number>;
+    for (const row of rows) counts[row.time_zone ?? ''] = Number(row.count);
+    return counts;
+  }
+
   async listDateCandidates(page: {
     filter?: ConditionIR | undefined;
     now: number;
@@ -426,7 +490,7 @@ export class PostgresJourneyStore implements JourneyStore {
            LIMIT ${boundWindow}::int
          ),
          matched AS (
-           SELECT u.subject_id
+           SELECT u.subject_id, p.props->>'time_zone' AS time_zone
            FROM u
            CROSS JOIN (SELECT to_timestamp(${clock}::double precision / 1000) AS now) c
            LEFT JOIN ${this.t.profile} p ON p.subject_id = u.subject_id
@@ -438,7 +502,7 @@ export class PostgresJourneyStore implements JourneyStore {
            (SELECT count(*)::int FROM u) AS scanned,
            (SELECT subject_id FROM u ORDER BY subject_id DESC LIMIT 1) AS last_scanned,
            coalesce(
-             (SELECT json_agg(json_build_object('subject', subject_id) ORDER BY subject_id) FROM matched),
+             (SELECT json_agg(json_strip_nulls(json_build_object('subject', subject_id, 'timeZone', time_zone)) ORDER BY subject_id) FROM matched),
              '[]'::json
            ) AS rows`,
         params
@@ -1186,12 +1250,15 @@ export class PostgresJourneyStore implements JourneyStore {
   ): Promise<void> {
     const over = progress.finished === true || progress.skipped !== undefined;
     await this.sql.query(
+      // A run ended while its page was being started (a cancel, a deploy) still counts whom the
+      // page started; only its cursor and its end stay as they were
       `UPDATE ${this.t.dateRun} SET
-         cursor = COALESCE($3, cursor),
+         cursor = CASE WHEN finished_at IS NULL THEN COALESCE($3, cursor) ELSE cursor END,
          entered = entered + $4::int,
-         finished_at = CASE WHEN $5 THEN ${TS('$6')} ELSE finished_at END,
-         skipped = COALESCE($7, skipped)
-       WHERE workflow = $1 AND at = ${TS('$2')} AND finished_at IS NULL
+         finished_at = CASE WHEN finished_at IS NULL AND $5 THEN ${TS('$6')} ELSE finished_at END,
+         skipped = CASE WHEN finished_at IS NULL THEN COALESCE($7, skipped) ELSE skipped END
+       WHERE workflow = $1 AND at = ${TS('$2')}
+         AND (finished_at IS NULL OR $4::int > 0)
          AND cursor IS NOT DISTINCT FROM $8`,
       [
         run.workflow,
@@ -1204,6 +1271,129 @@ export class PostgresJourneyStore implements JourneyStore {
         run.after ?? null,
       ]
     );
+  }
+
+  launchBroadcast(
+    workflow: string,
+    revision: BroadcastRevision,
+    at: number
+  ): Promise<'launched' | 'running' | 'not_deployed' | 'changed' | 'taken'> {
+    return this.sql.transaction(async (tx) => {
+      await beginReadCommitted(tx);
+      // The route's row, locked: a deploy rewriting the routes waits for the launch (and then
+      // points the new route at it), or the launch waits for the deploy and finds the new route
+      const routes = await tx.query<{ hash: string; at: number | string }>(
+        `SELECT hash, ${MS('at')} AS at FROM ${this.t.dateTrigger} WHERE workflow = $1 FOR UPDATE`,
+        [workflow]
+      );
+      const route = routes.at(0);
+      if (route === undefined) return 'not_deployed';
+      // The audience was counted with this workflow's filter and these segments: the live route
+      // and segments must be the same ones (a deploy changes both while holding this row's lock)
+      if (route.hash !== revision.hash) return 'changed';
+      const ids = Object.keys(revision.segments);
+      if (ids.length > 0) {
+        const live = await tx.query<{ id: string; hash: string }>(
+          `SELECT id, hash FROM ${this.t.segment} WHERE id = ANY($1::text[])`,
+          [ids]
+        );
+        if (
+          live.length !== ids.length ||
+          live.some(
+            (segment) =>
+              !Object.hasOwn(revision.segments, segment.id) ||
+              revision.segments[segment.id] !== segment.hash
+          )
+        ) {
+          return 'changed';
+        }
+      }
+      // The launch under way is the run the route points at: only that one sends
+      const running = await tx.query(
+        `SELECT 1 AS x FROM ${this.t.dateRun}
+         WHERE workflow = $1 AND at = ${TS('$2')} AND finished_at IS NULL`,
+        [workflow, Number(route.at)]
+      );
+      if (running.length > 0) return 'running';
+      // Any other open run is no launch (the route points elsewhere, so it sends nothing): it
+      // is closed, so a later deploy cannot point the route back at it
+      await tx.query(
+        `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
+         WHERE workflow = $1 AND finished_at IS NULL`,
+        [workflow, Date.now()]
+      );
+      // The same instant as an earlier launch that was ended before it started anyone (canceled,
+      // or ended by a deploy) is launched again; one that sent is kept: a run's time is its
+      // identity, and the people it reached are recorded under it
+      const written = await tx.query(
+        `INSERT INTO ${this.t.dateRun} AS r (workflow, at, cursor, entered, finished_at, skipped)
+         VALUES ($1, ${TS('$2')}, NULL, 0, NULL, NULL)
+         ON CONFLICT (workflow, at) DO UPDATE SET finished_at = NULL, skipped = NULL, cursor = NULL
+           WHERE r.skipped IN ('canceled', 'superseded')
+             -- Whom it started is in the ledger: a page cut short by the cancel may not have
+             -- counted them yet
+             AND NOT EXISTS (SELECT 1 FROM ${this.t.entry} e
+             WHERE e.workflow = r.workflow
+               AND e.occurrence = '$date:' || (extract(epoch FROM r.at) * 1000)::bigint::text)
+         RETURNING r.workflow`,
+        [workflow, at]
+      );
+      if (written.length === 0) return 'taken';
+      await tx.query(`UPDATE ${this.t.dateTrigger} SET at = ${TS('$2')} WHERE workflow = $1`, [
+        workflow,
+        at,
+      ]);
+      return 'launched';
+    });
+  }
+
+  async broadcastRuns(workflow: string): Promise<BroadcastRun[]> {
+    // In a transaction, so Hyperdrive answers from the database: progress is what is asked for
+    const rows = await this.sql.transaction((tx) =>
+      tx.query<{
+        at: number | string;
+        entered: number;
+        finished_at: number | string | null;
+        skipped: string | null;
+      }>(
+        `SELECT ${MS('at')} AS at, entered, ${MS('finished_at')} AS finished_at, skipped
+         FROM ${this.t.dateRun} WHERE workflow = $1 ORDER BY at DESC`,
+        [workflow]
+      )
+    );
+    return rows.map(broadcastRun);
+  }
+
+  cancelBroadcast(workflow: string, now: number): Promise<BroadcastRun | undefined> {
+    return this.sql.transaction(async (tx) => {
+      await beginReadCommitted(tx);
+      // The live route, locked as a deploy rewriting it locks it, and only while it is a
+      // broadcast: the run it points at is the launch. A date trigger's run (one this process
+      // still takes for a broadcast during a rollout) is not touched
+      const routes = await tx.query<{ workflow: string }>(
+        `SELECT d.workflow FROM ${this.t.dateTrigger} d
+         JOIN ${this.t.ir} i ON i.content_hash = d.hash
+         WHERE d.workflow = $1 AND i.ir->'trigger'->>'type' = 'broadcast'
+         FOR UPDATE OF d`,
+        [workflow]
+      );
+      if (routes.length === 0) return undefined;
+      const rows = await tx.query<{
+        at: number | string;
+        entered: number;
+        finished_at: number | string | null;
+        skipped: string | null;
+      }>(
+        `UPDATE ${this.t.dateRun} r SET finished_at = ${TS('$2')}, skipped = 'canceled'
+         FROM ${this.t.dateTrigger} d
+         WHERE r.workflow = $1 AND d.workflow = r.workflow AND r.at = d.at
+           AND r.finished_at IS NULL
+         RETURNING ${MS('r.at')} AS at, r.entered, ${MS('r.finished_at')} AS finished_at, r.skipped`,
+        [workflow, now]
+      );
+      const row = rows.at(0);
+      return row === undefined ? undefined : broadcastRun(row);
+    });
   }
 
   async putWorkflowIR(workflow: WorkflowIR): Promise<void> {
@@ -1237,6 +1427,9 @@ export class PostgresJourneyStore implements JourneyStore {
 
   replaceRoutes(bundle: BundleIR, version?: BundleVersion): Promise<void> {
     return this.sql.transaction(async (tx) => {
+      // As launchBroadcast and cancelBroadcast, which lock the routes this rewrites: under a
+      // stricter default isolation a deploy racing a launch would fail to serialize
+      await beginReadCommitted(tx);
       if (version !== undefined) {
         // Unconditional, unlike replaceRoutesIfNewer: a forced apply wins, and the row must then
         // name the code its routes came from. Leaving it naming a newer version would make that
@@ -1269,6 +1462,8 @@ export class PostgresJourneyStore implements JourneyStore {
 
   replaceRoutesIfNewer(bundle: BundleIR, version: BundleVersion): Promise<boolean> {
     return this.sql.transaction(async (tx) => {
+      // The claim below relies on it: the loser re-reads the winner's row, as launches do routes
+      await beginReadCommitted(tx);
       // The row lock decides between versions applying at once: the loser's WHERE re-reads the
       // winner's committed row and updates nothing
       const claimed = await tx.query(
@@ -1290,6 +1485,17 @@ export class PostgresJourneyStore implements JourneyStore {
   private async swapRoutes(tx: SqlClientLike, bundle: BundleIR, version?: string): Promise<void> {
     await tx.query(`DELETE FROM ${this.t.trigger}`);
     await tx.query(`DELETE FROM ${this.t.segmentTrigger}`);
+    // The broadcasts live until now: only a launch of one of them is kept by the routes below
+    // With the audience each one's launch was confirmed with (its filter, as the route has it)
+    const broadcasts = new Map(
+      (
+        await tx.query<{ workflow: string; filter: string | null }>(
+          `DELETE FROM ${this.t.dateTrigger} d USING ${this.t.ir} i
+           WHERE i.content_hash = d.hash AND i.ir->'trigger'->>'type' = 'broadcast'
+           RETURNING d.workflow, d.filter::text AS filter`
+        )
+      ).map((row) => [row.workflow, row.filter])
+    );
     await tx.query(`DELETE FROM ${this.t.dateTrigger}`);
     const before = new Map(
       (
@@ -1384,6 +1590,60 @@ export class PostgresJourneyStore implements JourneyStore {
            ON CONFLICT DO NOTHING`,
           [workflow.id, at, now]
         );
+      } else if (workflow.trigger.type === 'broadcast') {
+        // A broadcast's route points at its launch under way, so a deploy while it is scheduled
+        // or sending keeps it going; with none, at a time no run has, so nothing is due. No run
+        // is written here: deploying sends nothing, a launch does (launchBroadcast). A run left
+        // by what the workflow was before (a date trigger's, or a launch of a broadcast that was
+        // stopped or taken out) is not a launch of this one: it is closed, so it sends nothing
+        // A launch was confirmed for an audience: a deploy that changes it (the filter, or a
+        // segment the filter reads, directly or not) ends the launch, scheduled or sending, so
+        // no page goes to an audience nobody confirmed. It is launched again with the new count;
+        // as after a cancel, that reaches again whom it reached unless `reentry` says `never`.
+        // Its content may change without either
+        const filter =
+          workflow.trigger.filter === undefined ? null : JSON.stringify(workflow.trigger.filter);
+        let audienceChanged = false;
+        if (broadcasts.has(workflow.id)) {
+          const [same] = await tx.query<{ same: boolean }>(
+            `SELECT $1::jsonb IS NOT DISTINCT FROM $2::text::jsonb AS same`,
+            [broadcasts.get(workflow.id) ?? null, filter]
+          );
+          audienceChanged =
+            !(same?.same ?? false) ||
+            (workflow.trigger.filter !== undefined &&
+              // `reseeded` holds a segment built on a changed one as well
+              segmentsNamed(workflow.trigger.filter).some((id) => reseeded.has(id)));
+        }
+        if (!broadcasts.has(workflow.id)) {
+          await tx.query(
+            `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
+             WHERE workflow = $1 AND finished_at IS NULL`,
+            [workflow.id, now]
+          );
+        } else if (audienceChanged) {
+          await tx.query(
+            `UPDATE ${this.t.dateRun} SET finished_at = ${TS('$2')}, skipped = 'superseded'
+             WHERE workflow = $1 AND finished_at IS NULL`,
+            [workflow.id, now]
+          );
+        }
+        await tx.query(
+          `INSERT INTO ${this.t.dateTrigger} (workflow, hash, reentry, at, filter, version)
+           VALUES ($1, $2, $3::text::jsonb,
+             coalesce(
+               (SELECT at FROM ${this.t.dateRun}
+                WHERE workflow = $1 AND finished_at IS NULL ORDER BY at DESC LIMIT 1),
+               to_timestamp(0)),
+             $4::text::jsonb, $5)`,
+          [
+            workflow.id,
+            workflow.contentHash,
+            JSON.stringify(workflow.reentry),
+            workflow.trigger.filter === undefined ? null : JSON.stringify(workflow.trigger.filter),
+            version ?? null,
+          ]
+        );
       } else if (workflow.trigger.type === 'segment') {
         await tx.query(
           `INSERT INTO ${this.t.segmentTrigger} (workflow, hash, segment, reentry, version) VALUES ($1, $2, $3, $4::text::jsonb, $5)`,
@@ -1396,6 +1656,24 @@ export class PostgresJourneyStore implements JourneyStore {
           ]
         );
       }
+    }
+    // A broadcast that was live and is no longer (stopped, drafted, taken out, or another kind of
+    // workflow now) has no route, so its launch would sit open with nothing to send it: it ends
+    // here, as a deploy ended it. A run a date trigger's route points at now is that trigger's
+    const routed = new Set(
+      bundle.workflows
+        .filter((w) => w.status === undefined && w.trigger.type === 'broadcast')
+        .map((w) => w.id)
+    );
+    const gone = [...broadcasts.keys()].filter((id) => !routed.has(id));
+    if (gone.length > 0) {
+      await tx.query(
+        `UPDATE ${this.t.dateRun} r SET finished_at = ${TS('$2')}, skipped = 'superseded'
+         WHERE r.workflow = ANY($1::text[]) AND r.finished_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM ${this.t.dateTrigger} d
+                           WHERE d.workflow = r.workflow AND d.at = r.at)`,
+        [gone, now]
+      );
     }
     // Drop orphaned pending segment starts whose (segment, workflow) trigger is no longer deployed
     await tx.query(

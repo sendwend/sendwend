@@ -14,7 +14,7 @@ import { type AnyTemplate, CHANNEL_OF } from '../templates';
 import type { ActionRef } from './action';
 import type { SegmentInternal, SegmentRef } from './condition';
 import { actionUses } from './flow';
-import type { WorkflowBuilder } from './workflow';
+import { type BroadcastBuilder, type WorkflowBuilder, isBroadcast } from './workflow';
 
 /**
  * The deployment unit — compileBundle gathers workflows, segments and the
@@ -22,7 +22,9 @@ import type { WorkflowBuilder } from './workflow';
  * the server diffs each definition by contentHash (see plan.ts).
  */
 export function compileBundle(input: {
-  workflows: readonly WorkflowBuilder[];
+  workflows?: readonly WorkflowBuilder[];
+  /** The `broadcast()` definitions: compiled as workflows are, their ids unique across both. */
+  broadcasts?: readonly BroadcastBuilder[];
   segments?: readonly SegmentRef[];
   /** The template manifest: these definitions, by channel and id. */
   templates?: readonly AnyTemplate[];
@@ -57,7 +59,9 @@ export function compileBundle(input: {
   // Manifest only — names; the implementation ships in the Worker bundle, never in IR
   const actions = (input.actions ?? []).map((a) => ({ irVersion: IR_VERSION, name: a.name }));
 
-  const workflows = input.workflows.map((builder) => builder.toIR());
+  assertBroadcasts(input.workflows ?? [], input.broadcasts ?? []);
+  const builders = [...(input.workflows ?? []), ...(input.broadcasts ?? [])];
+  const workflows = builders.map((builder) => builder.toIR());
 
   // Names are wire identity (routing tables, entry ledger, by-name refs):
   // duplicates would silently last-write-win on deploy, so fail the compile.
@@ -103,7 +107,7 @@ export function compileBundle(input: {
   // an action a workflow runs must be in the bundle — and it must be the very
   // definition listed there, or two same-named definitions are competing for
   // one identity (the IR names it; only the compile can tell them apart).
-  assertActionRefsResolve(workflows, input.workflows, input.actions ?? []);
+  assertActionRefsResolve(workflows, builders, input.actions ?? []);
 
   return BundleIRSchema.parse({
     irVersion: IR_VERSION,
@@ -153,7 +157,9 @@ export function referencedSegments(workflow: WorkflowIR): Set<string> {
   const refs = new Set<string>();
   if (workflow.trigger.type === 'segment') refs.add(workflow.trigger.segment);
   if (
-    (workflow.trigger.type === 'event' || workflow.trigger.type === 'date') &&
+    (workflow.trigger.type === 'event' ||
+      workflow.trigger.type === 'date' ||
+      workflow.trigger.type === 'broadcast') &&
     workflow.trigger.filter !== undefined
   ) {
     collectConditionRefs(workflow.trigger.filter, refs);
@@ -164,7 +170,7 @@ export function referencedSegments(workflow: WorkflowIR): Set<string> {
   return refs;
 }
 
-function collectConditionRefs(condition: ConditionIR, into: Set<string>): void {
+export function collectConditionRefs(condition: ConditionIR, into: Set<string>): void {
   switch (condition.type) {
     case 'and':
     case 'or':
@@ -275,7 +281,10 @@ function assertConditionPlacement(
         });
       }
     }
-    if (workflow.trigger.type === 'date' && workflow.trigger.filter !== undefined) {
+    if (
+      (workflow.trigger.type === 'date' || workflow.trigger.type === 'broadcast') &&
+      workflow.trigger.filter !== undefined
+    ) {
       assertProfileTree(workflow.trigger.filter, `workflow '${workflow.id}' trigger filter`, {
         journey: false,
       });
@@ -457,6 +466,26 @@ function assertTriggerRefs(workflow: WorkflowIR): void {
     if (trigger.event !== use.event) {
       throw new Error(
         `${at}, but the workflow is triggered by '${trigger.event}' — use the handle of its own trigger`
+      );
+    }
+  }
+}
+
+/** Each in its list: `broadcasts` holds what `broadcast()` built, `workflows` what `workflow()` did. */
+export function assertBroadcasts(
+  workflows: readonly unknown[],
+  broadcasts: readonly unknown[]
+): void {
+  const misplaced = workflows.find(isBroadcast);
+  if (misplaced !== undefined) {
+    throw new TypeError(
+      `broadcast '${misplaced.toIR().id}' is listed under \`workflows\`: list it under \`broadcasts\``
+    );
+  }
+  for (const value of broadcasts) {
+    if (!isBroadcast(value)) {
+      throw new TypeError(
+        '`broadcasts` takes what broadcast() builds; a workflow() goes under `workflows`'
       );
     }
   }

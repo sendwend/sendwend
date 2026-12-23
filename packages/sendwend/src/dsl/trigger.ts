@@ -25,7 +25,7 @@ export interface DateTriggerOptions {
 
 /** Trigger reference: what trigger.xxx() returns, reusable across workflows. */
 export interface TriggerRef {
-  readonly type: 'event' | 'segment' | 'date' | 'webhook';
+  readonly type: 'event' | 'segment' | 'date' | 'webhook' | 'broadcast';
 }
 
 /**
@@ -169,3 +169,10 @@ export const trigger: TriggerFactory = {
   },
   webhook: () => makeTrigger({ type: 'webhook' }),
 };
+
+/** A broadcast's trigger: `broadcast({ audience })` builds it, `trigger` offers none. */
+export const broadcastTrigger = (audience: Condition | undefined): TriggerRef =>
+  makeTrigger({
+    type: 'broadcast',
+    ...(audience !== undefined ? { filter: condIR(audience) } : {}),
+  });

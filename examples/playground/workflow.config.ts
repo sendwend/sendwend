@@ -1,4 +1,5 @@
 import { defineConfig } from 'sendwend';
+import { newYearSale, productUpdate } from './src/broadcasts';
 import { templates } from './src/templates';
 import {
   activationNudge,
@@ -46,6 +47,7 @@ export default defineConfig({
     reengagement,
     winback,
   ],
+  broadcasts: [newYearSale, productUpdate],
   segments: [
     activeSubscriber,
     purchaser,
